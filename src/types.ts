@@ -1,0 +1,572 @@
+// ==========================================
+// 📦 A.A.S イベントの型定義
+// ==========================================
+// 📌 A2S（A.A.S）から受け取るイベントの型定義。
+// A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
+// 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
+// 種別そのものは A2S の全14種別を定義し、フェーズ2で扱いを広げられる
+// ようにしておく。
+
+// ------------------------------------------
+// 📦 イベント種別（A2S の kind と同一）
+// ------------------------------------------
+export type EventKind =
+  | "quake"
+  | "eew"
+  | "tsunami"
+  | "warning"
+  | "typhoon"
+  | "flood"
+  | "sediment"
+  | "tornado"
+  | "record-rain"
+  | "linear-rain"
+  | "volcano"
+  | "river"
+  | "dam"
+  | "heat";
+
+export const EVENT_KINDS: readonly EventKind[] = [
+  "quake",
+  "eew",
+  "tsunami",
+  "warning",
+  "typhoon",
+  "flood",
+  "sediment",
+  "tornado",
+  "record-rain",
+  "linear-rain",
+  "volcano",
+  "river",
+  "dam",
+  "heat",
+];
+
+// ------------------------------------------
+// 📦 全イベント共通の封筒フィールド
+// ------------------------------------------
+export interface A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: EventKind;
+  // 🔄 イベントの同一視キー。同じ key は同じイベント（続報で更新される）
+  key: string;
+  // 📡 最後にこのイベントを取り込んだ経路
+  source: string;
+  // 📡 取り込みが確認できた全経路（status では経路ごとの状態）
+  sources: string[];
+  // 🕐 初回取り込み時刻（ISO 8601）
+  receivedAt: string;
+  // 🔄 最終更新時刻（ISO 8601）。内容が変わらない再取り込みでは更新されない
+  updatedAt: string;
+}
+
+// ------------------------------------------
+// 🌍 地震情報
+// ------------------------------------------
+export interface QuakeEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "quake";
+  // 📌 主電文の電文 ID
+  telegramId: string;
+  // 🕐 代表時刻（JST 表記 "YYYY/MM/DD HH:mm:ss"）。国内では発生時刻
+  time: string;
+  // 🕐 発表時刻（JST 表記）
+  announcedTime: string;
+  // 🕐 発生時刻の原表記。国外地震のみが持ち、国内では null
+  originTime: string | null;
+  // 📌 震源地名
+  hypocenter: string;
+  // 📌 マグニチュード。null は不明
+  magnitude: number | null;
+  // 📌 深さ（km）。null は不明、0 は「ごく浅い」
+  depthKm: number | null;
+  // 📌 最大震度コード（10=1、45=5-、55=6-、70=7）。-1 は不明
+  maxScale: number;
+  // 🌊 津波の見通し（None / Forecast / Advisory / Warning / Unknown 等）
+  tsunamiKind: string;
+  // 🌊 電文コメントの原文。無ければ null
+  tsunamiText: string | null;
+  // 🌍 国外地震情報かどうか
+  foreign: boolean;
+  // 📌 issue の種別（DetailScale / ScalePrompt / Foreign 等）
+  issueType: string;
+  // 📌 訂正区分
+  issueCorrect: string;
+  // 📍 緯度。無ければ null
+  lat: number | null;
+  // 📍 経度。無ければ null
+  lon: number | null;
+  // 📌 最大震度を観測した地点名。無ければ null
+  topPoint: string | null;
+  // 📌 topPoint が地域代表値かどうか
+  topPointIsArea: boolean;
+  // 📌 都道府県別の最大震度
+  prefScales: { pref: string; scale: number }[];
+  // 📌 観測点・地域の全点。isArea=true は地域代表値
+  points: { pref: string; name: string; scale: number; isArea: boolean }[];
+}
+
+// ------------------------------------------
+// 🚨 緊急地震速報
+// ------------------------------------------
+export interface EewEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "eew";
+  // 📌 イベント同一性キー（取消でも変わらない）
+  baseKey: string;
+  // 🕐 発表時刻（JST 表記）
+  time: string;
+  // 🕐 発生時刻（JST 表記）
+  originTime: string;
+  // 🚨 取消かどうか
+  cancel: boolean;
+  // ⚠️ 警報かどうか。全ての電文は予報で、警報基準を満たすものが警報でもある
+  isWarn: boolean;
+  // 📌 最終報かどうか
+  isFinal: boolean;
+  // 🔢 報番号。取れない場合は null
+  serial: number | null;
+  // 📌 イベント ID。取れない場合は null
+  eventId: string | null;
+  // 🌍 仮定震源要素かどうか
+  isAssumption: boolean;
+  // 📌 震源地名
+  hypocenter: string;
+  // 📌 推定最大震度コード。-1 は不明
+  estScale: number;
+  // 📌 推定マグニチュード。null は不明
+  estMagnitude: number | null;
+  // 📍 対象の都道府県
+  prefs: string[];
+  // 📍 緯度。無ければ null
+  lat: number | null;
+  // 📍 経度。無ければ null
+  lon: number | null;
+  // 📌 深さ（km）。null は不明、0 は「ごく浅い」
+  depthKm: number | null;
+  // 🕐 都道府県ごとの主要動到達予想時刻
+  areaArrivals: { pref: string; arrivalTime: string }[];
+  // 📍 細分区域ごとの予想震度。scaleTo が 99 は「〜程度以上」、null は上限なし
+  areaScales: { pref: string; name: string; scale: number; scaleTo: number | null }[];
+}
+
+// ------------------------------------------
+// 🌊 津波情報
+// ------------------------------------------
+export interface TsunamiEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "tsunami";
+  // 🕐 発表時刻（JST 表記）
+  time: string;
+  // 📌 解除・取消かどうか
+  cancelled: boolean;
+  // 📌 最も高いグレード（MajorWarning / Warning / Watch / Unknown）
+  grade: string;
+  // 📍 対象地域
+  areas: {
+    // 📌 名称
+    name: string;
+    // 🌊 最も高いグレード（MajorWarning / Warning / Watch / Unknown）
+    grade: string;
+    // 🌊 予想される津波の高さの説明。無ければ null
+    maxHeightLabel: string | null;
+    // 🌊 予想される津波の高さの数値（m）。無ければ null
+    maxHeightValue: number | null;
+    // 🕐 第1波到達予想時刻の表記。無ければ null
+    arrivalLabel: string | null;
+    // 🌊 第1波の condition。無ければ null
+    firstHeightCondition: string | null;
+  }[];
+}
+
+// ------------------------------------------
+// ⚠️ 気象警報・注意報
+// ------------------------------------------
+export interface WarningEntry {
+  // 📌 コード
+  code: string;
+  // 📌 名称
+  name: string;
+  // 📌 原文の status
+  status: string;
+  // ⚠️ 重要度: 特別警報=4 / 警報=3 / 注意報=2
+  severity: number;
+}
+
+export interface WarningEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "warning";
+  // 📍 発表官署コード
+  officeCode: string;
+  // 📍 都道府県名
+  prefName: string;
+  // 📍 区域コード
+  areaCode: string;
+  // 📍 区域名
+  areaName: string;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 📝 見出し文
+  headline: string;
+  // ⚠️ 発表中の警報・注意報。解除イベントでは空
+  warnings: WarningEntry[];
+  // 📍 区域内の最大重要度。解除イベントでは 0
+  maxSeverity: number;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📡 解除イベントかどうか（保持されず SSE でのみ届く）
+  released: boolean;
+}
+
+// ------------------------------------------
+// 🌀 台風
+// ------------------------------------------
+export interface TyphoonEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "typhoon";
+  // 🌀 台風番号。取れなければ null
+  number: string | null;
+  // 📌 名称
+  name: string | null;
+  // 🌀 英語名。取れなければ null
+  englishName: string | null;
+  // 📝 表示行
+  lines: string[];
+  // 📦 要素に含まれる全スカラー値
+  fields: Record<string, string | number>;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+}
+
+// ------------------------------------------
+// 🏞️ 指定河川洪水予報
+// ------------------------------------------
+export interface FloodStation {
+  // 📌 名称
+  name: string;
+  // 📌 現況水位の原文（m 単位の数値文字列）。無ければ null
+  waterLevel: string | null;
+  // 🌊 現況水位の condition。無ければ null
+  condition: string | null;
+}
+
+export interface FloodEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "flood";
+  // 📌 発表官署
+  office: string;
+  // 🏞️ 河川名
+  river: string;
+  // 🏞️ 対象河川の全名称
+  rivers: string[];
+  // 📍 予報区域名
+  area: string;
+  // ⚠️ 種別名（氾濫注意情報 / 氾濫警戒情報 / 氾濫危険情報 / 氾濫発生情報 等）
+  category: string;
+  // 📌 種別コード
+  categoryCode: string;
+  // ⚠️ 重要度: 解除=0 / 氾濫注意情報=2 / 氾濫警戒情報=3 / 氾濫危険情報=4 / 氾濫発生情報=5
+  severity: number;
+  // 📌 解除・取消かどうか
+  cancelled: boolean;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📝 標題
+  title: string;
+  // 📝 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+  // 📍 対象観測所と水位状況
+  stations: FloodStation[];
+}
+
+// ------------------------------------------
+// 📌 土砂災害警戒情報
+// ------------------------------------------
+export interface SedimentEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "sediment";
+  // 📍 都道府県名
+  prefName: string;
+  // 📍 市町村名
+  cityName: string;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📝 見出し文
+  headline: string;
+  // 📌 解除イベントかどうか
+  released: boolean;
+}
+
+// ------------------------------------------
+// 📌 竜巻注意情報
+// ------------------------------------------
+export interface TornadoEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "tornado";
+  // 📌 発表官署
+  office: string;
+  // 📍 対象地域
+  areas: string[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 🕐 有効期限。無ければ null
+  validUntil: string | null;
+  // 📝 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+  // 📌 目撃情報付きかどうか
+  witnessed: boolean;
+}
+
+// ------------------------------------------
+// 📌 記録的短時間大雨情報
+// ------------------------------------------
+export interface RecordRainEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "record-rain";
+  // 📌 発表官署
+  office: string;
+  // 📍 対象地域
+  areas: string[];
+  // 📍 雨量を観測・解析した地点。無ければ null
+  station: string | null;
+  // 📌 雨量（ミリ）。抽出できなければ null
+  rainfallMm: number | null;
+  // 📌 雨量の原文。抽出できなければ null
+  rainfallLabel: string | null;
+  // 📌 雨量の種別（観測 / 解析雨量 / 判別不能）
+  rainfallType: "observed" | "analysis" | null;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📝 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+}
+
+// ------------------------------------------
+// 📌 顕著な大雨に関する情報（線状降水帯）
+// ------------------------------------------
+export interface LinearRainEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "linear-rain";
+  // 📌 発表官署
+  office: string;
+  // 📝 標題
+  title: string;
+  // 📍 対象地域
+  areas: string[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📝 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+}
+
+// ------------------------------------------
+// 🌋 火山系
+// ------------------------------------------
+export interface VolcanoEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "volcano";
+  // 🌋 火山名
+  volcanoName: string;
+  // 📌 種別名
+  category: string;
+  // 📌 レベル。電文・区域により意味が異なる（火山は噴火警戒レベル、熱中症はアラートのレベル）
+  level: number | null;
+  // 📌 レベルの名称。無ければ null の場合がある
+  levelName: string | null;
+  // 📍 対象地域
+  areas: string[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📝 標題
+  title: string;
+  // 📝 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+}
+
+// ------------------------------------------
+// 🏞️ 河川観測値
+// ------------------------------------------
+export interface RiverEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "river";
+  // 📌 観測種別（level = 水位観測所 / rain = 雨量観測所）
+  metric: "level" | "rain";
+  // 📍 観測所コード
+  stationCode: string;
+  // 📍 観測所名
+  stationName: string;
+  // 🏞️ 河川名
+  riverName: string;
+  // 🏞️ 水系名
+  systemName: string;
+  // 🌊 現在値。欠測時は null
+  value: number | null;
+  // 📌 10分雨量（mm）。雨量観測所のみが持つ
+  rain10m: number | null;
+  // 🕐 観測時刻
+  observedAt: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📌 基準水位との比較状態
+  levelState: string;
+  // ⚠️ 状態の数値化: 平常=0 / 水防団待機=1 / 氾濫注意=2 / 避難判断=3 / 氾濫危険=4 / 氾濫発生=5 / 欠測=-1
+  stateSeverity: number;
+  // 📌 基準水位（m）。設定が無い観測所では null
+  thresholds: {
+    // 📌 水防団待機水位
+    standby: number | null;
+    // 📌 氾濫注意水位
+    caution: number | null;
+    // 📌 避難判断水位
+    refuge: number | null;
+    // 📌 氾濫危険水位
+    danger: number | null;
+    // 📌 氾濫発生水位
+    flood: number | null;
+  };
+}
+
+// ------------------------------------------
+// 🏞️ ダム諸量
+// ------------------------------------------
+export interface DamEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "dam";
+  // 📍 ダムコード
+  damCode: string;
+  // 📌 名称
+  name: string;
+  // 🏞️ 河川名
+  riverName: string;
+  // 🏞️ 水系名
+  systemName: string;
+  // 🌊 貯水位（m）。欠測時は null
+  storageLevel: number | null;
+  // 🌊 貯水率（%）。欠測時は null
+  storageRate: number | null;
+  // 🌊 全流入量。欠測時は null
+  inflow: number | null;
+  // 🌊 全放流量。欠測時は null
+  outflow: number | null;
+  // 📌 放流中かどうか
+  discharging: boolean;
+  // 🕐 観測時刻
+  observedAt: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+}
+
+// ------------------------------------------
+// 🌡️ 熱中症警戒アラート
+// ------------------------------------------
+export interface HeatEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "heat";
+  // 📍 区域コード
+  areaCode: string;
+  // 📍 区域名
+  areaName: string;
+  // 📍 都道府県名
+  prefName: string;
+  // 🌡️ 0=発表なし / 1=熱中症警戒アラート / 2=熱中症特別警戒アラートの判定 / 3=熱中症特別警戒アラート
+  level: number;
+  // 📌 レベルの名称。無ければ null の場合がある
+  levelName: string;
+  // 📌 対象日1（当日）とそのフラグ
+  target1: { date: string; flag: number };
+  // 📌 対象日2（翌日）とそのフラグ
+  target2: { date: string; flag: number };
+  // 🌡️ 日最高 WBGT。地点別値が無ければ null
+  maxWbgt: number | null;
+  // 🌡️ 日最高 WBGT を記録した地点名。無ければ null
+  maxWbgtStation: string | null;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（JST 表記）
+  time: string;
+  // 📌 解除イベントかどうか
+  released: boolean;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全14種別）
+// ------------------------------------------
+export type NotifiableEvent =
+  | QuakeEvent
+  | EewEvent
+  | TsunamiEvent
+  | WarningEvent
+  | TyphoonEvent
+  | FloodEvent
+  | SedimentEvent
+  | TornadoEvent
+  | RecordRainEvent
+  | LinearRainEvent
+  | VolcanoEvent
+  | RiverEvent
+  | DamEvent
+  | HeatEvent;
+
+// 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
+export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
+
+export function isNotifiableEvent(e: A2sEventBase): e is NotifiableEvent {
+  return (NOTIFIABLE_KINDS as readonly string[]).includes(e.kind);
+}
+
+// ------------------------------------------
+// 📡 A.A.S の状態（GET /v1/status の応答）
+// ------------------------------------------
+export interface A2sStatus {
+  // 📌 正常かどうか
+  ok: boolean;
+  // 📌 サービス名
+  service: string;
+  // 📌 バージョン
+  version: string;
+  // 🚨 EEW 配信を行っているかどうか
+  eewDelivery: boolean;
+  // 🔢 接続中の SSE クライアント数
+  sseClients: number;
+  // 🔢 種別ごとの保持件数
+  counts: Record<string, number>;
+  // 📡 取り込みが確認できた全経路（status では経路ごとの状態）
+  sources: Record<string, { lastSuccessAt?: string; lastEventAt?: string }>;
+}
+
+// ------------------------------------------
+// 📦 マスターデータの索引エントリ
+// ------------------------------------------
+export interface MasterDatasetInfo {
+  // 📌 名称
+  name: string;
+  // 🔢 件数。未取得の場合は null
+  count: number | null;
+  // 🕐 生成時刻。未取得の場合は null
+  generatedAt: string | null;
+  // 📌 取得可能かどうか
+  available: boolean;
+}
