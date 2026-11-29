@@ -31,7 +31,7 @@ A.A.S（Aegis Alert System）から受け取った防災情報を Discord に届
 | 変数 | 必須 | 内容 |
 |---|---|---|
 | `DISCORD_TOKEN` | 必須 | Discord Bot のトークン |
-| `DISCORD_CLIENT_ID` | 必須 | Discord アプリケーションのクライアント ID（コマンド登録用） |
+| `DISCORD_CLIENT_ID` | 任意 | Discord アプリケーションのクライアント ID（ギルド登録を使う場合のみ必要。それ以外はトークンから解決する） |
 | `DISCORD_GUILD_ID` | 任意 | 開発用にコマンドを即時登録するギルド ID。未指定ならグローバル登録 |
 | `A2S_BASE_URL` | 任意 | A.A.S のベース URL。既定は `http://localhost:8730` |
 | `A2S_TOKEN` | 必須 | A.A.S のクライアントトークン |
@@ -44,7 +44,7 @@ A.A.S（Aegis Alert System）から受け取った防災情報を Discord に届
 ```bash
 cp .env.example .env   # 値を記入する
 ./build.sh             # テスト＋ビルド（成果物は dist/src/index.js）
-npm run deploy         # スラッシュコマンドの登録
+npm run deploy         # 任意: 起動せずにスラッシュコマンドを登録する（起動時にも自動で登録される）
 npm start              # 起動
 ```
 

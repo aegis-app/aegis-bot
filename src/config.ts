@@ -7,8 +7,10 @@
 export interface Config {
   // 📌 Discord の Bot トークン
   discordToken: string;
-  // 📌 Discord のアプリケーション（クライアント）ID
-  discordClientId: string;
+  // 📌 Discord のアプリケーション（クライアント）ID。
+  // ギルド登録（DISCORD_GUILD_ID 指定時）にだけ必要で、それ以外は
+  // トークンから解決するため任意
+  discordClientId: string | null;
   // 📌 開発用にコマンドを即時登録するギルド ID（任意）
   discordGuildId: string | null;
   // 🌐 A.A.S のベース URL
@@ -31,7 +33,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     discordToken: required(env, "DISCORD_TOKEN"),
-    discordClientId: required(env, "DISCORD_CLIENT_ID"),
+    discordClientId: env.DISCORD_CLIENT_ID?.trim() || null,
     discordGuildId: env.DISCORD_GUILD_ID?.trim() || null,
     a2sBaseUrl: (env.A2S_BASE_URL?.trim() || "http://localhost:8730").replace(/\/+$/, ""),
     a2sToken: required(env, "A2S_TOKEN"),

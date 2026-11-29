@@ -72,7 +72,7 @@ cd aegis-bot
 npm ci
 cp .env.example .env   # fill in your tokens
 npm run build
-npm run deploy         # register the slash commands
+npm run deploy         # optional: register the slash commands without starting the bot (startup registers them too)
 npm start
 ```
 
@@ -84,7 +84,7 @@ scopes (permissions value `117760` covers what the bot needs).
 | Variable | Required | Description |
 |---|---|---|
 | `DISCORD_TOKEN` | Yes | The Discord bot token |
-| `DISCORD_CLIENT_ID` | Yes | The Discord application client ID (used for command registration) |
+| `DISCORD_CLIENT_ID` | No | The Discord application client ID. Only needed for guild registration (when `DISCORD_GUILD_ID` is set); otherwise the ID is resolved from the token at registration time |
 | `DISCORD_GUILD_ID` | No | Guild ID for instant command registration during development. Omit for global registration |
 | `A2S_BASE_URL` | No | Base URL of your A.A.S hub. Defaults to `http://localhost:8730` |
 | `A2S_TOKEN` | Yes | A client token for the A.A.S hub |
