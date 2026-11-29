@@ -14,6 +14,7 @@ import {
   assembleReportMap,
   dateValues,
   isValidCoord,
+  panelYsFor,
   scaleColor,
   scaleRadius,
   type MapPoint,
@@ -41,8 +42,6 @@ export function eewMarkerLabel(scale: number, scaleToValue: number | null): stri
   const openEnded = scaleToValue === 99;
   return openEnded ? `${label}↑` : label;
 }
-
-const PANEL_YS = [24, 136, 196, 276, 380];
 
 // 📋 EEW レポートのパネル項目
 export function eewPanelItems(e: EewEvent, areaCount: string | null): ReportPanelItem[] {
@@ -184,15 +183,15 @@ export async function buildEewMapPng(
   const anyOpenEnded = areaPoints.some((p) => p.openEnded);
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? eewRegionScales(e, areaPoints, regions) : null;
+  const items = eewPanelItems(e, eewAreaCount(e));
   return assembleReportMap({
     titleMain: e.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）",
     titleSub: "Earthquake Early Warning",
-    titleWidth: 348,
     issueTime: e.time,
     points,
     hypo,
-    panelItems: eewPanelItems(e, eewAreaCount(e)),
-    panelYs: PANEL_YS,
+    panelItems: items,
+    panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
     labelMode: "choose",
     legend: anyOpenEnded ? "↑ … 程度以上（予想の下限のみ判明）" : undefined,
