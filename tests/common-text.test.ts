@@ -3,7 +3,7 @@
 // ==========================================
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isoToJstLabel, joinHeadlineAndText } from "../src/embeds/common.js";
+import { isoToJstLabel, joinHeadlineAndText, parseEventTime } from "../src/embeds/common.js";
 
 test("本文が見出しで始まる場合は本文だけを返す（重複させない）", () => {
   assert.equal(
@@ -25,6 +25,25 @@ test("片方が空の場合はもう一方だけを返す", () => {
   assert.equal(joinHeadlineAndText("", "本文です。"), "本文です。");
   assert.equal(joinHeadlineAndText("見出し", ""), "見出し");
   assert.equal(joinHeadlineAndText("", ""), "");
+});
+
+test("parseEventTime: JST 表記は Asia/Tokyo として明示的に解釈する", () => {
+  // 🧪 "2026/11/28 07:31:00" (JST) = 2026-11-27T22:31:00Z
+  assert.equal(parseEventTime("2026/11/28 07:31:00")?.toISOString(), "2026-11-27T22:31:00.000Z");
+  // 🧪 秒なし（河川・ダムの観測時刻）も同じ規則で解釈する
+  assert.equal(parseEventTime("2026/11/28 07:00")?.toISOString(), "2026-11-27T22:00:00.000Z");
+});
+
+test("parseEventTime: ISO 8601（オフセット付き・Z）はそのまま解釈する", () => {
+  assert.equal(parseEventTime("2026-11-28T07:00:00+09:00")?.toISOString(), "2026-11-27T22:00:00.000Z");
+  assert.equal(parseEventTime("2026-11-28T00:00:00.000Z")?.toISOString(), "2026-11-28T00:00:00.000Z");
+});
+
+test("parseEventTime: 解釈できない表記は null", () => {
+  assert.equal(parseEventTime("不明"), null);
+  assert.equal(parseEventTime(""), null);
+  assert.equal(parseEventTime(null), null);
+  assert.equal(parseEventTime(undefined), null);
 });
 
 test("isoToJstLabel: UTC 表記を JST に変換する", () => {

@@ -8,7 +8,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { WarningEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, setEventTimestamp } from "./common.js";
 
 export function warningSeverityLabel(severity: number): string {
   switch (severity) {
@@ -60,6 +60,7 @@ export function buildWarningEmbed(e: WarningEvent, change: "publish" | "change" 
   if (e.headline) embed.setDescription(e.headline);
   const lines = warningLines(e);
   if (lines.length > 0) embed.addFields({ name: "発表中の警報・注意報", value: lines.join("\n") });
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }
 

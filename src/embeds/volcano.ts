@@ -6,7 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { VolcanoEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText, setEventTimestamp } from "./common.js";
 
 export function volcanoColor(e: Pick<VolcanoEvent, "category" | "level">): number {
   if (e.category === "噴火速報") return 0xd32f2f;
@@ -94,5 +94,6 @@ export function buildVolcanoEmbed(e: VolcanoEvent): EmbedBuilder {
   }
   const desc = joinHeadlineAndText(e.headline, reformatVolcanoText(e.text));
   if (desc) embed.setDescription(truncateText(desc, 1200));
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }

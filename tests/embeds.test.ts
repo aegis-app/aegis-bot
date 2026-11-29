@@ -102,6 +102,20 @@ test("地震 Embed: 震度表記と出典フッター（｜区切り・括弧な
   assert.equal(fields["各地の最大震度"], "群馬県 5+ / 埼玉県 5-");
 });
 
+test("Embed タイムスタンプ: 発生時刻（JST）を設定する", () => {
+  // 🧪 地震は time、EEW は originTime、津波は time（発表時刻）
+  assert.equal(buildQuakeEmbed(quake()).toJSON().timestamp, "2026-11-27T22:31:00.000Z");
+  assert.equal(buildEewEmbed(eew()).toJSON().timestamp, "2026-11-27T22:31:00.000Z");
+  assert.equal(buildTsunamiEmbed(tsunami()).toJSON().timestamp, "2026-11-27T22:35:00.000Z");
+  // 🧪 海外地震は originTime を優先する
+  const foreign = buildQuakeEmbed(
+    quake({ foreign: true, originTime: "2026/11/28 07:30:00", time: "2026/11/28 07:35:00" }),
+  ).toJSON();
+  assert.equal(foreign.timestamp, "2026-11-27T22:30:00.000Z");
+  // 🧪 解釈できない時刻はタイムスタンプを設定しない
+  assert.equal(buildQuakeEmbed(quake({ time: "不明" })).toJSON().timestamp, undefined);
+});
+
 test("地震 Embed: 深さ 0 は「ごく浅い」、不明は「不明」", () => {
   const shallow = buildQuakeEmbed(quake({ depthKm: 0 })).toJSON();
   const f1 = Object.fromEntries((shallow.fields ?? []).map((f) => [f.name, f.value]));

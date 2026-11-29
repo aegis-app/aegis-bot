@@ -6,7 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { TyphoonEvent } from "../types.js";
-import { JMA_FOOTER, truncateText } from "./common.js";
+import { JMA_FOOTER, truncateText, setEventTimestamp } from "./common.js";
 
 export function typhoonTitle(e: TyphoonEvent): string {
   let title = "台風情報";
@@ -27,5 +27,6 @@ export function buildTyphoonEmbed(e: TyphoonEvent): EmbedBuilder {
   const lines = (e.lines ?? []).filter((l) => typeof l === "string" && l !== "");
   if (lines.length > 0) embed.setDescription(truncateText(lines.join("\n"), 1500));
   if (e.time) embed.addFields({ name: "日時", value: e.time, inline: true });
+  setEventTimestamp(embed, e.time);
   return embed;
 }

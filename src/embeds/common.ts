@@ -21,6 +21,49 @@ export const RIVER_FOOTER = "出典: 国土交通省 川の防災情報｜A.A.S 
 // 利用している旨の明記が利用条件）
 export const HEAT_FOOTER = "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文";
 
+import type { EmbedBuilder } from "discord.js";
+
+// ------------------------------------------
+// 🕐 イベント時刻の解釈と Embed タイムスタンプ
+// ------------------------------------------
+// 🕐 A.A.S のイベント時刻を Date に解釈する。JST 表記
+// "YYYY/MM/DD HH:mm:ss"（秒なしもある）は Asia/Tokyo の壁時計として
+// 明示的に解釈し、ISO 8601（オフセット付き）はそのまま解釈する。
+// タイムゾーン指定のない ISO 風表記も JST として扱う。
+// 解釈できなければ null を返す
+export function parseEventTime(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const text = value.trim();
+  const m = /^(\d{4})[/-](\d{2})[/-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (m && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(text)) {
+    // 📌 タイムゾーン指定のない表記は JST（UTC+9）として解釈する
+    const utc = Date.UTC(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]) - 9,
+      Number(m[5]),
+      Number(m[6] ?? 0),
+    );
+    const date = new Date(utc);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+// 🕐 Embed のタイムスタンプに発生時刻を設定する（Aegis Bot 共通
+// 仕様 §9）。解釈できなければ設定しない。本文の時刻項目は別途
+// そのまま出す
+export function setEventTimestamp(
+  embed: EmbedBuilder,
+  value: string | null | undefined,
+): EmbedBuilder {
+  const date = parseEventTime(value);
+  if (date) embed.setTimestamp(date);
+  return embed;
+}
+
 // ------------------------------------------
 // 🕐 時刻・文字列の整形
 // ------------------------------------------

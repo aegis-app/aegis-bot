@@ -7,7 +7,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { DamEvent } from "../types.js";
-import { RIVER_FOOTER } from "./common.js";
+import { RIVER_FOOTER, setEventTimestamp } from "./common.js";
 
 // ------------------------------------------
 // 🏞️ ダム Embed の構築
@@ -27,5 +27,6 @@ export function buildDamEmbed(e: DamEvent): EmbedBuilder {
       { name: "全流入量", value: num(e.inflow, "m³/s"), inline: true },
       { name: "全放流量", value: num(e.outflow, "m³/s"), inline: true },
     );
+  setEventTimestamp(embed, e.observedAt);
   return embed;
 }
