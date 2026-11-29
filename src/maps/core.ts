@@ -628,6 +628,120 @@ function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, maxLines: 
 }
 
 // ------------------------------------------
+// 📋 パネル配置（項目の高さモデル）
+// ------------------------------------------
+// 📌 従来は地震・EEW が固定の開始 Y 列（PANEL_YS）、津波だけが
+// 種別の高さ表で積み上げる方式で、方式が分かれていた。EEW で
+// 項目数が多い場合に最終項目の注記（第N報）が固定位置の全国
+// 概観図（OVERVIEW_Y〜）の下に隠れる問題があったため（Issue
+// #15）、配置計算をここへ統一した: 各項目の開始 Y は、前の項目の
+// 「中身の高さ＋余白」（スロット高さ）で積み上げる。
+// 📐 中身の下端は drawPanel の描画ジオメトリ（ベースライン位置）
+// と、同梱フォント（Noto Sans JP）のディセンダント実測から
+// 求める。スロット高さは従来の固定間隔（地震・EEW・津波）を
+// ほぼ再現しつつ、震源地の折り返し行数と注記の有無で伸縮する。
+
+// 📌 パネル先頭項目の開始 Y
+export const PANEL_TOP = 24;
+
+// 📏 レイアウト計測用の使い回しコンテキスト（登録済みの同梱
+// フォントを使うため、実描画と同じ寸法になる）
+let panelMeasureCtx: SKRSContext2D | null = null;
+function measureCtx(): SKRSContext2D {
+  panelMeasureCtx ??= createCanvas(1, 1).getContext("2d");
+  return panelMeasureCtx;
+}
+
+// 📐 震源地項目の折り返し行数（drawPanel と同じ条件で数える）
+function epicenterLineCount(item: ReportPanelItem, ctx: SKRSContext2D): number {
+  ctx.font = `bold 23px ${FONT}`;
+  return Math.max(1, wrapText(ctx, item.values[0] ?? "", PANEL_W - 40, 2).length);
+}
+
+/**
+ * 📐 項目の「中身の下端」を、項目先頭からの相対 px で返す。
+ * drawPanel のベースライン位置に、同梱フォントのディセンダント
+ * 実測（62px で最大 7、22px で最大 5、23px で 3、29px で最大 3、
+ * 14px で 1）を加えたもの。概観図へ重ならないことの保証と、
+ * スロット高さの基礎になる。
+ */
+export function panelItemContentBottom(item: ReportPanelItem, ctx: SKRSContext2D = measureCtx()): number {
+  switch (item.kind) {
+    case "big":
+      // 📌 値のベースライン +78
+      return 85;
+    case "grade":
+      // 📌 区分バンドの矩形下端（+26 から高さ 46）
+      return 72;
+    case "date": {
+      // 📌 行ベースライン +46 / +74（行間 28）
+      const lines = Math.min(2, Math.max(1, item.values.length));
+      return 51 + 28 * (lines - 1);
+    }
+    case "epicenter": {
+      // 📌 値のベースライン +46（行間 29）。注記がある場合は
+      // 注記のベースライン +52+29×行数 が下端になる
+      const lines = epicenterLineCount(item, ctx);
+      return item.note ? 53 + 29 * lines : 49 + 29 * (lines - 1);
+    }
+    case "value":
+      // 📌 値のベースライン +50。注記がある場合は注記の
+      // ベースライン +72 が下端になる
+      return item.note ? 73 : 53;
+  }
+}
+
+/**
+ * 📐 項目のスロット高さ（次の項目の開始位置までの距離）。
+ * 中身の下端に、次項目の見出しとの間の余白を加えたもの。
+ */
+export function panelItemHeight(item: ReportPanelItem, ctx: SKRSContext2D = measureCtx()): number {
+  switch (item.kind) {
+    case "big":
+      return 108;
+    case "grade":
+      return 96;
+    case "date": {
+      const lines = Math.min(2, Math.max(1, item.values.length));
+      return 54 + 28 * (lines - 1);
+    }
+    case "epicenter":
+      // 📌 中身の下端 + 10（折り返し行数と注記の有無で伸縮）
+      return panelItemContentBottom(item, ctx) + 10;
+    case "value":
+      return item.note ? 82 : 60;
+  }
+}
+
+export interface PanelLayout {
+  // 📋 各項目の開始 Y 座標
+  ys: number[];
+  // 📋 各項目の中身の下端（絶対 Y）
+  bottoms: number[];
+  // 📋 最終項目の中身の下端（絶対 Y。項目が無ければ PANEL_TOP）
+  bottom: number;
+}
+
+// 📋 パネル項目の配置を計算する（先頭は PANEL_TOP、以後は前項目の
+// スロット高さで積み上げる）
+export function panelLayout(items: ReportPanelItem[], ctx: SKRSContext2D = measureCtx()): PanelLayout {
+  const ys: number[] = [];
+  const bottoms: number[] = [];
+  let y = PANEL_TOP;
+  for (const item of items) {
+    ys.push(y);
+    bottoms.push(y + panelItemContentBottom(item, ctx));
+    y += panelItemHeight(item, ctx);
+  }
+  return { ys, bottoms, bottom: bottoms[bottoms.length - 1] ?? PANEL_TOP };
+}
+
+// 📋 パネル項目の開始 Y 座標列（panelLayout の Y だけが要る場合）
+export function panelYsFor(items: ReportPanelItem[], ctx: SKRSContext2D = measureCtx()): number[] {
+  return panelLayout(items, ctx).ys;
+}
+
+// ------------------------------------------
 // 🗾 地域ごとの描画
 // ------------------------------------------
 interface MapRegion {
@@ -833,6 +947,22 @@ async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<voi
 // ------------------------------------------
 // 🗾 レポート形式マップの組み立て（メイン入口）
 // ------------------------------------------
+// 📐 凡例ボックスの高さ
+const LEGEND_H = 26;
+
+/**
+ * 📐 凡例ボックスの上端 Y を返す（純粋関数）。
+ * 差し込み図が無い場合は地図左下（MAP_H-40）。差し込み図がある
+ * 場合は、その上に INSET_MARGIN の余白を空けて逃がす（左下固定
+ * のままだと凡例が差し込み図の上に描かれてしまうため。Issue #15）。
+ * insetCount は積み重なる差し込み図の段数（0〜2）。
+ */
+export function legendTopFor(insetCount: number): number {
+  if (insetCount <= 0) return MAP_H - 40;
+  const topInsetY = MAP_H - INSET_MARGIN - insetCount * INSET_H - (insetCount - 1) * INSET_MARGIN;
+  return topInsetY - INSET_MARGIN - LEGEND_H;
+}
+
 // 🎨 ヘッダーバックパネルの色。左下の凡例（0.72）より少し薄いのは、
 // パネルの面積が大きく、下の地図を残すため（Issue #8、DESIGN.md §8）
 const HEADER_PANEL_BG = "rgba(4,10,16,0.62)";
@@ -868,8 +998,6 @@ export interface AssembleReportMapOptions {
   titleMain: string;
   // 📝 タイトル（英語サブ）
   titleSub: string;
-  // 📌 タイトルの想定幅（サブタイトルの配置用）
-  titleWidth: number;
   // 🕐 発行時刻の表記
   issueTime: string;
   // 📍 描く点群
@@ -983,11 +1111,12 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   const titleSubW = ctx.measureText(opts.titleSub).width;
   ctx.font = `16px ${FONT}`;
   const issueTimeW = ctx.measureText(opts.issueTime).width;
-  // 📐 タイトル行の実描画幅。サブタイトルは titleWidth（呼び出し側の
-  // 見積り）の位置に描かれ、実測のタイトル幅より右へ出ることがある
-  // ため、大きい方を基準にしてサブタイトルがパネルからはみ出さない
-  // ようにする
-  const titleLineW = Math.max(titleMainW, opts.titleWidth) + 12 + titleSubW;
+  // 📐 タイトル行の実描画幅（タイトル実測＋間隔 12＋サブタイトル
+  // 実測）。旧方式の titleWidth（呼び出し側の見積り 288/348）は
+  // 実測（224〜308）を 40〜68px 上回り、サブタイトルとの間に
+  // 不自然な空きができていたため、実測に一本化した（Issue #15）。
+  // サブタイトルもタイトル実測幅の直後に描く
+  const titleLineW = titleMainW + 12 + titleSubW;
   const headerPanel = headerPanelRect(titleLineW, issueTimeW);
   ctx.fillStyle = HEADER_PANEL_BG;
   ctx.beginPath();
@@ -1000,19 +1129,24 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.fillText(opts.titleMain, 24, 42);
   ctx.font = `15px ${FONT}`;
   ctx.fillStyle = "#cfe3f5";
-  ctx.fillText(opts.titleSub, 24 + opts.titleWidth + 12, 42);
+  ctx.fillText(opts.titleSub, 24 + titleMainW + 12, 42);
   ctx.fillStyle = "#ffffff";
   ctx.font = `16px ${FONT}`;
   ctx.fillText(opts.issueTime, 24, 68);
 
   // 📝 凡例（地図左下）とクレジット（地図右下）
+  // 📐 差し込み図がある場合、凡例は差し込み図の上へ逃がす
+  const insetCount = hasRemote
+    ? (split.southwest.length > 0 ? 1 : 0) + (split.ogasawara.length > 0 ? 1 : 0)
+    : 0;
   if (opts.legend) {
     ctx.font = `14px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(opts.legend).width) + 16;
+    const legendTop = legendTopFor(insetCount);
     ctx.fillStyle = "rgba(4,10,16,0.72)";
-    ctx.fillRect(16, MAP_H - 40, lw, 26);
+    ctx.fillRect(16, legendTop, lw, LEGEND_H);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(opts.legend, 24, MAP_H - 22);
+    ctx.fillText(opts.legend, 24, legendTop + 18);
   }
   ctx.fillStyle = "#dfe9f5";
   ctx.font = `13px ${FONT}`;

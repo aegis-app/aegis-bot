@@ -14,6 +14,7 @@ import { tsunamiGradeLabel } from "../embeds/tsunami.js";
 import {
   assembleReportMap,
   dateValues,
+  panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
 import {
@@ -73,14 +74,6 @@ const GRADE_PANEL_COLORS: Record<string, string> = {
   Unknown: "#64b5f6",
 };
 
-const PANEL_KIND_HEIGHTS: Record<ReportPanelItem["kind"], number> = {
-  grade: 96,
-  date: 80,
-  value: 68,
-  epicenter: 100,
-  big: 116,
-};
-
 // 📋 津波レポートのパネル項目
 export function tsunamiPanelItems(
   t: TsunamiEvent,
@@ -118,17 +111,6 @@ export function tsunamiPanelItems(
     });
   }
   return items;
-}
-
-// 📋 パネル項目の開始 Y 座標列（項目種別の高さから積み上げる）
-function panelYsFor(items: ReportPanelItem[]): number[] {
-  const ys: number[] = [];
-  let y = 24;
-  for (const item of items) {
-    ys.push(y);
-    y += PANEL_KIND_HEIGHTS[item.kind];
-  }
-  return ys;
 }
 
 const ISLAND_SOUTHWEST = new Set([
@@ -204,7 +186,6 @@ export async function buildTsunamiMapPng(
   return assembleReportMap({
     titleMain: `津波情報（${tsunamiGradeLabel(t.grade)}）`,
     titleSub: "Tsunami Information",
-    titleWidth: 348,
     issueTime: t.time,
     points: points.map((p) => ({
       name: p.name,

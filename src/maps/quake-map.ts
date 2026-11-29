@@ -14,6 +14,7 @@ import type { QuakeEvent } from "../types.js";
 import {
   assembleReportMap,
   isValidCoord,
+  panelYsFor,
   scaleColor,
   scaleRadius,
   type MapPoint,
@@ -142,8 +143,6 @@ export function reportTsunamiText(tsunamiKind: string | null | undefined): strin
   }
 }
 
-const PANEL_YS = [24, 140, 200, 282, 392];
-
 // 📋 地震レポートのパネル項目
 export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
@@ -194,15 +193,15 @@ export async function buildQuakeMapPng(
   if (points.length === 0 && !hypo) return null;
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
+  const items = quakePanelItems(e);
   return assembleReportMap({
     titleMain: "各地域の震度情報",
     titleSub: "Seismic Intensity Area Report",
-    titleWidth: 288,
     issueTime: e.announcedTime || e.time,
     points,
     hypo,
-    panelItems: quakePanelItems(e),
-    panelYs: PANEL_YS,
+    panelItems: items,
+    panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
     labelMode: "plan",
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
