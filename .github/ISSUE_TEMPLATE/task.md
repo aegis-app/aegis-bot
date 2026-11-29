@@ -2,7 +2,7 @@
 name: Task / Feature
 about: 作業・機能追加の Issue
 title: ""
-labels: []
+labels: task
 assignees: []
 ---
 
