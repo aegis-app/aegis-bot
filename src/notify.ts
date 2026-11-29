@@ -21,8 +21,9 @@ import { buildVolcanoEmbed } from "./embeds/volcano.js";
 import { buildRiverEmbed } from "./embeds/river.js";
 import { buildDamEmbed } from "./embeds/dam.js";
 import { buildHeatEmbed, buildHeatAllReleasedEmbed } from "./embeds/heat.js";
+import { buildEvacuationEmbed } from "./embeds/evacuation.js";
 
-// 🔄 イベントを Embed に変換する（全14種別）。
+// 🔄 イベントを Embed に変換する（全15種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -57,6 +58,8 @@ export function buildNotificationEmbed(
       return buildDamEmbed(event);
     case "heat":
       return buildHeatEmbed(event);
+    case "evacuation":
+      return buildEvacuationEmbed(event);
   }
 }
 

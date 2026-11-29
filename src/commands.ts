@@ -71,9 +71,10 @@ export const KIND_LABELS: Record<string, string> = {
   river: "河川観測値",
   dam: "ダム諸量",
   heat: "熱中症警戒アラート",
+  evacuation: "避難情報",
 };
 
-// 📌 /subscribe から切り替えられる種別（A2S の全14種別）
+// 📌 /subscribe から切り替えられる種別（A2S の全15種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 
 function buildSubscribeCommand(): SlashCommandOptionsOnlyBuilder {
@@ -247,7 +248,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
         "`/help` — このヘルプを表示する",
         "",
-        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 線状降水帯 / 火山情報 / 河川観測値 / ダム諸量 / 熱中症警戒アラート",
+        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 線状降水帯 / 火山情報 / 河川観測値 / ダム諸量 / 熱中症警戒アラート / 避難情報",
         "地震・EEW・津波の通知には地図画像が付きます。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。",
         "出典: 気象庁・P2P地震情報｜A.A.S 編集電文",
       ].join("\n"),
@@ -293,6 +294,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   jmaXmlEqvol: "気象庁防災情報XML（地震火山）",
   river: "川の防災情報",
   heat: "環境省 WBGT",
+  "evac-portal": "自治体防災ポータル",
   dmdss: "DMDSS",
   wolfx: "Wolfx",
 };
