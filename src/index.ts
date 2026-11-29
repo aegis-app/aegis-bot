@@ -16,6 +16,7 @@ import { loadMasterData, MasterCache, type MasterData } from "./master.js";
 import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
 import { handleInteraction } from "./commands.js";
+import { registerCommands } from "./deploy.js";
 import { startPresence } from "./presence.js";
 import { createLogger } from "./log.js";
 
@@ -106,6 +107,16 @@ async function main(): Promise<void> {
 
   client.once(Events.ClientReady, async () => {
     log(`Discord にログインしました: ${client.user?.tag ?? ""}`);
+    // 📣 コマンド登録は起動時に1回行う。失敗しても Bot は落とさない
+    // （通知の配信を止めないため。単独スクリプト npm run deploy でも
+    // 登録できる）
+    void registerCommands(config)
+      .then((count) => commandLog(`スラッシュコマンドを ${count} 件登録しました`))
+      .catch((err) =>
+        commandLog(
+          `スラッシュコマンドの登録に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
     startPresence(client, a2s);
     master = await loadMasterData(a2s, createLogger("master"));
     masterCache.seed("stations", { stations: master.stations });
