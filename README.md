@@ -1,0 +1,112 @@
+# A.E.G.I.S
+
+A Discord bot that delivers Japanese disaster information — earthquakes,
+Earthquake Early Warnings (EEW), tsunamis, weather warnings, and more —
+from [A.A.S (Aegis Alert System)](https://github.com/aegis-app/aegis-alert-system)
+to Discord channels.
+
+[日本語版 README](README.ja.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/aegis-app/aegis-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/aegis-app/aegis-bot/actions/workflows/ci.yml)
+
+## Overview
+
+A.E.G.I.S subscribes to the normalized event stream of an A.A.S hub and
+posts notifications to Discord channels that opted in. The bot talks to
+A.A.S only: live events arrive over SSE (`/v1/stream`), gaps after a
+reconnect are backfilled over REST with `since=`, and the master data
+used for map rendering (intensity stations, tsunami zones, coastlines,
+and more) is fetched from the hub's `/v1/master/*` endpoints. The bot
+never connects to P2P or Wolfx feeds directly.
+
+This repository is a from-scratch recreation (v1.0.0) of the bot that
+has been in production since 2026-11-27. The established behaviour —
+message formats, notation rules, subscription model, and storage
+format — is preserved; see [DESIGN.md](DESIGN.md) for the parity
+inventory and the decision log.
+
+## Features
+
+- **All 14 A.A.S event kinds**: quake, EEW, tsunami, weather warnings,
+  typhoon, flood, sediment disaster, tornado, record-breaking
+  short-duration heavy rain, linear rain band, volcano, river, dam,
+  and heatstroke alerts
+- **Report-style map images** (1280×720) for quakes, EEW, and tsunamis,
+  rendered with @napi-rs/canvas and bundled fonts; coordinates are
+  never altered, only marker placement is adjusted
+- **Per-channel subscriptions** with per-kind on/off switches and a
+  minimum intensity filter for quakes
+- **Stale-quake guard**: quakes first seen 60+ minutes after occurrence
+  are recorded silently and only re-notified when a correction raises
+  the maximum intensity
+- **Daily quake summary** for the previous day, posted at 07:00 JST
+- **Master data served by the hub** — no dataset files bundled with
+  the bot
+
+## Commands
+
+| Command | Description | Notes |
+|---|---|---|
+| `/subscribe` | Start notifications in this channel | Per-kind on/off (all 14 kinds) and minimum intensity. Requires the Manage Channel permission |
+| `/unsubscribe` | Stop notifications in this channel | Requires the Manage Channel permission |
+| `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of all 9 master datasets (index re-fetched at invocation) |
+| `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
+| `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
+| `/stats` | Show quake statistics for the retention window (up to 72 hours) | Counts, maximum intensity, per-intensity counts |
+| `/test` | Post sample notifications to this channel (display check) | Kind: quake / EEW / tsunami / all (up to 3 posts). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
+| `/help` | Show usage | |
+
+## Requirements
+
+- Node.js 20 or later
+- A Discord application with a bot user
+- A running [A.A.S (A2S) hub](https://github.com/aegis-app/aegis-alert-system)
+  and a client token for it
+
+## Setup
+
+```bash
+git clone https://github.com/aegis-app/aegis-bot.git
+cd aegis-bot
+npm ci
+cp .env.example .env   # fill in your tokens
+npm run build
+npm run deploy         # register the slash commands
+npm start
+```
+
+Invite the bot to your server with the `bot` and `applications.commands`
+scopes (permissions value `117760` covers what the bot needs).
+
+## Configuration
+
+| Variable | Required | Description |
+|---|---|---|
+| `DISCORD_TOKEN` | Yes | The Discord bot token |
+| `DISCORD_CLIENT_ID` | Yes | The Discord application client ID (used for command registration) |
+| `DISCORD_GUILD_ID` | No | Guild ID for instant command registration during development. Omit for global registration |
+| `A2S_BASE_URL` | No | Base URL of your A.A.S hub. Defaults to `http://localhost:8730` |
+| `A2S_TOKEN` | Yes | A client token for the A.A.S hub |
+| `SUBSCRIPTIONS_FILE` | No | Where the subscription store is saved. Defaults to `data/subscriptions.json` |
+
+Real tokens live only in `.env`, which is git-ignored. Never commit them.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow (issue first,
+then branch, PR, and rebase merge), the commit message convention, and
+the release procedure. Design decisions are recorded in
+[DESIGN.md](DESIGN.md) (in Japanese), and changes are listed in
+[CHANGELOG.md](CHANGELOG.md) (in Japanese).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+The bundled fonts in `assets/fonts/` (Noto Sans JP) are licensed under
+the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
+
+Alert contents originate from public sources such as the Japan
+Meteorological Agency; redistributed telegrams are marked as edited
+telegrams (編集電文) in accordance with the source terms.
