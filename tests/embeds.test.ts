@@ -47,7 +47,7 @@ function quake(over: Partial<QuakeEvent> = {}): QuakeEvent {
     tsunamiKind: "None",
     tsunamiText: null,
     foreign: false,
-    issueType: "ScalePromptReport",
+    issueType: "DetailScale",
     issueCorrect: "",
     lat: 36.32,
     lon: 139.02,
@@ -95,7 +95,7 @@ function eew(over: Partial<EewEvent> = {}): EewEvent {
 
 test("地震 Embed: 震度表記と出典フッター（｜区切り・括弧なし）", () => {
   const embed = buildQuakeEmbed(quake()).toJSON();
-  assert.equal(embed.title, "地震情報 群馬県南部");
+  assert.equal(embed.title, "震源・震度情報 群馬県南部");
   assert.equal(embed.footer?.text, "出典: 気象庁・P2P地震情報｜A.A.S 編集電文");
   const fields = Object.fromEntries((embed.fields ?? []).map((f) => [f.name, f.value]));
   assert.equal(fields["最大震度"], "5+");
@@ -116,14 +116,14 @@ test("Embed タイムスタンプ: 発生時刻（JST）を設定する", () => 
   assert.equal(buildQuakeEmbed(quake({ time: "不明" })).toJSON().timestamp, undefined);
 });
 
-test("地震 Embed: 深さ 0 は「ごく浅い」、不明は「不明」", () => {
+test("地震 Embed: 深さ 0 は「ごく浅い」、未判明（null）の項目は出さない", () => {
   const shallow = buildQuakeEmbed(quake({ depthKm: 0 })).toJSON();
   const f1 = Object.fromEntries((shallow.fields ?? []).map((f) => [f.name, f.value]));
   assert.equal(f1["深さ"], "ごく浅い");
   const unknown = buildQuakeEmbed(quake({ depthKm: null, magnitude: null })).toJSON();
   const f2 = Object.fromEntries((unknown.fields ?? []).map((f) => [f.name, f.value]));
-  assert.equal(f2["深さ"], "不明");
-  assert.equal(f2["マグニチュード"], "不明");
+  assert.equal(f2["深さ"], undefined);
+  assert.equal(f2["マグニチュード"], undefined);
 });
 
 test("prefScaleLine: 上位を超えた分は「ほかN都道府県」", () => {
@@ -141,6 +141,7 @@ test("tsunamiKindLabel の対応", () => {
   assert.equal(tsunamiKindLabel("Warning"), "津波警報が発表されています");
   assert.equal(tsunamiKindLabel("MajorWarning"), "大津波警報が発表されています");
   assert.equal(tsunamiKindLabel("Unknown"), "調査中");
+  assert.equal(tsunamiKindLabel("Checking"), "調査中");
   assert.equal(tsunamiKindLabel("???"), "???");
 });
 
