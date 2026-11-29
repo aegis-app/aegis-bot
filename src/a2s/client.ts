@@ -140,9 +140,9 @@ export class A2sClient {
         this.noteUpdatedAt(e);
         await this.onEvent?.(e, { replay: false });
       }
-      if (sorted.length > 0) this.log(`A2S: 切断中の ${sorted.length} 件を REST で回収しました`);
+      if (sorted.length > 0) this.log(`切断中の ${sorted.length} 件を REST で回収しました`);
     } catch (err) {
-      this.log(`A2S: REST 回収に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`REST 回収に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -156,7 +156,7 @@ export class A2sClient {
         backoff = RECONNECT_MIN_MS;
       } catch (err) {
         if (this.running) {
-          this.log(`A2S: 接続が切れました: ${err instanceof Error ? err.message : String(err)}`);
+          this.log(`接続が切れました: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
       this.setConnected(false);
@@ -178,7 +178,7 @@ export class A2sClient {
       throw new Error(`A2S /v1/stream が ${res.status} を返しました`);
     }
     this.setConnected(true);
-    this.log("A2S: SSE に接続しました");
+    this.log("SSE に接続しました");
     // 📡 ready フレームが来るまでは再生中（保持イベントの再送）として扱う
     let replay = true;
     const reader = res.body.getReader();

@@ -17,6 +17,7 @@ import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
 import { handleInteraction } from "./commands.js";
 import { startPresence } from "./presence.js";
+import { createLogger } from "./log.js";
 
 // 🌊 A.E.G.I.S のエントリポイント。
 // Discord にログインし、A.A.S（A2S）へ SSE で接続して、防災情報の
@@ -24,7 +25,10 @@ import { startPresence } from "./presence.js";
 // フェーズ2: 全14種別の通知、地震・EEW・津波への地図添付、
 // /monitor・/stats、日刊地震サマリー（毎朝7時）。
 
-const log = (message: string) => console.log(`[${new Date().toISOString()}] ${message}`);
+// 📝 ログはコンポーネント付き（Aegis Bot 共通仕様 §8）。本体は main、
+// 注入先ごとに a2s / notify / master / summary / commands を割り当てる
+const log = createLogger("main");
+const commandLog = createLogger("commands");
 
 // ------------------------------------------
 // 📚 起動処理
@@ -61,21 +65,21 @@ async function main(): Promise<void> {
     baseUrl: config.a2sBaseUrl,
     token: config.a2sToken,
     onEvent: (event, opts) => notifier.handleEvent(event, opts),
-    log,
+    log: createLogger("a2s"),
   });
 
   // 📍 マスターデータ: 起動時に索引＋観測点を取得し、地図用の追加
   // データセットは MasterCache で遅延取得する
   let master: MasterData = { index: [], stations: [], stationPrefs: {}, loadedAt: null };
-  const masterCache = new MasterCache(a2s, log);
-  const mapService = new MapService(masterCache, () => master, log);
-  notifier = new Notifier(store, sender, log, mapService);
+  const masterCache = new MasterCache(a2s, createLogger("master"));
+  const mapService = new MapService(masterCache, () => master, createLogger("notify"));
+  notifier = new Notifier(store, sender, createLogger("notify"), mapService);
 
   const summary = new DailySummaryScheduler({
     a2s,
     store,
     sender,
-    log,
+    log: createLogger("summary"),
     stateFile: summaryStatePath(config.subscriptionsFile),
   });
 
@@ -88,7 +92,7 @@ async function main(): Promise<void> {
     // 📡 /test は実際のパイプライン（送信境界＋地図生成）を通す
     sender,
     maps: mapService,
-    log,
+    log: commandLog,
   };
 
   client.on("interactionCreate", async (interaction) => {
@@ -96,14 +100,14 @@ async function main(): Promise<void> {
     try {
       await handleInteraction(interaction, ctx);
     } catch (err) {
-      log(`コマンド処理に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      commandLog(`コマンド処理に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
   client.once(Events.ClientReady, async () => {
     log(`Discord にログインしました: ${client.user?.tag ?? ""}`);
     startPresence(client, a2s);
-    master = await loadMasterData(a2s, log);
+    master = await loadMasterData(a2s, createLogger("master"));
     masterCache.seed("stations", { stations: master.stations });
     masterCache.seed("station-prefs", { prefs: master.stationPrefs });
     a2s.start();

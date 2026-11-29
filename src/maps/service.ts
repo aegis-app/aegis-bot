@@ -16,8 +16,7 @@ import { buildEewMapPng } from "./eew-map.js";
 import { buildQuakeMapPng, type StationCoordIndex } from "./quake-map.js";
 import { buildTsunamiMapPng } from "./tsunami-map.js";
 import type { CoastlineMaster, TsunamiZonesMaster } from "./tsunami-zones.js";
-
-type LogFn = (message: string) => void;
+import type { LogFn } from "../log.js";
 
 // 📡 地図生成サービス
 export class MapService implements MapProvider {
