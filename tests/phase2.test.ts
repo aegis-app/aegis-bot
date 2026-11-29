@@ -15,7 +15,21 @@ import { buildDailySummaryEmbed, filterYesterdayQuakes } from "../src/summary.js
 import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
-import { computeMapView, headerPanelRect, planPointLabels, projectInView, splitRemotePoints } from "../src/maps/core.js";
+import {
+  computeMapView,
+  headerPanelRect,
+  INSET_H,
+  INSET_MARGIN,
+  legendTopFor,
+  MAP_H,
+  OVERVIEW_Y,
+  panelLayout,
+  panelYsFor,
+  planPointLabels,
+  projectInView,
+  splitRemotePoints,
+  type ReportPanelItem,
+} from "../src/maps/core.js";
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
 import { buildEewMapPng, eewAreaCount, eewMapPoints, eewPanelItems, eewRegionScales } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems, quakeRegionScales } from "../src/maps/quake-map.js";
@@ -502,6 +516,76 @@ test("パネル項目: 地震・EEW・津波の構成が旧 Bot と同じ並び�
     tsunamiPanelItems(tsunami(), { plottedCount: 1 }).map((i) => i.label),
     ["区分", "発表時刻", "対象予報区", "予想される高さ"],
   );
+});
+
+test("パネル配置: 代表項目セットで最終項目が概観図に重ならず、項目同士も重ならない", () => {
+  const check = (items: ReportPanelItem[]) => {
+    const layout = panelLayout(items);
+    assert.equal(layout.ys[0], 24);
+    for (let i = 0; i + 1 < items.length; i++) {
+      assert.ok(layout.bottoms[i] <= layout.ys[i + 1], `${items[i].label} が次の項目に重なる`);
+    }
+    // 📌 最終項目の中身の下端が、概観図の上端から 12px 以上手前に収まる
+    assert.ok(layout.bottom <= OVERVIEW_Y - 12, `bottom=${layout.bottom}`);
+    assert.deepEqual(panelYsFor(items), layout.ys);
+    return layout;
+  };
+  // 📌 地震: 津波項目つきの5項目と、無しの4項目
+  check(quakePanelItems(quake({ tsunamiKind: "None" })));
+  check(quakePanelItems(quake({ tsunamiKind: "" })));
+  // 📌 EEW: 対象地域なしの4項目
+  check(eewPanelItems(eewForecast(), null));
+  // 📌 津波: 予報区の注記と高さ項目つきの4項目
+  check(tsunamiPanelItems(tsunami(), { plottedCount: 1 }));
+});
+
+test("パネル配置: EEW の項目が多い場合でも第N報の注記が概観図に隠れない（2026-11-27 能登の再現）", () => {
+  // 📌 旧固定配置では対象地域が y=380 始まりで、第7報の注記の
+  // ベースラインが概観図の上端（452）と一致し、文字の下部が
+  // 後から描かれる概観図に塗り潰されていた
+  const eewEvent = {
+    ...BASE, kind: "eew", key: "k", baseKey: "k", time: "2026/11/27 00:11:44",
+    originTime: "2026/11/27 00:11:00", cancel: false, isWarn: false, isFinal: true,
+    serial: 7, eventId: null, isAssumption: false, hypocenter: "石川県能登地方",
+    estScale: 40, estMagnitude: 4.1, prefs: ["石川県"], lat: 37.5, lon: 137.3, depthKm: 10,
+    areaArrivals: [], areaScales: [{ pref: "石川県", name: "石川県能登", scale: 40, scaleTo: null }],
+  } as EewEvent;
+  const items = eewPanelItems(eewEvent, eewAreaCount(eewEvent));
+  assert.equal(items.length, 5);
+  assert.equal(items[3].note, "深さ 約10km");
+  assert.equal(items[4].note, "第7報");
+  const layout = panelLayout(items);
+  assert.deepEqual(layout.ys, [24, 132, 192, 274, 366]);
+  assert.equal(layout.bottom, 439);
+  assert.ok(layout.bottom <= OVERVIEW_Y - 12);
+});
+
+test("legendTopFor: 差し込み図がある場合はその上へ逃がす", () => {
+  assert.equal(legendTopFor(0), MAP_H - 40);
+  // 📌 凡例の下端が、差し込み図の上端から INSET_MARGIN だけ手前に来る
+  const insetTop1 = MAP_H - INSET_MARGIN - INSET_H;
+  assert.equal(legendTopFor(1) + 26 + INSET_MARGIN, insetTop1);
+  const insetTop2 = insetTop1 - INSET_MARGIN - INSET_H;
+  assert.equal(legendTopFor(2) + 26 + INSET_MARGIN, insetTop2);
+});
+
+test("EEW レポート図: 差し込み図と凡例が同時でも PNG が生成できる", async () => {
+  const stations = [...KUMAMOTO_STATIONS, { addr: "宮古島市平良", lat: 24.8, lon: 125.3 }];
+  const prefs: Record<string, string> = { ...KUMAMOTO_PREFS, "宮古島市平良": "沖縄県" };
+  const index = buildPrefStationIndex(stations, prefs);
+  const e = eewForecast({
+    areaScales: [
+      { pref: "熊本県", name: "熊本県天草・芦北", scale: 30, scaleTo: 99 },
+      { pref: "沖縄県", name: "宮古島・八重山地方", scale: 20, scaleTo: null },
+    ],
+  });
+  // 📌 本土（熊本）と南西諸島（宮古島）の両方に点があり、かつ
+  // 程度以上（凡例つき）の地域がある = 差し込み図と凡例が同時に出る
+  const points = eewMapPoints(index, e);
+  assert.equal(points.length, 2);
+  const png = await buildEewMapPng(e, index);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
 });
 
 test("震度レポート図: PNG が生成できる", async () => {
