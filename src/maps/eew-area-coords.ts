@@ -285,3 +285,79 @@ export function resolveEewAreaPoints(
   points.sort((x, y) => y.scale - x.scale || (x.name < y.name ? -1 : 1));
   return { points, unresolved };
 }
+
+// ------------------------------------------
+// 📍 震源地域のフォールバック（地域別震度が無い電文向け）
+// ------------------------------------------
+// 📌 予報級の EEW では A.A.S の areaScales が空で届くことがある
+// （P2P 556 は警報対象のみ、Wolfx の WarnArea は警報寄り、DMDSS の
+// 予報電文は地域別の行にならない）。そのままだと地図に震源の × しか
+// 出ず、推定最大震度のマーカーがどこにも描かれない。
+// 📌 そこで、地域が1件も解決できない場合に限り、電文の見出し
+// （震源地名＋推定最大震度）の範囲内で、震源地域の代表座標に
+// 推定最大震度の点を1件だけ補う。他の地域は推測で足さない。
+// 震源地名から候補形を決まった順に試し、最初に解決できた形を採る:
+//  1. 震源地名そのまま（都道府県・「地方」の処理は解決側が行う）
+//  2. 先頭の都道府県を pref として分離した形
+//  3. 末尾の「地方」を落とした形
+// どれも解決できなければ null（推測で位置を作らない）。
+
+// 🔍 震源地名の先頭にある都道府県（正式名）を返す。無ければ null
+function prefPrefixOf(index: PrefStationIndex, s: string): string | null {
+  for (const full of index.keys()) {
+    if (s.startsWith(full) || s.startsWith(prefCore(full))) return full;
+  }
+  return null;
+}
+
+// 🔍 震源地名から (pref, 地域名) の候補を決まった順に列挙する
+function hypocenterCandidates(
+  index: PrefStationIndex,
+  hypocenter: string,
+): { pref: string | null; name: string }[] {
+  const candidates: { pref: string | null; name: string }[] = [{ pref: null, name: hypocenter }];
+  // 📌 都道府県の分離は、正式名→短縮形の順に、最も長い接頭辞を1つだけ採る
+  const prefs = [...index.keys()].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  for (const full of prefs) {
+    if (hypocenter.startsWith(full) && hypocenter.length > full.length) {
+      candidates.push({ pref: full, name: hypocenter.slice(full.length) });
+      break;
+    }
+    const core = prefCore(full);
+    if (core !== full && hypocenter.startsWith(core) && hypocenter.length > core.length) {
+      candidates.push({ pref: full, name: hypocenter.slice(core.length) });
+      break;
+    }
+  }
+  if (hypocenter.endsWith("地方")) {
+    candidates.push({ pref: null, name: hypocenter.slice(0, -"地方".length) });
+  }
+  return candidates;
+}
+
+/**
+ * 📍 震源地域の代表点（推定最大震度つき）を導出する。震源地名が
+ * 空、または推定最大震度が不明（0以下）の場合は null。
+ * 地図側のフォールバック専用で、areaScales の解決とは独立に使う。
+ */
+export function resolveEewHypocenterPoint(
+  index: PrefStationIndex,
+  eew: Pick<EewEvent, "hypocenter" | "estScale">,
+): EewAreaPoint | null {
+  const hypocenter = typeof eew.hypocenter === "string" ? eew.hypocenter.trim() : "";
+  if (hypocenter === "" || !(eew.estScale > 0)) return null;
+  for (const cand of hypocenterCandidates(index, hypocenter)) {
+    const coord = resolveEewAreaCoord(index, cand.pref, cand.name);
+    if (!coord) continue;
+    return {
+      pref: cand.pref ?? prefPrefixOf(index, hypocenter) ?? "",
+      name: hypocenter,
+      scale: eew.estScale,
+      scaleTo: null,
+      openEnded: false,
+      lat: coord.lat,
+      lon: coord.lon,
+    };
+  }
+  return null;
+}

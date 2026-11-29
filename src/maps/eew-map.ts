@@ -19,7 +19,12 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
-import { resolveEewAreaPoints, type PrefStationIndex } from "./eew-area-coords.js";
+import {
+  resolveEewAreaPoints,
+  resolveEewHypocenterPoint,
+  type EewAreaPoint,
+  type PrefStationIndex,
+} from "./eew-area-coords.js";
 
 // 📍 震源座標の正規化（(0,0) は欠測として扱う）
 function eewHypo(e: EewEvent): { lat: number; lon: number } | null {
@@ -96,6 +101,20 @@ export function eewAreaCount(e: EewEvent): string | null {
 }
 
 /**
+ * 📍 EEW 地図に描く地域点を決める。通常は areaScales の解決結果。
+ * 1件も解決できなかった場合は、取消でなく推定最大震度が判明して
+ * いるときに限り、震源地域の点を推定最大震度で1件だけ補う
+ * （resolveEewHypocenterPoint。電文の見出しの範囲を超えない）。
+ */
+export function eewMapPoints(index: PrefStationIndex, e: EewEvent): EewAreaPoint[] {
+  const { points } = resolveEewAreaPoints(index, e);
+  if (points.length > 0) return points;
+  if (e.cancel || !(e.estScale > 0)) return points;
+  const fallback = resolveEewHypocenterPoint(index, e);
+  return fallback ? [fallback] : points;
+}
+
+/**
  * 🗾 緊急地震速報レポート形式マップの PNG を生成する。
  * 取消報・（地域座標も震源も無い場合）は null。
  */
@@ -106,7 +125,7 @@ export async function buildEewMapPng(
 ): Promise<Buffer | null> {
   if (e.cancel) return null;
   const hypo = eewHypo(e);
-  const { points: areaPoints } = resolveEewAreaPoints(index, e);
+  const areaPoints = eewMapPoints(index, e);
   if (areaPoints.length === 0 && !hypo) return null;
   const points: MapPoint[] = areaPoints.map((p) => ({
     name: p.name,
