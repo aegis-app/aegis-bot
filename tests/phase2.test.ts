@@ -14,7 +14,7 @@ import { buildDailySummaryEmbed, filterYesterdayQuakes } from "../src/summary.js
 import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
-import { computeMapView, splitRemotePoints } from "../src/maps/core.js";
+import { computeMapView, projectInView, splitRemotePoints } from "../src/maps/core.js";
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints } from "../src/maps/eew-area-coords.js";
 import { eewPanelItems } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
@@ -271,8 +271,25 @@ test("computeMapView: 全点がマージン内に収まるビューを返す", (
     const x = ((c.lon + 180) / 360) * 256 * 2 ** view.zoom - view.left;
     const rad = (c.lat * Math.PI) / 180;
     const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 256 * 2 ** view.zoom - view.top;
-    assert.ok(x >= 22 && x <= 960 - 22, `x=${x}`);
-    assert.ok(y >= 22 && y <= 720 - 22, `y=${y}`);
+    assert.ok(x >= 64 && x <= 960 - 64, `x=${x}`);
+    assert.ok(y >= 64 && y <= 720 - 64, `y=${y}`);
+  }
+});
+
+// 🗾 2026-11-29 18:10 紀伊水道 M3.4 の実イベント（Issue #4 の再現ケース）。
+// 都道府県代表点 2 点＋震源で、旧マージン 22px では震源が下端 29px、
+// 和歌山県代表点が下端 25px まで寄り、ラベルとクレジットが重なった。
+test("computeMapView: 紀伊水道の実イベントで全点が端から 64px 以上内側に収まる", () => {
+  const coords = [
+    { lat: 33.89167, lon: 135.15667 }, // 和歌山県代表点（御坊市薗）
+    { lat: 34.26667, lon: 134.2 }, // 香川県代表点（さぬき市寒川町）
+    { lat: 33.9, lon: 135.0 }, // 震源（紀伊水道）
+  ];
+  const view = computeMapView(coords, 1024, 720);
+  for (const c of coords) {
+    const p = projectInView(view, c.lat, c.lon);
+    assert.ok(p.x >= 64 && p.x <= 1024 - 64, `x=${p.x}`);
+    assert.ok(p.y >= 64 && p.y <= 720 - 64, `y=${p.y}`);
   }
 });
 
