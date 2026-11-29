@@ -1,0 +1,252 @@
+// ==========================================
+// 🧪 地震の詳細報による差し替え（Issue #17）のテスト
+// ==========================================
+// ✏️ 震度速報の段階で投稿したメッセージは、詳細報（震源・震度情報）
+// が届いたら新規投稿ではなく編集で差し替える。最大震度が上がった
+// 場合は従来どおり新規投稿し、記録は最新の投稿へ移る。古さガード
+// （発生から60分以上の初回検知は通知しない）はそのまま効く。
+// 時計は固定する（NOW = 2026-11-29 21:52 JST）。
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Notifier, quakeSeriesKey, type ChannelSender, type OutgoingMessage } from "../src/notify.js";
+import { SubscriptionStore } from "../src/store.js";
+import type { QuakeEvent } from "../src/types.js";
+
+const NOW = Date.parse("2026-11-29T12:52:00.000Z"); // 🕐 2026-11-29 21:52 JST
+
+// 📬 送信・編集を記録するフェイク。メッセージ ID は採番して返す
+class FakeSender implements ChannelSender {
+  readonly sends: { channelId: string; messageId: string; message: OutgoingMessage }[] = [];
+  readonly edits: { channelId: string; messageId: string; message: OutgoingMessage }[] = [];
+  failEdit = false;
+  private seq = 0;
+
+  async send(channelId: string, message: OutgoingMessage): Promise<string | null> {
+    const messageId = `m${++this.seq}`;
+    this.sends.push({ channelId, messageId, message });
+    return messageId;
+  }
+
+  async edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<void> {
+    if (this.failEdit) throw new Error("Unknown Message");
+    this.edits.push({ channelId, messageId, message });
+  }
+}
+
+function makeNotifier(): { notifier: Notifier; sender: FakeSender; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-quake-edit-"));
+  const store = new SubscriptionStore(join(dir, "subscriptions.json"));
+  store.load();
+  store.upsert({ guildId: "g", channelId: "c1" });
+  const sender = new FakeSender();
+  const notifier = new Notifier(store, sender, undefined, undefined, () => NOW);
+  return { notifier, sender, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+// 📌 2026-11-29 21:50 天草灘の震度速報段階の形
+function promptQuake(over: Partial<QuakeEvent> = {}): QuakeEvent {
+  return {
+    kind: "quake",
+    key: "551:2026/11/29 21:50:00|不明",
+    source: "test",
+    sources: ["test"],
+    receivedAt: "2026-11-29T12:50:30.000Z",
+    updatedAt: "2026-11-29T12:50:30.000Z",
+    telegramId: "t1",
+    time: "2026/11/29 21:50:00",
+    announcedTime: "2026/11/29 21:51:00",
+    originTime: null,
+    hypocenter: "不明",
+    magnitude: null,
+    depthKm: null,
+    maxScale: 30,
+    tsunamiKind: "Checking",
+    tsunamiText: null,
+    foreign: false,
+    issueType: "ScalePrompt",
+    issueCorrect: "",
+    lat: null,
+    lon: null,
+    topPoint: null,
+    topPointIsArea: false,
+    prefScales: [{ pref: "熊本県", scale: 30 }],
+    points: [{ pref: "熊本県", name: "熊本県天草・芦北", scale: 30, isArea: true }],
+    ...over,
+  } as QuakeEvent;
+}
+
+// 📌 同じイベントの詳細報（キーは座標形式へ移行した形が既定）
+function detailQuake(over: Partial<QuakeEvent> = {}): QuakeEvent {
+  return promptQuake({
+    key: "551:2026/11/29 21:50:00|@32.5,130.0",
+    issueType: "DetailScale",
+    hypocenter: "天草灘",
+    magnitude: 3.8,
+    depthKm: 10,
+    tsunamiKind: "None",
+    lat: 32.5,
+    lon: 130.0,
+    updatedAt: "2026-11-29T12:53:00.000Z",
+    ...over,
+  });
+}
+
+test("quakeSeriesKey: 接尾辞の移行（震源名→座標）を吸収し、「|」が無いキーはそのまま", () => {
+  assert.equal(quakeSeriesKey(promptQuake()), "551:2026/11/29 21:50:00");
+  assert.equal(quakeSeriesKey(detailQuake()), "551:2026/11/29 21:50:00");
+  assert.equal(quakeSeriesKey(promptQuake({ key: "plain-key" })), "plain-key");
+});
+
+test("震度速報→詳細報（同震度）: 新規投稿せず、同じメッセージを編集して差し替える", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.sends[0].message.embed.toJSON().title, "震度速報");
+
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1, "詳細報で新規投稿しない");
+    assert.equal(sender.edits.length, 1);
+    assert.equal(sender.edits[0].messageId, sender.sends[0].messageId);
+    // ✏️ 編集後の Embed が詳細報の内容になっている
+    assert.equal(sender.edits[0].message.embed.toJSON().title, "震源・震度情報 天草灘");
+  } finally {
+    cleanup();
+  }
+});
+
+test("震度速報→詳細報: キーが移行しなくても（同一キー）同じく編集する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    await notifier.handleEvent(detailQuake({ key: "551:2026/11/29 21:50:00|不明" }), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 1);
+    assert.equal(sender.edits[0].messageId, sender.sends[0].messageId);
+  } finally {
+    cleanup();
+  }
+});
+
+test("詳細報の編集後は記録を破棄する（以後の更新は従来どおり新規投稿）", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.edits.length, 1);
+
+    // 📌 系列は確定済みのため、続く同震度の詳細更新は編集ではなく
+    // 従来の通知判定どおり新規投稿になる
+    await notifier.handleEvent(detailQuake({ updatedAt: "2026-11-29T12:55:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("最大震度が上がったら、詳細報でも新規投稿する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    await notifier.handleEvent(detailQuake({ maxScale: 40 }), { replay: false });
+    assert.equal(sender.sends.length, 2, "震度上昇は新規投稿で目立たせる");
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("震度上昇の新規投稿へ記録が移り、詳細報は最新の投稿を編集する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    const firstId = sender.sends[0].messageId;
+
+    // 📌 震度速報の段階のまま震度が上がった → 新規投稿し、記録は移る
+    await notifier.handleEvent(
+      promptQuake({ maxScale: 40, updatedAt: "2026-11-29T12:51:30.000Z" }),
+      { replay: false },
+    );
+    assert.equal(sender.sends.length, 2);
+    const secondId = sender.sends[1].messageId;
+    assert.notEqual(secondId, firstId);
+
+    // 📌 詳細報（上がった震度のまま）は最新の投稿を編集する
+    await notifier.handleEvent(detailQuake({ maxScale: 40 }), { replay: false });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 1);
+    assert.equal(sender.edits[0].messageId, secondId);
+  } finally {
+    cleanup();
+  }
+});
+
+test("編集に失敗したら新規投稿にフォールバックする", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1);
+
+    sender.failEdit = true;
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.edits.length, 0, "失敗した編集は記録されない");
+    assert.equal(sender.sends.length, 2, "編集失敗時は新規投稿で詳細報を届ける");
+  } finally {
+    cleanup();
+  }
+});
+
+test("古い地震の初回検知は、震度速報の段階でも投稿も編集もしない（古さガード）", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    const stale = promptQuake({
+      key: "551:2026/11/26 21:50:00|不明",
+      time: "2026/11/26 21:50:00",
+      announcedTime: "2026/11/26 21:51:00",
+    });
+    await notifier.handleEvent(stale, { replay: false });
+    assert.equal(sender.sends.length, 0);
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("再生分は投稿も編集もせず、実配信の詳細報が新規投稿になる", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: true });
+    assert.equal(sender.sends.length, 0);
+    assert.equal(sender.edits.length, 0);
+
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("国外地震は常に新規投稿し、差し替えの対象にしない", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    const foreign = (updatedAt: string): QuakeEvent =>
+      detailQuake({
+        foreign: true,
+        issueType: "Foreign",
+        originTime: "2026/11/29 21:48:00",
+        hypocenter: "インドネシア付近",
+        updatedAt,
+      });
+    await notifier.handleEvent(foreign("2026-11-29T12:53:00.000Z"), { replay: false });
+    await notifier.handleEvent(foreign("2026-11-29T12:56:00.000Z"), { replay: false });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
