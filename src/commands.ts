@@ -80,6 +80,8 @@ function buildSubscribeCommand(): SlashCommandOptionsOnlyBuilder {
   const cmd = new SlashCommandBuilder()
     .setName("subscribe")
     .setDescription("このチャンネルで防災情報の通知を受け取る")
+    // 📌 定義側でも「チャンネルの管理」で守る（実行時の canManage 再確認と二重化）
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addIntegerOption((o) =>
       o
         .setName("min_scale")
@@ -101,7 +103,8 @@ export const commandDefinitions = [
   buildSubscribeCommand(),
   new SlashCommandBuilder()
     .setName("unsubscribe")
-    .setDescription("このチャンネルの防災情報の通知を止める"),
+    .setDescription("このチャンネルの防災情報の通知を止める")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("A.A.S との接続状態と、このチャンネルの購読状態を表示する"),
@@ -116,6 +119,7 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName("test")
     .setDescription("テスト通知をこのチャンネルに投稿する（通知の表示確認用）")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addStringOption((o) =>
       o
         .setName("kind")
