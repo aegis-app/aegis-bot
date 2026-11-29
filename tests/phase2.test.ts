@@ -1,0 +1,424 @@
+// ==========================================
+// 🧪 状態トラッカー・集計・地図・キャッシュのテスト
+// ==========================================
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { A2sClient } from "../src/a2s/client.js";
+import { MasterCache, buildStationCoordIndex } from "../src/master.js";
+import { buildNotificationEmbed, Notifier, type ChannelSender } from "../src/notify.js";
+import { aggregateQuakes, jstDateString, scaleCountsLine, yesterdayJstString } from "../src/stats.js";
+import { buildDailySummaryEmbed, filterYesterdayQuakes } from "../src/summary.js";
+import { EventStateTracker } from "../src/state.js";
+import { SubscriptionStore } from "../src/store.js";
+import { uptimeLabel } from "../src/commands.js";
+import { computeMapView, splitRemotePoints } from "../src/maps/core.js";
+import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints } from "../src/maps/eew-area-coords.js";
+import { eewPanelItems } from "../src/maps/eew-map.js";
+import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
+import { buildTsunamiMapPng, tsunamiPanelItems } from "../src/maps/tsunami-map.js";
+import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
+import type {
+  EewEvent,
+  HeatEvent,
+  QuakeEvent,
+  RiverEvent,
+  SedimentEvent,
+  TsunamiEvent,
+  WarningEvent,
+} from "../src/types.js";
+
+const BASE = {
+  source: "test",
+  sources: ["test"],
+  receivedAt: "2026-11-28T00:00:00.000Z",
+  updatedAt: "2026-11-28T00:00:00.000Z",
+};
+
+function warning(over: Partial<WarningEvent> = {}): WarningEvent {
+  return {
+    ...BASE,
+    kind: "warning",
+    key: "w-A",
+    officeCode: "441000",
+    prefName: "群馬県",
+    areaCode: "200010",
+    areaName: "南部",
+    reportDatetime: "2026-11-28T07:00:00+09:00",
+    headline: "大雨警報",
+    warnings: [{ code: "03", name: "大雨警報", status: "発表", severity: 3 }],
+    maxSeverity: 3,
+    time: "2026/11/28 07:00:00",
+    released: false,
+    ...over,
+  } as WarningEvent;
+}
+
+test("トラッカー warning: 発表→同内容は skip、重要度変化は切替として通知", () => {
+  const t = new EventStateTracker();
+  assert.deepEqual(t.applyWarning(warning(), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applyWarning(warning(), false), { type: "skip" });
+  assert.deepEqual(t.applyWarning(warning({ maxSeverity: 4 }), false), { type: "notify", change: "change" });
+});
+
+test("トラッカー warning: 個別解除は通知せず、最後の区域の解除で全解除になる", () => {
+  const t = new EventStateTracker();
+  t.applyWarning(warning({ key: "w-A" }), false);
+  t.applyWarning(warning({ key: "w-B" }), false);
+  assert.deepEqual(t.applyWarning(warning({ key: "w-A", released: true, warnings: [], maxSeverity: 0 }), false), { type: "skip" });
+  assert.deepEqual(t.applyWarning(warning({ key: "w-B", released: true, warnings: [], maxSeverity: 0 }), false), { type: "all-released" });
+});
+
+test("トラッカー warning: 再生分は状態だけ構築し通知しない", () => {
+  const t = new EventStateTracker();
+  assert.deepEqual(t.applyWarning(warning(), true), { type: "skip" });
+  assert.equal(t.activeCounts.warning, 1);
+  // 📌 再生で構築済みなので、同じ内容の実イベントは新規発表にならない
+  assert.deepEqual(t.applyWarning(warning(), false), { type: "skip" });
+});
+
+function sediment(over: Partial<SedimentEvent> = {}): SedimentEvent {
+  return {
+    ...BASE, kind: "sediment", key: "s-1", prefName: "群馬県", cityName: "前橋市",
+    reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00",
+    headline: "土砂災害警戒情報", released: false, ...over,
+  } as SedimentEvent;
+}
+
+test("トラッカー sediment: 新規市町村だけ通知し、全解除を1件にまとめる", () => {
+  const t = new EventStateTracker();
+  assert.deepEqual(t.applySediment(sediment(), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applySediment(sediment(), false), { type: "skip" });
+  assert.deepEqual(t.applySediment(sediment({ key: "s-2", cityName: "高崎市" }), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applySediment(sediment({ released: true }), false), { type: "skip" });
+  assert.deepEqual(t.applySediment(sediment({ key: "s-2", released: true }), false), { type: "all-released" });
+});
+
+function heat(over: Partial<HeatEvent> = {}): HeatEvent {
+  return {
+    ...BASE, kind: "heat", key: "h-1", areaCode: "100000", areaName: "群馬県", prefName: "群馬県",
+    level: 1, levelName: "熱中症警戒アラート", maxWbgt: 31.0, maxWbgtStation: "前橋",
+    target1: { date: "2026-11-28", flag: 1 }, target2: { date: "2026-11-29", flag: 0 },
+    reportDatetime: "2026-11-28T05:00:00+09:00", time: "2026/11/28 05:00:00", released: false, ...over,
+  } as HeatEvent;
+}
+
+test("トラッカー heat: レベル変化を通知し、解除で全解除になる", () => {
+  const t = new EventStateTracker();
+  assert.deepEqual(t.applyHeat(heat(), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applyHeat(heat(), false), { type: "skip" });
+  assert.deepEqual(t.applyHeat(heat({ level: 2 }), false), { type: "notify", change: "change" });
+  assert.deepEqual(t.applyHeat(heat({ released: true }), false), { type: "all-released" });
+});
+
+function river(over: Partial<RiverEvent> = {}): RiverEvent {
+  return {
+    ...BASE, kind: "river", key: "r-1", metric: "water", stationCode: "1", stationName: "八斗島",
+    riverName: "利根川", systemName: "利根川水系", value: 1.0, observedAt: "2026/11/28 07:00",
+    time: "2026/11/28 07:10:00", levelState: "平常", stateSeverity: 0,
+    thresholds: { standby: 2, caution: 3, refuge: 4, danger: 5, flood: null }, ...over,
+  } as RiverEvent;
+}
+
+test("トラッカー river: 氾濫注意以上への遷移と回復だけを通知する", () => {
+  const t = new EventStateTracker();
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "skip" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "skip" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 3 }), false), { type: "notify", change: "publish" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "notify", change: "change" });
+  // 📌 欠測（-1）は回復として扱わない
+  const t2 = new EventStateTracker();
+  t2.applyRiver(river({ stateSeverity: 3 }), false);
+  assert.deepEqual(t2.applyRiver(river({ stateSeverity: -1 }), false), { type: "skip" });
+});
+
+function makeNotifier(notifyKinds?: Record<string, boolean>): { notifier: Notifier; sent: { channelId: string }[]; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-phase2-"));
+  const store = new SubscriptionStore(join(dir, "subscriptions.json"));
+  store.load();
+  store.upsert({ guildId: "g", channelId: "c1", notifyKinds });
+  const sent: { channelId: string }[] = [];
+  const sender: ChannelSender = {
+    send: async (channelId) => {
+      sent.push({ channelId });
+    },
+  };
+  return {
+    notifier: new Notifier(store, sender),
+    sent,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("Notifier: warning の発表は送り、個別解除は送らず、全解除で1件送る", async () => {
+  const { notifier, sent, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(warning({ key: "w-A" }), { replay: false });
+    await notifier.handleEvent(warning({ key: "w-B", updatedAt: "2026-11-28T00:01:00.000Z" }), { replay: false });
+    assert.equal(sent.length, 2);
+    await notifier.handleEvent(warning({ key: "w-A", released: true, warnings: [], maxSeverity: 0, updatedAt: "2026-11-28T00:02:00.000Z" }), { replay: false });
+    assert.equal(sent.length, 2);
+    await notifier.handleEvent(warning({ key: "w-B", released: true, warnings: [], maxSeverity: 0, updatedAt: "2026-11-28T00:03:00.000Z" }), { replay: false });
+    assert.equal(sent.length, 3);
+  } finally {
+    cleanup();
+  }
+});
+
+test("Notifier: 種別 OFF の購読には新しい種別も送らない", async () => {
+  const { notifier, sent, cleanup } = makeNotifier({ warning: false });
+  try {
+    await notifier.handleEvent(warning(), { replay: false });
+    assert.equal(sent.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("buildNotificationEmbed: 全種別を振り分けられる", () => {
+  const kinds: [string, unknown][] = [
+    ["quake", { ...BASE, kind: "quake", key: "k", telegramId: "t", time: "2026/11/28 07:00:00", announcedTime: "2026/11/28 07:02:00", originTime: null, hypocenter: "群馬県南部", magnitude: 4, depthKm: 40, maxScale: 40, tsunamiKind: "None", tsunamiText: null, foreign: false, issueType: "ScalePromptReport", issueCorrect: "", lat: 36.3, lon: 139.0, topPoint: null, topPointIsArea: false, prefScales: [], points: [] }],
+    ["eew", { ...BASE, kind: "eew", key: "k", baseKey: "k", time: "2026/11/28 07:00:10", originTime: "2026/11/28 07:00:00", cancel: false, isWarn: false, isFinal: false, serial: 1, eventId: null, isAssumption: false, hypocenter: "群馬県南部", estScale: 40, estMagnitude: 4.5, prefs: [], lat: 36.3, lon: 139.0, depthKm: 40, areaArrivals: [], areaScales: [] }],
+    ["tsunami", { ...BASE, kind: "tsunami", key: "k", time: "2026/11/28 07:05:00", cancelled: false, grade: "Watch", areas: [] }],
+    ["warning", warning()],
+    ["typhoon", { ...BASE, kind: "typhoon", key: "k", number: 1, name: "第1号", englishName: "TEST", lines: ["発生しました"], fields: [], time: "2026/11/28 07:00:00" }],
+    ["flood", { ...BASE, kind: "flood", key: "k", office: "気象庁", river: "利根川", rivers: ["利根川"], area: "群馬県", category: "洪水注意報", categoryCode: "10", severity: 2, cancelled: false, reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00", title: "", headline: "", text: "", stations: [] }],
+    ["sediment", sediment()],
+    ["tornado", { ...BASE, kind: "tornado", key: "k", office: "前橋地方気象台", areas: ["群馬県"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00", validUntil: "2026/11/28 08:00:00", headline: "竜巻注意情報", text: "注意してください", witnessed: false }],
+    ["record-rain", { ...BASE, kind: "record-rain", key: "k", office: "前橋地方気象台", areas: ["群馬県"], station: "前橋", rainfallMm: 100, rainfallLabel: "100ミリ", rainfallType: "解析雨量", reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00", headline: "", text: "" }],
+    ["linear-rain", { ...BASE, kind: "linear-rain", key: "k", office: "気象庁", title: "線状降水帯に関する情報", areas: ["群馬県"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00", headline: "発生", text: "降り続いています" }],
+    ["volcano", { ...BASE, kind: "volcano", key: "k", volcanoName: "浅間山", category: "噴火警報", level: 2, levelName: "火口周辺規制", areas: ["嬬恋村"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00", title: "火口周辺警報", headline: "発表", text: "警戒してください" }],
+    ["river", river()],
+    ["dam", { ...BASE, kind: "dam", key: "k", damCode: "1", name: "下久保ダム", riverName: "神流川", systemName: "利根川水系", storageLevel: 100, storageRate: 80, inflow: 10, outflow: 20, discharging: false, observedAt: "2026/11/28 07:00", time: "2026/11/28 07:10:00" }],
+    ["heat", heat()],
+  ];
+  for (const [kind, event] of kinds) {
+    const embed = buildNotificationEmbed(event as never).toJSON();
+    assert.ok(embed.title, `${kind} の Embed にタイトルがある`);
+  }
+});
+
+function quake(over: Partial<QuakeEvent> = {}): QuakeEvent {
+  return {
+    ...BASE, kind: "quake", key: "q", telegramId: "t", time: "2026/11/27 10:00:00",
+    announcedTime: "2026/11/27 10:02:00", originTime: null, hypocenter: "群馬県南部",
+    magnitude: 4.0, depthKm: 40, maxScale: 40, tsunamiKind: "None", tsunamiText: null,
+    foreign: false, issueType: "ScalePromptReport", issueCorrect: "", lat: 36.3, lon: 139.0,
+    topPoint: null, topPointIsArea: false, prefScales: [], points: [], ...over,
+  } as QuakeEvent;
+}
+
+test("集計: 件数・最大震度・震度別件数を数える", () => {
+  const stats = aggregateQuakes([
+    quake({ key: "a", maxScale: 30, magnitude: 3.5 }),
+    quake({ key: "b", maxScale: 50, magnitude: 5.8, time: "2026/11/27 12:00:00" }),
+    quake({ key: "c", maxScale: 50, magnitude: 6.2, time: "2026/11/27 09:00:00" }),
+  ]);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.maxEvent?.key, "b");
+  assert.equal(stats.strongCount, 2);
+  assert.equal(stats.bigMagnitudeCount, 2);
+  assert.equal(stats.latest?.key, "b");
+  assert.equal(scaleCountsLine(stats), "震度5+: 2件 / 震度3: 1件");
+});
+
+test("日付: JST の今日と前日を求める", () => {
+  const d = new Date("2026-11-27T22:31:00.000Z"); // 🕐 JST では 2026/11/28 07:31
+  assert.equal(jstDateString(d), "2026/11/28");
+  assert.equal(yesterdayJstString(d), "2026/11/27");
+});
+
+test("サマリー: 前日分だけを抽出し、Embed に最大震度が入る", () => {
+  const events = [
+    quake({ key: "a", time: "2026/11/27 10:00:00", maxScale: 50 }),
+    quake({ key: "b", time: "2026/11/28 07:00:00", maxScale: 30 }),
+    quake({ key: "c", time: "2026/11/26 23:00:00", maxScale: 30 }),
+  ];
+  const picked = filterYesterdayQuakes(events, "2026/11/27");
+  assert.deepEqual(picked.map((e) => e.key), ["a"]);
+  const embed = buildDailySummaryEmbed(picked, "2026/11/27").toJSON();
+  assert.equal(embed.title, "昨日の地震まとめ（11月27日）");
+  const maxField = (embed.fields ?? []).find((f) => f.name === "最大震度の地震");
+  assert.ok(maxField?.value.includes("最大震度 5+"));
+});
+
+test("splitRemotePoints: 沖縄のみは分割せず、本土と混在すると別枠に分ける", () => {
+  const onlyRemote = splitRemotePoints([{ lat: 26.2, lon: 127.7 }, { lat: 24.8, lon: 125.3 }]);
+  assert.equal(onlyRemote.main.length, 0);
+  assert.equal(onlyRemote.southwest.length, 2);
+  const mixed = splitRemotePoints([
+    { lat: 36.3, lon: 139.0 },
+    { lat: 26.2, lon: 127.7 },
+    { lat: 30.4, lon: 140.3 },
+  ]);
+  assert.equal(mixed.main.length, 1);
+  assert.equal(mixed.southwest.length, 1);
+  assert.equal(mixed.ogasawara.length, 1);
+});
+
+test("computeMapView: 全点がマージン内に収まるビューを返す", () => {
+  const coords = [
+    { lat: 36.3, lon: 139.0 },
+    { lat: 36.6, lon: 139.3 },
+    { lat: 36.0, lon: 138.8 },
+  ];
+  const view = computeMapView(coords, 960, 720);
+  assert.ok(view.zoom >= 5 && view.zoom <= 9);
+  for (const c of coords) {
+    const x = ((c.lon + 180) / 360) * 256 * 2 ** view.zoom - view.left;
+    const rad = (c.lat * Math.PI) / 180;
+    const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 256 * 2 ** view.zoom - view.top;
+    assert.ok(x >= 22 && x <= 960 - 22, `x=${x}`);
+    assert.ok(y >= 22 && y <= 720 - 22, `y=${y}`);
+  }
+});
+
+// 📍 群馬県の観測点フィクスチャ（方角分割に十分な点数を用意）
+const GUNMA_STATIONS = [
+  { addr: "前橋市大手町", lat: 36.39, lon: 139.06 },
+  { addr: "前橋市堀越町", lat: 36.42, lon: 139.1 },
+  { addr: "高崎市高松町", lat: 36.32, lon: 139.0 },
+  { addr: "桐生市元宿町", lat: 36.41, lon: 139.33 },
+  { addr: "沼田市下久屋町", lat: 36.63, lon: 139.18 },
+  { addr: "藤岡市中栗須", lat: 36.26, lon: 139.07 },
+  { addr: "渋川市北橘町", lat: 36.55, lon: 139.03 },
+  { addr: "富岡市七日市", lat: 36.26, lon: 138.89 },
+];
+const GUNMA_PREFS: Record<string, string> = Object.fromEntries(GUNMA_STATIONS.map((s) => [s.addr, "群馬県"]));
+
+test("EEW 地域座標: 方角だけの地域は県内観測点の部分集合の重心になる", () => {
+  const index = buildPrefStationIndex(GUNMA_STATIONS, GUNMA_PREFS);
+  const coord = resolveEewAreaCoord(index, "群馬県", "群馬県南部");
+  assert.ok(coord);
+  // 📌 南部 = 緯度中央値（36.40）未満の4点の重心
+  assert.ok(Math.abs(coord.lat - 36.3075) < 0.001, `lat=${coord.lat}`);
+  assert.ok(Math.abs(coord.lon - 139.005) < 0.001, `lon=${coord.lon}`);
+});
+
+test("EEW 地域座標: resolveEewAreaPoints は同名を最大震度にまとめ、未解決を分ける", () => {
+  const index = buildPrefStationIndex(GUNMA_STATIONS, GUNMA_PREFS);
+  const eew = {
+    areaScales: [
+      { pref: "群馬県", name: "群馬県南部", scale: 45, scaleTo: null },
+      { pref: "群馬県", name: "群馬県南部", scale: 50, scaleTo: null },
+      { pref: "群馬県", name: "群馬県北部", scale: 40, scaleTo: 99 },
+      { pref: "群馬県", name: "群馬県未知の地域", scale: 30, scaleTo: null },
+    ],
+  } as Pick<EewEvent, "areaScales">;
+  const { points, unresolved } = resolveEewAreaPoints(index, eew);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].name, "群馬県南部");
+  assert.equal(points[0].scale, 50);
+  assert.equal(points[1].openEnded, true);
+  assert.deepEqual(unresolved, ["群馬県未知の地域"]);
+});
+
+const TSUNAMI_ZONES = {
+  "岩手県沿岸": { code: 1, lat: 39.0, lon: 141.9, stations: 5 },
+  "宮城県沿岸": { code: 2, lat: 38.3, lon: 141.0, stations: 6 },
+};
+
+function tsunami(over: Partial<TsunamiEvent> = {}): TsunamiEvent {
+  return {
+    ...BASE, kind: "tsunami", key: "ts", time: "2026/11/28 07:35:00", cancelled: false, grade: "Warning",
+    areas: [
+      { name: "岩手県", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: null, firstHeightCondition: null },
+      { name: "存在しない県沿岸", grade: "Watch", maxHeightLabel: "1m", maxHeightValue: 1, arrivalLabel: null, firstHeightCondition: null },
+    ],
+    ...over,
+  } as TsunamiEvent;
+}
+
+test("津波予報区: 沿岸の表記ゆれを吸収し、未解決を分ける", () => {
+  const { points, unresolved } = resolveTsunamiAreaPoints(TSUNAMI_ZONES, tsunami());
+  assert.equal(points.length, 1);
+  assert.equal(points[0].name, "岩手県");
+  assert.equal(points[0].lat, 39.0);
+  assert.deepEqual(unresolved, ["存在しない県沿岸"]);
+});
+
+test("震度図の点解決: 座標を引けない点は数えて外す", () => {
+  const index = buildStationCoordIndex(GUNMA_STATIONS);
+  const e = quake({
+    prefScales: [{ pref: "群馬県", scale: 50 }],
+    points: [
+      { name: "前橋市大手町", pref: "群馬県", scale: 50 },
+      { name: "未知の観測点", pref: "群馬県", scale: 40 },
+    ] as QuakeEvent["points"],
+  });
+  const { points, unresolved } = quakeMapPoints(e, index);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].name, "群馬県");
+  assert.equal(unresolved, 1);
+});
+
+test("パネル項目: 地震・EEW・津波の構成が旧 Bot と同じ並びになる", () => {
+  assert.deepEqual(
+    quakePanelItems(quake({ tsunamiKind: "None" })).map((i) => i.label),
+    ["最大震度", "規模", "発生時刻", "震源地", "津波"],
+  );
+  const eewEvent = {
+    ...BASE, kind: "eew", key: "k", baseKey: "k", time: "2026/11/28 07:00:10",
+    originTime: "2026/11/28 07:00:00", cancel: false, isWarn: true, isFinal: false,
+    serial: 1, eventId: null, isAssumption: false, hypocenter: "群馬県南部",
+    estScale: 50, estMagnitude: 5.4, prefs: ["群馬県"], lat: 36.3, lon: 139.0, depthKm: 40,
+    areaArrivals: [], areaScales: [{ pref: "群馬県", name: "群馬県南部", scale: 50, scaleTo: null }],
+  } as EewEvent;
+  assert.deepEqual(
+    eewPanelItems(eewEvent, "1地域").map((i) => i.label),
+    ["推定最大震度", "推定規模", "発生時刻", "震源地", "対象地域"],
+  );
+  assert.deepEqual(
+    tsunamiPanelItems(tsunami(), { plottedCount: 1 }).map((i) => i.label),
+    ["区分", "発表時刻", "対象予報区", "予想される高さ"],
+  );
+});
+
+test("震度レポート図: PNG が生成できる", async () => {
+  const index = buildStationCoordIndex(GUNMA_STATIONS);
+  const e = quake({
+    prefScales: [{ pref: "群馬県", scale: 50 }],
+    points: GUNMA_STATIONS.map((s) => ({ name: s.addr, pref: "群馬県", scale: 50 })) as QuakeEvent["points"],
+  });
+  const png = await buildQuakeMapPng(e, index);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
+  assert.equal(png[1], 0x50); // 📌 'P'
+  assert.equal(png[2], 0x4e); // 📌 'N'
+  assert.equal(png[3], 0x47); // 📌 'G'
+});
+
+test("津波レポート図: PNG が生成でき、解除では null", async () => {
+  const png = await buildTsunamiMapPng(tsunami(), TSUNAMI_ZONES, null);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
+  assert.equal(await buildTsunamiMapPng(tsunami({ cancelled: true }), TSUNAMI_ZONES, null), null);
+});
+
+test("MasterCache: 取得結果をキャッシュし、失敗は次回再試行する", async () => {
+  let calls = 0;
+  const fakeClient = {
+    getMaster: async (name: string) => {
+      calls++;
+      if (calls === 1) throw new Error("一時的な失敗");
+      return { name, calls };
+    },
+  } as unknown as A2sClient;
+  const cache = new MasterCache(fakeClient);
+  assert.equal(await cache.get("stations"), null);
+  const first = await cache.get("stations");
+  assert.deepEqual(first, { name: "stations", calls: 2 });
+  const second = await cache.get("stations");
+  assert.deepEqual(second, { name: "stations", calls: 2 });
+  assert.equal(calls, 2);
+  assert.equal(cache.has("stations"), true);
+});
+
+test("uptimeLabel: 日・時間・分を出し分ける", () => {
+  assert.equal(uptimeLabel(0, 90_000), "1分");
+  assert.equal(uptimeLabel(0, 3_700_000), "1時間 1分");
+  assert.equal(uptimeLabel(0, 90_000_000), "1日 1時間");
+});

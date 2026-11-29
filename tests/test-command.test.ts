@@ -1,0 +1,192 @@
+// ==========================================
+// 🧪 /test サンプルとマスター件数表示のテスト
+// ==========================================
+import assert from "node:assert/strict";
+import test from "node:test";
+import { commandDefinitions } from "../src/commands.js";
+import { buildStationCoordIndex, masterCountLines } from "../src/master.js";
+import { buildNotificationEmbed } from "../src/notify.js";
+import {
+  TEST_FOOTER_SUFFIX,
+  TEST_NOTICE,
+  buildTestEmbed,
+  markAsTest,
+  sampleEewEvent,
+  sampleEvents,
+  sampleQuakeEvent,
+  sampleTsunamiEvent,
+} from "../src/samples.js";
+import { buildEewMapPng } from "../src/maps/eew-map.js";
+import { buildPrefStationIndex, resolveEewAreaPoints } from "../src/maps/eew-area-coords.js";
+import { buildQuakeMapPng, quakeMapPoints } from "../src/maps/quake-map.js";
+import { buildTsunamiMapPng } from "../src/maps/tsunami-map.js";
+import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
+import type { MasterDatasetInfo } from "../src/types.js";
+
+test("masterCountLines: 全9データセットを表示名つきで並べ、件数は桁区切り", () => {
+  const index: MasterDatasetInfo[] = [
+    { name: "stations", count: 4321, generatedAt: null, available: true },
+    { name: "station-prefs", count: 4321, generatedAt: null, available: true },
+    { name: "tsunami-stations", count: 101, generatedAt: null, available: true },
+    { name: "tsunami-zones", count: 66, generatedAt: null, available: true },
+    { name: "coastline", count: 66, generatedAt: null, available: true },
+    { name: "eew-polygons", count: 186, generatedAt: null, available: true },
+    { name: "volcanoes", count: 111, generatedAt: null, available: true },
+    { name: "rivers", count: 10000, generatedAt: null, available: true },
+    { name: "amedas", count: 1287, generatedAt: null, available: true },
+  ];
+  const lines = masterCountLines(index);
+  assert.equal(lines.length, 9);
+  assert.equal(lines[0], "震度観測点: 4,321 件");
+  assert.equal(lines[7], "河川: 10,000 件");
+});
+
+test("masterCountLines: count が null のものと索引に無いものは「未取得」", () => {
+  const lines = masterCountLines([
+    { name: "stations", count: null, generatedAt: null, available: false },
+  ]);
+  assert.equal(lines[0], "震度観測点: 未取得");
+  assert.equal(lines[1], "観測点→都道府県: 未取得");
+  assert.equal(lines[8], "アメダス: 未取得");
+});
+
+test("sampleEvents: 既定は3種別すべて、kind 指定で1件になる", () => {
+  assert.equal(sampleEvents(null).length, 3);
+  assert.equal(sampleEvents(undefined).length, 3);
+  assert.equal(sampleEvents("quake").length, 1);
+  assert.equal(sampleEvents("quake")[0].kind, "quake");
+  assert.equal(sampleEvents("eew")[0].kind, "eew");
+  assert.equal(sampleEvents("tsunami")[0].kind, "tsunami");
+  assert.equal(sampleEvents("unknown-kind").length, 3);
+});
+
+test("サンプル: 日時は架空（2099年）で、地震の観測点は複数県にまたがる", () => {
+  const q = sampleQuakeEvent();
+  assert.ok(q.time.startsWith("2099/01/01"));
+  const prefs = new Set(q.points.map((p) => p.pref));
+  assert.ok(prefs.size >= 5);
+  assert.equal(q.points.length, 25);
+});
+
+test("buildTestEmbed: 3種別ともテスト表記が付き、出典は残る", () => {
+  for (const event of sampleEvents(null)) {
+    const embed = buildTestEmbed(event).toJSON();
+    assert.ok(embed.footer?.text.endsWith(TEST_FOOTER_SUFFIX), `${event.kind} のフッター`);
+    assert.ok(embed.footer?.text.includes("出典:"), `${event.kind} の出典が残る`);
+    assert.ok(embed.description?.includes(TEST_NOTICE), `${event.kind} の注意書き`);
+  }
+});
+
+test("markAsTest: 二重に適用しても表記は重ならない", () => {
+  const embed = buildTestEmbed(sampleQuakeEvent());
+  markAsTest(embed);
+  markAsTest(embed);
+  const json = embed.toJSON();
+  assert.equal((json.footer?.text ?? "").split("テスト用サンプル").length - 1, 1);
+  assert.equal((json.description ?? "").split("これはテスト通知です").length - 1, 1);
+});
+
+test("通常の通知 Embed にはテスト表記が付かない", () => {
+  const embed = buildNotificationEmbed(sampleQuakeEvent()).toJSON();
+  assert.ok(!embed.footer?.text.includes("テスト用サンプル"));
+  assert.ok(!embed.description?.includes("これはテスト通知です"));
+});
+
+// 📍 サンプルの観測点（実名）に座標を与えるフィクスチャ。
+// 方角分割・23区の特例が成立するよう、各県に十分な点数を用意する
+const STATIONS: { addr: string; lat: number; lon: number; pref: string }[] = [
+  { addr: "前橋市大手町", lat: 36.39, lon: 139.06, pref: "群馬県" },
+  { addr: "前橋市堀越町", lat: 36.42, lon: 139.1, pref: "群馬県" },
+  { addr: "藤岡市中栗須", lat: 36.26, lon: 139.07, pref: "群馬県" },
+  { addr: "渋川市北橘町", lat: 36.55, lon: 139.03, pref: "群馬県" },
+  { addr: "桐生市元宿町", lat: 36.41, lon: 139.33, pref: "群馬県" },
+  { addr: "富岡市七日市", lat: 36.26, lon: 138.89, pref: "群馬県" },
+  { addr: "安中市安中", lat: 36.33, lon: 138.89, pref: "群馬県" },
+  { addr: "沼田市下久屋町", lat: 36.63, lon: 139.18, pref: "群馬県" },
+  { addr: "深谷市仲町", lat: 36.2, lon: 139.28, pref: "埼玉県" },
+  { addr: "熊谷市妻沼", lat: 36.23, lon: 139.37, pref: "埼玉県" },
+  { addr: "川越市新宿町", lat: 35.92, lon: 139.48, pref: "埼玉県" },
+  { addr: "さいたま大宮区大門", lat: 35.91, lon: 139.63, pref: "埼玉県" },
+  { addr: "春日部市粕壁", lat: 35.98, lon: 139.75, pref: "埼玉県" },
+  { addr: "川口市本町", lat: 35.81, lon: 139.72, pref: "埼玉県" },
+  { addr: "越谷市越ヶ谷", lat: 35.89, lon: 139.79, pref: "埼玉県" },
+  { addr: "足利市大正町", lat: 36.34, lon: 139.45, pref: "栃木県" },
+  { addr: "佐野市中町", lat: 36.31, lon: 139.58, pref: "栃木県" },
+  { addr: "栃木市万町", lat: 36.38, lon: 139.73, pref: "栃木県" },
+  { addr: "小山市中央町", lat: 36.31, lon: 139.8, pref: "栃木県" },
+  { addr: "宇都宮市中岡本町", lat: 36.65, lon: 139.93, pref: "栃木県" },
+  { addr: "日光市今市", lat: 36.72, lon: 139.69, pref: "栃木県" },
+  { addr: "那須塩原市本町", lat: 36.96, lon: 140.05, pref: "栃木県" },
+  { addr: "軽井沢町長倉", lat: 36.35, lon: 138.6, pref: "長野県" },
+  { addr: "佐久市中込", lat: 36.25, lon: 138.47, pref: "長野県" },
+  { addr: "上田市上丸子", lat: 36.32, lon: 138.27, pref: "長野県" },
+  { addr: "長野市箱清水", lat: 36.66, lon: 138.19, pref: "長野県" },
+  { addr: "松本市中央", lat: 36.24, lon: 137.97, pref: "長野県" },
+  { addr: "飯田市本町", lat: 35.52, lon: 137.82, pref: "長野県" },
+  { addr: "諏訪市湖岸通り", lat: 36.04, lon: 138.11, pref: "長野県" },
+  { addr: "三条市新堀", lat: 37.64, lon: 138.96, pref: "新潟県" },
+  { addr: "東京新宿区上落合", lat: 35.71, lon: 139.68, pref: "東京都" },
+  { addr: "八王子市大横町", lat: 35.66, lon: 139.34, pref: "東京都" },
+  { addr: "東京渋谷区本町", lat: 35.68, lon: 139.67, pref: "東京都" },
+  { addr: "東京世田谷区成城", lat: 35.64, lon: 139.6, pref: "東京都" },
+  { addr: "甲府市下曽根町", lat: 35.6, lon: 138.57, pref: "山梨県" },
+  { addr: "南アルプス市小笠原", lat: 35.62, lon: 138.47, pref: "山梨県" },
+  { addr: "身延町角打", lat: 35.42, lon: 138.44, pref: "山梨県" },
+  { addr: "富士吉田市下吉田", lat: 35.49, lon: 138.81, pref: "山梨県" },
+  { addr: "大月市大月", lat: 35.61, lon: 138.94, pref: "山梨県" },
+  { addr: "甲斐市竜王", lat: 35.66, lon: 138.52, pref: "山梨県" },
+  { addr: "中央市豊富", lat: 35.6, lon: 138.52, pref: "山梨県" },
+];
+const STATION_PREFS: Record<string, string> = Object.fromEntries(STATIONS.map((s) => [s.addr, s.pref]));
+
+test("サンプル地震: 全観測点がマスターの実名で解決でき、レポート図が生成できる", async () => {
+  const index = buildStationCoordIndex(STATIONS);
+  const { unresolved } = quakeMapPoints(sampleQuakeEvent(), index);
+  assert.equal(unresolved, 0);
+  const png = await buildQuakeMapPng(sampleQuakeEvent(), index);
+  assert.ok(png);
+  assert.equal(png?.[0], 0x89);
+});
+
+test("サンプルEEW: 主要な細分区域が解決でき、レポート図が生成できる", async () => {
+  const index = buildPrefStationIndex(STATIONS, STATION_PREFS);
+  const { points } = resolveEewAreaPoints(index, sampleEewEvent());
+  const names = points.map((p) => p.name);
+  for (const expected of ["群馬県南部", "群馬県北部", "埼玉県北部", "埼玉県南部", "栃木県南部", "栃木県北部", "長野県北部", "東京都２３区", "山梨県中・西部"]) {
+    assert.ok(names.includes(expected), `${expected} が解決できる`);
+  }
+  const png = await buildEewMapPng(sampleEewEvent(), index);
+  assert.ok(png);
+  assert.equal(png?.[0], 0x89);
+});
+
+test("サンプル津波: 全予報区が解決でき、レポート図が生成できる", async () => {
+  const zones = {
+    "岩手県沿岸": { code: 1, lat: 39.0, lon: 141.9, stations: 5 },
+    "宮城県沿岸": { code: 2, lat: 38.3, lon: 141.0, stations: 6 },
+    "福島県沿岸": { code: 3, lat: 37.5, lon: 141.0, stations: 4 },
+    "茨城県沿岸": { code: 4, lat: 36.5, lon: 140.7, stations: 3 },
+    "千葉県九十九里・外房": { code: 5, lat: 35.3, lon: 140.4, stations: 3 },
+    "相模湾・三浦半島": { code: 6, lat: 35.2, lon: 139.6, stations: 2 },
+    "静岡県沿岸": { code: 7, lat: 34.9, lon: 138.9, stations: 4 },
+  };
+  const { points, unresolved } = resolveTsunamiAreaPoints(zones, sampleTsunamiEvent());
+  assert.equal(unresolved.length, 0);
+  assert.equal(points.length, 7);
+  const png = await buildTsunamiMapPng(sampleTsunamiEvent(), zones, null);
+  assert.ok(png);
+  assert.equal(png?.[0], 0x89);
+});
+
+test("コマンド定義: /test が kind の選択肢つきで登録される", () => {
+  const json = commandDefinitions.map((c) => c.toJSON());
+  const testCmd = json.find((c) => c.name === "test");
+  assert.ok(testCmd);
+  const kindOption = (testCmd.options ?? []).find((o) => "name" in o && o.name === "kind") as
+    | { choices?: { value: string }[] }
+    | undefined;
+  assert.deepEqual(
+    (kindOption?.choices ?? []).map((c) => c.value),
+    ["all", "quake", "eew", "tsunami"],
+  );
+});
