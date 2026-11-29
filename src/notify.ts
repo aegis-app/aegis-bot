@@ -127,19 +127,24 @@ export class Notifier {
   // 記録を破棄する。メモリ上のみの保持で、Bot 再起動を跨ぐと
   // その系列の次の報は新規投稿になる（DESIGN.md §8 の判断記録）
   private readonly eewMessages = new Map<string, { messageId: string; at: number }>();
-  // ✏️ 地震の系列ごとに「詳細報で差し替えるべき投稿済みメッセージ」を
-  // 覚える表。震度速報の段階で投稿したメッセージは震源・規模・深さが
-  // 無く情報が薄いため、詳細報が届いたら新規投稿ではなくその投稿を
-  // 編集して内容を差し替える（Issue #17）。キーは
-  // `${channelId}\n${系列キー}`、値は投稿済みメッセージ ID と、その
-  // 投稿時点で表示していた最大震度（詳細報が「震度上昇」かどうかを
-  // チャンネル単位で判定するため）と最終更新時刻。系列キーはイベント
-  // キーの「|」より前（例 `551:<発生時刻>`）: ハブ側では詳細報で座標が
-  // 判明するとキーの接尾辞が震源名（未判明時は「不明」）から座標へ
-  // 移行するため、キー全体では同一系列を追えない。詳細報を編集（また
-  // は投稿）したら記録を破棄して系列を終える。メモリ上のみの保持で、
-  // EEW と同じく再起動を跨ぐと次の更新は新規投稿になる
-  private readonly quakeMessages = new Map<string, { messageId: string; maxScale: number; at: number }>();
+  // ✏️ 地震の系列ごとに「そのチャンネルで表示中の投稿」を覚える表。
+  // 震度速報の段階で投稿したメッセージは震源・規模・深さが無く情報が
+  // 薄いため、詳細報が届いたら新規投稿ではなくその投稿を編集して
+  // 内容を差し替える（Issue #17）。キーは `${channelId}\n${系列キー}`、
+  // 値は投稿済みメッセージ ID と、その投稿が表示している最大震度
+  // （詳細報が「震度上昇」かどうかをチャンネル単位で判定するため）、
+  // 詳細報の内容がその投稿に適用済みかどうかと最終更新時刻。系列
+  // キーはイベントキーの「|」より前（例 `551:<発生時刻>`）: ハブ側
+  // では詳細報で座標が判明するとキーの接尾辞が震源名（未判明時は
+  // 「不明」）から座標へ移行するため、キー全体では同一系列を追え
+  // ない。詳細が適用済みの系列では、最大震度が上がらない後続更新を
+  // 段階を問わず抑える（Issue #22。共通仕様 §4 の限定的な例外）。
+  // メモリ上のみの保持で、EEW と同じく再起動を跨ぐと次の更新は
+  // 新規投稿になる
+  private readonly quakeMessages = new Map<
+    string,
+    { messageId: string; maxScale: number; detailApplied: boolean; at: number }
+  >();
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -287,26 +292,42 @@ export class Notifier {
   // ある系列に詳細報が届いたら、そのメッセージを編集して内容を
   // 差し替える（Issue #17）。ただし最大震度が上がった場合は従来
   // どおり新規投稿する（編集では新しい投稿として目立たないため）。
-  // 編集に失敗したら新規投稿にフォールバックする（Issue #18 と同じ）
+  // 編集に失敗したら新規投稿にフォールバックする（Issue #18 と同じ）。
+  // 詳細が適用済みの系列では、最大震度が上がらない後続更新は段階を
+  // 問わず投稿も編集もしない（Issue #22）。詳細到着前の更新は従来
+  // どおり投稿する（共通仕様 §4 は詳細到着前に限って生きる）
   private async deliverQuake(channelId: string, event: QuakeEvent, message: OutgoingMessage): Promise<void> {
     this.sweepQuakeMessages();
-    // 🌍 国外地震は最初から震源・規模が揃って届くため、差し替えの
-    // 対象にしない（従来どおり常に新規投稿）
+    // 🌍 国外地震は最初から震源・規模が揃って届くため、差し替えも
+    // 抑制も対象にしない（従来どおり常に新規投稿）
     if (event.foreign) {
       await this.trySend(channelId, message);
       return;
     }
     const key = `${channelId}\n${quakeSeriesKey(event)}`;
     const existing = this.quakeMessages.get(key);
+    // 📌 詳細適用済みの系列で、表示中の最大震度を超えない更新は
+    // 丸ごと抑える。詳細の再送・同程度の続報でチャンネルに同じ地震
+    // が積み上がるのを防ぐための抑制で、日常の配信をログに残さない
+    // 既存の作法に合わせ、抑制自体はログに出さない（Issue #22）
+    if (existing?.detailApplied && event.maxScale <= existing.maxScale) {
+      return;
+    }
     // 📌 詳細報が「そのチャンネルで表示中の最大震度」を上回らない
     // 場合だけ編集する。上回る場合は下の新規投稿に進み、その投稿が
-    // 詳細報の内容そのものになるため系列はそこで終える
+    // 系列の新しい基準になる
     if (existing && isQuakeDetailStage(event) && event.maxScale <= existing.maxScale) {
       try {
         await this.sender.edit(channelId, existing.messageId, message);
-        // 📌 詳細報を適用したら系列は確定する。以後の非上昇の更新は
-        // 従来の通知判定（新鮮な地震は主指標不変でも通知する）に従う
-        this.quakeMessages.delete(key);
+        // 📌 詳細を適用したら記録は破棄せず「詳細適用済み」として
+        // 残す。基準の最大震度は、編集後の投稿が表示している詳細報
+        // の最大震度に置き換える。以後の同程度更新は上の判定で抑える
+        this.quakeMessages.set(key, {
+          messageId: existing.messageId,
+          maxScale: event.maxScale,
+          detailApplied: true,
+          at: this.now(),
+        });
         return;
       } catch (err) {
         this.log(
@@ -325,21 +346,31 @@ export class Notifier {
         `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の更新で編集を再試行する
-    if (isQuakeDetailStage(event) || messageId === null) {
-      // 📌 詳細報の投稿で系列は確定する。メッセージ ID を得られず
-      // 追跡できない場合も記録を残さない（次は従来どおり新規投稿）
+    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の更新で再試行する
+    if (messageId === null) {
+      // 📌 メッセージ ID を得られず追跡できない場合は記録を残さない
+      // （次は従来どおり新規投稿になる）
       this.quakeMessages.delete(key);
     } else {
-      // 📌 まだ詳細報が来ていない投稿は差し替え対象として記録する。
-      // 震度上昇などで新規投稿が続いた場合は、記録は最新の投稿へ
-      // 移る（後の詳細報の編集は最新の投稿を差し替える）
-      this.quakeMessages.set(key, { messageId, maxScale: event.maxScale, at: this.now() });
+      // 📌 新規投稿が系列の新しい表示になるため、記録はその投稿へ
+      // 移す。詳細の適用済みかどうかは「その投稿自体が詳細段階か」
+      // で決まる: 初見が詳細報の場合や、上昇と同時に詳細が届いた
+      // 場合は適用済みになり、逆に詳細適用済みの系列へ速報段階の
+      // 上昇が届いた場合は、その投稿は詳細を含まないため未適用に
+      // 戻し、後続の詳細報で再び差し替えられるようにする
+      // （Issue #17 / #22）
+      this.quakeMessages.set(key, {
+        messageId,
+        maxScale: event.maxScale,
+        detailApplied: isQuakeDetailStage(event),
+        at: this.now(),
+      });
     }
   }
 
-  // 🧹 詳細報が届かなかった系列の記録が溜まり続けないよう、最終
-  // 更新から3時間を超えたものを地震配信のついでに間引く（EEW と同じ）
+  // 🧹 系列の記録（詳細適用済みのものを含む）が溜まり続けないよう、
+  // 最終更新から3時間を超えたものを地震配信のついでに間引く
+  // （EEW と同じ）
   private sweepQuakeMessages(): void {
     const cutoff = this.now() - 3 * 60 * 60 * 1000;
     for (const [key, entry] of this.quakeMessages) {
