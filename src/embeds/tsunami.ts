@@ -6,6 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { TsunamiEvent } from "../types.js";
+import { setEventTimestamp } from "./common.js";
 
 export const TSUNAMI_FOOTER = "出典: 気象庁・P2P地震情報（津波情報）｜A.A.S 編集電文";
 
@@ -64,5 +65,6 @@ export function buildTsunamiEmbed(e: TsunamiEvent): EmbedBuilder {
     embed.addFields({ name: "対象区域", value: body });
   }
   if (e.cancelled) embed.setDescription("津波警報・注意報は解除されました。");
+  setEventTimestamp(embed, e.time);
   return embed;
 }

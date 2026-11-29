@@ -5,7 +5,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { TornadoEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText, setEventTimestamp } from "./common.js";
 
 // ------------------------------------------
 // 🌪️ 竜巻 Embed の構築
@@ -27,5 +27,6 @@ export function buildTornadoEmbed(e: TornadoEvent): EmbedBuilder {
   }
   const desc = joinHeadlineAndText(e.headline, e.text);
   if (desc) embed.setDescription(truncateText(desc, 1200));
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }

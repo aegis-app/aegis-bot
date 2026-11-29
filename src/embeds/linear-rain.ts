@@ -7,7 +7,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { LinearRainEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText, setEventTimestamp } from "./common.js";
 
 // ------------------------------------------
 // 🌧️ 線状降水帯 Embed の構築
@@ -26,5 +26,6 @@ export function buildLinearRainEmbed(e: LinearRainEvent): EmbedBuilder {
   }
   const desc = joinHeadlineAndText(e.headline, e.text);
   if (desc) embed.setDescription(truncateText(desc, 1500));
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }

@@ -6,7 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { FloodEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText, setEventTimestamp } from "./common.js";
 
 export function floodColor(e: Pick<FloodEvent, "severity" | "cancelled">): number {
   if (e.cancelled || e.severity <= 0) return 0x43a047;
@@ -52,5 +52,6 @@ export function buildFloodEmbed(e: FloodEvent): EmbedBuilder {
       value: lines.join("\n") + (rest > 0 ? `\nほか${rest}観測所` : ""),
     });
   }
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }

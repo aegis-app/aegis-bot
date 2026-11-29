@@ -7,7 +7,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { SedimentEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, setEventTimestamp } from "./common.js";
 
 // ------------------------------------------
 // 🏔️ 土砂災害 Embed の構築
@@ -23,6 +23,7 @@ export function buildSedimentEmbed(e: SedimentEvent): EmbedBuilder {
       { name: "発表日時", value: isoToJstLabel(e.reportDatetime), inline: true },
     );
   if (e.headline) embed.setDescription(e.headline);
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }
 

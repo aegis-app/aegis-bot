@@ -6,7 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { RecordRainEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText, setEventTimestamp } from "./common.js";
 
 export function rainfallTypeLabel(type: RecordRainEvent["rainfallType"]): string {
   if (type === "observed") return "観測";
@@ -37,5 +37,6 @@ export function buildRecordRainEmbed(e: RecordRainEvent): EmbedBuilder {
   }
   const desc = joinHeadlineAndText(e.headline, e.text);
   if (desc) embed.setDescription(truncateText(desc, 1200));
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }

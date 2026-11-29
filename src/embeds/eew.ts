@@ -6,6 +6,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { EewEvent } from "../types.js";
+import { setEventTimestamp } from "./common.js";
 import { scaleLabel, scaleRangeLabel, depthLabel, magnitudeLabel } from "../scale.js";
 
 export const EEW_WARN_FOOTER = "出典: 気象庁 緊急地震速報（警報）｜A.A.S 編集電文";
@@ -70,5 +71,6 @@ export function buildEewEmbed(e: EewEvent): EmbedBuilder {
   if (guide) embed.setDescription(guide);
   const line = areaScaleLine(e);
   if (line) embed.addFields({ name: "各地の予想震度", value: line });
+  setEventTimestamp(embed, e.originTime);
   return embed;
 }

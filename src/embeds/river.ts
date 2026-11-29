@@ -8,7 +8,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { RiverEvent } from "../types.js";
-import { RIVER_FOOTER } from "./common.js";
+import { RIVER_FOOTER, setEventTimestamp } from "./common.js";
 
 export function riverColor(stateSeverity: number): number {
   if (stateSeverity >= 5) return 0x8e24aa;
@@ -63,5 +63,6 @@ export function buildRiverEmbed(e: RiverEvent): EmbedBuilder {
       inline: true,
     });
   }
+  setEventTimestamp(embed, e.observedAt);
   return embed;
 }

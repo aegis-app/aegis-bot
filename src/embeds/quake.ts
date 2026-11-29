@@ -7,6 +7,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { QuakeEvent } from "../types.js";
+import { setEventTimestamp } from "./common.js";
 import { scaleLabel, depthLabel, magnitudeLabel } from "../scale.js";
 
 export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
@@ -66,5 +67,6 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
   const line = prefScaleLine(e);
   if (line) embed.addFields({ name: "各地の最大震度", value: line });
   if (e.foreign && e.tsunamiText) embed.setDescription(e.tsunamiText);
+  setEventTimestamp(embed, e.foreign && e.originTime ? e.originTime : e.time);
   return embed;
 }

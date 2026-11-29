@@ -9,7 +9,7 @@
 
 import { EmbedBuilder } from "discord.js";
 import type { HeatEvent } from "../types.js";
-import { HEAT_FOOTER, isoToJstLabel } from "./common.js";
+import { HEAT_FOOTER, isoToJstLabel, setEventTimestamp } from "./common.js";
 
 export function heatColor(level: number): number {
   if (level >= 3) return 0x8e24aa;
@@ -47,6 +47,7 @@ export function buildHeatEmbed(e: HeatEvent): EmbedBuilder {
       inline: true,
     });
   }
+  setEventTimestamp(embed, e.reportDatetime);
   return embed;
 }
 
