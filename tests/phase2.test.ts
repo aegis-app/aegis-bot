@@ -19,7 +19,14 @@ import { computeMapView, headerPanelRect, planPointLabels, projectInView, splitR
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
 import { buildEewMapPng, eewAreaCount, eewMapPoints, eewPanelItems, eewRegionScales } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems, quakeRegionScales } from "../src/maps/quake-map.js";
-import { pointInPolygon, pointInRing, type RegionPolygons } from "../src/maps/region-fill.js";
+import {
+  darkenColor,
+  pointInPolygon,
+  pointInRing,
+  REGION_FILL_ALPHA,
+  REGION_STROKE_DARKEN,
+  type RegionPolygons,
+} from "../src/maps/region-fill.js";
 import { buildTsunamiMapPng, tsunamiPanelItems } from "../src/maps/tsunami-map.js";
 import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
 import type {
@@ -533,6 +540,21 @@ test("区域の点内判定: 内側・外側・穴の中を区別できる", () 
   const two: [number, number][][][] = [...squareRegion(130, 30, 131, 31), ...squareRegion(135, 35, 136, 36)];
   assert.equal(pointInPolygon(135.5, 35.5, two), true);
   assert.equal(pointInPolygon(133, 33, two), false);
+});
+
+test("区域塗りの色: 輪郭用の暗色化と塗りの不透明度を固定する", () => {
+  // 📌 黒は暗くしても黒のまま、白は係数どおりのグレーになる
+  assert.equal(darkenColor("#000000", REGION_STROKE_DARKEN), "#000000");
+  assert.equal(darkenColor("#ffffff", REGION_STROKE_DARKEN), "#9e9e9e");
+  // 📌 実際の震度色（震度2の青）も成分ごとに暗くなる
+  assert.equal(darkenColor("#1e88e5", REGION_STROKE_DARKEN), "#13548e");
+  // 📌 係数は [0, 1] にクランプされる（1超は同色、負は黒）
+  assert.equal(darkenColor("#ffffff", 2), "#ffffff");
+  assert.equal(darkenColor("#ffffff", -1), "#000000");
+  // 📌 3桁表記も展開して扱う
+  assert.equal(darkenColor("#fff", REGION_STROKE_DARKEN), "#9e9e9e");
+  // 📌 塗りの不透明度は暫定値 0.3（最終値はサンプル比較で利用者が選定）
+  assert.equal(REGION_FILL_ALPHA, 0.3);
 });
 
 test("地震の区域塗り: 区域ごとに全観測点の最大震度を選ぶ", () => {
