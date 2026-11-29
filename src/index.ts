@@ -102,6 +102,20 @@ async function main(): Promise<void> {
       await handleInteraction(interaction, ctx);
     } catch (err) {
       commandLog(`コマンド処理に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      // 📣 未応答なら利用者にも一般的なエラー文を返す（Aegis Bot
+      // 共通仕様 §6）。deferred 済みなら editReply で返す
+      if (!interaction.replied) {
+        const content = "コマンドの処理中にエラーが発生しました。時間をおいて再試行してください。";
+        try {
+          if (interaction.deferred) {
+            await interaction.editReply(content);
+          } else {
+            await interaction.reply({ content, ephemeral: true });
+          }
+        } catch {
+          // ⚠️ エラー応答にも失敗した場合はログのみ（上記で記録済み）
+        }
+      }
     }
   });
 
