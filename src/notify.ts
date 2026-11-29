@@ -2,7 +2,7 @@
 // 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
 import type { EmbedBuilder } from "discord.js";
-import type { A2sEventBase, NotifiableEvent } from "./types.js";
+import type { A2sEventBase, EewEvent, NotifiableEvent } from "./types.js";
 import { isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore } from "./store.js";
@@ -81,7 +81,12 @@ export interface OutgoingMessage {
 
 // 📡 Discord への送信境界。テストではフェイクに差し替える
 export interface ChannelSender {
-  send(channelId: string, message: OutgoingMessage): Promise<void>;
+  // 📬 送信し、投稿されたメッセージの ID を返す（ID を得られない
+  // 送信境界では null。呼び出し側の多くは戻り値を無視する）
+  send(channelId: string, message: OutgoingMessage): Promise<string | null>;
+  // ✏️ 投稿済みメッセージを差し替える（Embed と添付を丸ごと置き換え、
+  // 旧い地図ファイルが残らないことまでが送信境界の責務）
+  edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<void>;
 }
 
 // ⚠️ 地図画像の生成境界（maps/ 側の実装を注入する。生成失敗や対象外は
@@ -114,6 +119,14 @@ export class Notifier {
   readonly dedupe = new DedupeTracker();
   readonly state: EventStateTracker;
   private log: (message: string) => void;
+  private readonly now: () => number;
+  // ✏️ EEW の報系列ごとに「現在表示しているメッセージ」を覚える表。
+  // キーは `${channelId}\n${baseKey}`、値は投稿済みメッセージ ID と
+  // 最終更新時刻。第1報は通常投稿し、第2報以降は同じメッセージを
+  // 編集して差し替える（Issue #18）。最終報・取消報を適用したら
+  // 記録を破棄する。メモリ上のみの保持で、Bot 再起動を跨ぐと
+  // その系列の次の報は新規投稿になる（DESIGN.md §8 の判断記録）
+  private readonly eewMessages = new Map<string, { messageId: string; at: number }>();
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -125,6 +138,7 @@ export class Notifier {
   ) {
     this.state = new EventStateTracker(now);
     this.log = log ?? (() => {});
+    this.now = now;
   }
 
   // 📌 有効集合型・遷移型の種別はトラッカーで通知可否を決める。
@@ -185,7 +199,11 @@ export class Notifier {
       if (attachment) embed.setImage(`attachment://${attachment.name}`);
     }
     for (const sub of targets) {
-      await this.trySend(sub.channelId, { embed, attachment });
+      if (event.kind === "eew") {
+        await this.deliverEew(sub.channelId, event, { embed, attachment });
+      } else {
+        await this.trySend(sub.channelId, { embed, attachment });
+      }
     }
   }
 
@@ -196,6 +214,57 @@ export class Notifier {
       this.log(
         `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
       );
+    }
+  }
+
+  // ✏️ EEW の1報分を届ける。第2報以降は第1報のメッセージを編集し、
+  // 編集に失敗したら新規投稿にフォールバックする（報を取りこぼさない）
+  private async deliverEew(channelId: string, event: EewEvent, message: OutgoingMessage): Promise<void> {
+    this.sweepEewMessages();
+    const key = `${channelId}\n${event.baseKey}`;
+    // 📌 最終報・取消報を届けたら系列は終わりなので記録を残さない
+    const done = event.isFinal || event.cancel;
+    const existing = this.eewMessages.get(key);
+    if (existing) {
+      try {
+        await this.sender.edit(channelId, existing.messageId, message);
+        if (done) this.eewMessages.delete(key);
+        else existing.at = this.now();
+        return;
+      } catch (err) {
+        this.log(
+          `EEW のメッセージ編集に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)} — 新規投稿に切り替えます`,
+        );
+        // 📌 このまま新規投稿にフォールバックする
+      }
+    }
+    let messageId: string | null = null;
+    let delivered = false;
+    try {
+      messageId = await this.sender.send(channelId, message);
+      delivered = true;
+    } catch (err) {
+      this.log(
+        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の報で編集を再試行する
+    if (done || messageId === null) {
+      // 📌 系列の終了、またはメッセージ ID を得られず追跡できない場合は
+      // 記録を残さない（次報は従来どおり新規投稿になる）
+      this.eewMessages.delete(key);
+    } else {
+      this.eewMessages.set(key, { messageId, at: this.now() });
+    }
+  }
+
+  // 🧹 終わらなかった系列の記録が溜まり続けないよう、最終更新から
+  // 3時間を超えたものを EEW 配信のついでに間引く（EEW の系列は
+  // 通常数分で終わるため、3時間は十分に余裕を持った上限）
+  private sweepEewMessages(): void {
+    const cutoff = this.now() - 3 * 60 * 60 * 1000;
+    for (const [key, entry] of this.eewMessages) {
+      if (entry.at < cutoff) this.eewMessages.delete(key);
     }
   }
 }

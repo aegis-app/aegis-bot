@@ -44,16 +44,35 @@ async function main(): Promise<void> {
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
+  // 📬 送信可能なテキストチャンネルを引く（送信・編集で共用）
+  const fetchSendableChannel = async (channelId: string): Promise<TextChannel> => {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel || !("send" in channel)) {
+      throw new Error(`チャンネル ${channelId} に送信できません`);
+    }
+    return channel as TextChannel;
+  };
+  const toFiles = (message: OutgoingMessage) =>
+    message.attachment
+      ? [new AttachmentBuilder(message.attachment.data, { name: message.attachment.name })]
+      : undefined;
+
   const sender: ChannelSender = {
-    async send(channelId: string, message: OutgoingMessage): Promise<void> {
-      const channel = await client.channels.fetch(channelId);
-      if (!channel || !("send" in channel)) {
-        throw new Error(`チャンネル ${channelId} に送信できません`);
-      }
-      const files = message.attachment
-        ? [new AttachmentBuilder(message.attachment.data, { name: message.attachment.name })]
-        : undefined;
-      await (channel as TextChannel).send({ embeds: [message.embed], files });
+    async send(channelId: string, message: OutgoingMessage): Promise<string | null> {
+      const channel = await fetchSendableChannel(channelId);
+      const sent = await channel.send({ embeds: [message.embed], files: toFiles(message) });
+      return sent.id;
+    },
+    async edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<void> {
+      const channel = await fetchSendableChannel(channelId);
+      const target = await channel.messages.fetch(messageId);
+      const files = toFiles(message);
+      // 📎 添付の差し替え方（discord.js v14 の MessagePayload の作法）:
+      // files を渡すと attachments は files から組み直されるため、旧い
+      // 地図ファイルは残らない。逆に files も attachments も渡さないと
+      // 旧い添付がそのまま残るため、添付が無い報では attachments: [] を
+      // 明示して旧い地図を消す
+      await target.edit({ embeds: [message.embed], files, attachments: files ? undefined : [] });
     },
   };
 

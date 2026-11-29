@@ -167,6 +167,12 @@ function makeNotifier(notifyKinds?: Record<string, boolean>): { notifier: Notifi
   const sender: ChannelSender = {
     send: async (channelId) => {
       sent.push({ channelId });
+      return "m1";
+    },
+    // ✏️ このフェイクでは編集も「届いた1件」として数える（EEW の
+    // 編集方式そのものの検証は tests/eew-edit.test.ts で行う）
+    edit: async (channelId) => {
+      sent.push({ channelId });
     },
   };
   return {
