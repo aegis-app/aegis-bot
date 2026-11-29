@@ -114,7 +114,11 @@ export function buildEvacuationEmbed(e: EvacuationEvent): EmbedBuilder {
     embed.addFields({ name: "発表", value: truncateText(announced.join("\n"), 1024) });
   }
   if (e.sourceUrl) {
-    embed.addFields({ name: "出典", value: `[${e.prefName}防災ポータル](${e.sourceUrl})` });
+    // 🔗 出典ラベルは由来に合わせる。公式ポータル由来は
+    // 「<都道府県>防災ポータル」、非公式フォールバック（Yahoo!天気・
+    // 災害）由来は媒体名そのものにする（Issue #26）
+    const sourceLabel = e.official ? `${e.prefName}防災ポータル` : "Yahoo!天気・災害";
+    embed.addFields({ name: "出典", value: `[${sourceLabel}](${e.sourceUrl})` });
   }
   setEventTimestamp(embed, e.announcedAt ?? (e.time || null));
   return embed;

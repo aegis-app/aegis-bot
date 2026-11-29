@@ -295,6 +295,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   river: "川の防災情報",
   heat: "環境省 WBGT",
   "evac-portal": "自治体防災ポータル",
+  "evac-yahoo": "Yahoo!天気・災害",
   dmdss: "DMDSS",
   wolfx: "Wolfx",
 };
