@@ -643,8 +643,8 @@ test("区域塗りの色: 輪郭用の暗色化と塗りの不透明度を固定
   assert.equal(darkenColor("#ffffff", -1), "#000000");
   // 📌 3桁表記も展開して扱う
   assert.equal(darkenColor("#fff", REGION_STROKE_DARKEN), "#9e9e9e");
-  // 📌 塗りの不透明度は暫定値 0.3（最終値はサンプル比較で利用者が選定）
-  assert.equal(REGION_FILL_ALPHA, 0.3);
+  // 📌 塗りの不透明度は確定値 0.65（サンプル比較で利用者が濃いめを選定）
+  assert.equal(REGION_FILL_ALPHA, 0.65);
 });
 
 test("地震の区域塗り: 区域ごとに全観測点の最大震度を選ぶ", () => {
