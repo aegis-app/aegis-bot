@@ -3,6 +3,7 @@
 // ==========================================
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PermissionFlagsBits } from "discord.js";
 import { commandDefinitions } from "../src/commands.js";
 import { buildStationCoordIndex, masterCountLines } from "../src/master.js";
 import { buildNotificationEmbed } from "../src/notify.js";
@@ -176,6 +177,17 @@ test("サンプル津波: 全予報区が解決でき、レポート図が生成
   const png = await buildTsunamiMapPng(sampleTsunamiEvent(), zones, null);
   assert.ok(png);
   assert.equal(png?.[0], 0x89);
+});
+
+test("コマンド定義: 購読変更とテスト投稿は定義側でも ManageChannels で守る", () => {
+  const json = commandDefinitions.map((c) => c.toJSON());
+  const byName = new Map(json.map((c) => [c.name, c]));
+  const manage = String(PermissionFlagsBits.ManageChannels);
+  assert.equal(byName.get("subscribe")?.default_member_permissions, manage);
+  assert.equal(byName.get("unsubscribe")?.default_member_permissions, manage);
+  assert.equal(byName.get("test")?.default_member_permissions, manage);
+  assert.equal(byName.get("status")?.default_member_permissions, undefined);
+  assert.equal(byName.get("help")?.default_member_permissions, undefined);
 });
 
 test("コマンド定義: /test が kind の選択肢つきで登録される", () => {
