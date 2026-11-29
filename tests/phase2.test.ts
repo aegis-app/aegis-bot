@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import type { A2sClient } from "../src/a2s/client.js";
 import { MasterCache, buildStationCoordIndex } from "../src/master.js";
 import { buildNotificationEmbed, Notifier, type ChannelSender } from "../src/notify.js";
@@ -14,7 +15,7 @@ import { buildDailySummaryEmbed, filterYesterdayQuakes } from "../src/summary.js
 import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
-import { computeMapView, headerPanelRect, projectInView, splitRemotePoints } from "../src/maps/core.js";
+import { computeMapView, headerPanelRect, planPointLabels, projectInView, splitRemotePoints } from "../src/maps/core.js";
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
 import { eewAreaCount, eewMapPoints, eewPanelItems } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
@@ -300,6 +301,31 @@ test("computeMapView: 紀伊水道の実イベントで全点が端から 64px �
     const p = projectInView(view, c.lat, c.lon);
     assert.ok(p.x >= 64 && p.x <= 1024 - 64, `x=${p.x}`);
     assert.ok(p.y >= 64 && p.y <= 720 - 64, `y=${p.y}`);
+  }
+});
+
+// 🏷️ ラベル配置（Issue #10 の再現ケース）: 狭い範囲にマーカーが密集すると、
+// 旧実装は空きを求めて 112/152px 先までラベルを逃がし、引き出し線を引いた。
+// 新実装は 72px 以内で重なり最小の候補に置き、全ラベルを配置する。
+test("planPointLabels: 混雑しても全ラベルがマーカーから 90px 以内に配置される", () => {
+  const ctx = createCanvas(8, 8).getContext("2d");
+  const jobs = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    jobs.push({
+      x: 240 + Math.cos(ang) * 24,
+      y: 180 + Math.sin(ang) * 24,
+      r: 13,
+      text: `観測点ラベル${i}番`,
+    });
+  }
+  const placed = planPointLabels(ctx, jobs, 480, 360, []);
+  assert.equal(placed.length, jobs.length);
+  for (let i = 0; i < placed.length; i++) {
+    const rect = placed[i].rect;
+    const d = Math.hypot(rect.x + rect.w / 2 - jobs[i].x, rect.y + rect.h / 2 - jobs[i].y);
+    assert.ok(d <= 90, `${placed[i].text}: ${d}px`);
+    assert.equal("leader" in placed[i], false);
   }
 });
 
