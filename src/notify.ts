@@ -1,59 +1,29 @@
 // ==========================================
-// 📡 通知の配送
+// 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
-// 📌 A2S イベントを受け取り、重複排除・状態遷移の判定を経て、
-// 購読チャンネルへ埋め込み（+ 対応種別は地図画像）を配送する。
-// 📡 再生（replay）イベントは通知せず、重複排除と状態トラッカーの
-// 初期化だけに使う。
-// 🗾 地図の生成は MapProvider 経由（失敗しても通知自体は送る）。
-
-import { AttachmentBuilder, EmbedBuilder } from "discord.js";
-import type { A2sEventBase, EventKind, NotifiableEvent } from "./types.js";
+import type { EmbedBuilder } from "discord.js";
+import type { A2sEventBase, NotifiableEvent } from "./types.js";
 import { isNotifiableEvent } from "./types.js";
-import type { DedupeTracker } from "./a2s/dedupe.js";
-import type { Subscription, SubscriptionStore } from "./store.js";
-import { StateTracker, type TrackDecision } from "./state.js";
+import { DedupeTracker } from "./a2s/dedupe.js";
+import { SubscriptionStore } from "./store.js";
+import { EventStateTracker, type TrackDecision } from "./state.js";
 import { buildQuakeEmbed } from "./embeds/quake.js";
 import { buildEewEmbed } from "./embeds/eew.js";
 import { buildTsunamiEmbed } from "./embeds/tsunami.js";
-import { buildSedimentAllReleasedEmbed, buildSedimentEmbed } from "./embeds/sediment.js";
-import { buildWarningAllReleasedEmbed, buildWarningEmbed } from "./embeds/warning.js";
+import { buildWarningEmbed, buildWarningAllReleasedEmbed } from "./embeds/warning.js";
 import { buildTyphoonEmbed } from "./embeds/typhoon.js";
 import { buildFloodEmbed } from "./embeds/flood.js";
+import { buildSedimentEmbed, buildSedimentAllReleasedEmbed } from "./embeds/sediment.js";
 import { buildTornadoEmbed } from "./embeds/tornado.js";
 import { buildRecordRainEmbed } from "./embeds/record-rain.js";
 import { buildLinearRainEmbed } from "./embeds/linear-rain.js";
 import { buildVolcanoEmbed } from "./embeds/volcano.js";
 import { buildRiverEmbed } from "./embeds/river.js";
 import { buildDamEmbed } from "./embeds/dam.js";
-import { buildHeatAllReleasedEmbed, buildHeatEmbed } from "./embeds/heat.js";
+import { buildHeatEmbed, buildHeatAllReleasedEmbed } from "./embeds/heat.js";
 
-// ------------------------------------------
-// 📤 送信の抽象（Discord への実送信は index.ts が注入する）
-// ------------------------------------------
-export interface OutgoingAttachment {
-  // 📦 添付ファイル名
-  name: string;
-  // 📦 画像データ
-  data: Buffer;
-}
-
-export type Sender = (
-  channelId: string,
-  embed: EmbedBuilder,
-  attachment?: OutgoingAttachment,
-) => Promise<void>;
-
-// 🗾 地図生成の抽象（maps/service.ts が実装する）
-export interface MapProvider {
-  // 🗾 イベントの地図画像を生成する。対象外・失敗時は null
-  generate(event: NotifiableEvent): Promise<OutgoingAttachment | null>;
-}
-
-// ------------------------------------------
-// 📝 種別ごとの埋め込み生成
-// ------------------------------------------
-// 📌 warning は状態遷移の判定（発表 / 切替）をタイトルに使う
+// 🔄 イベントを Embed に変換する（全14種別）。
+// warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
   change: "publish" | "change" = "publish",
@@ -90,8 +60,38 @@ export function buildNotificationEmbed(
   }
 }
 
-// 📌 全解除の埋め込み（対応する種別のみ）
-function buildAllReleasedEmbed(kind: EventKind): EmbedBuilder | null {
+// ------------------------------------------
+// 📦 送信メッセージの形
+// ------------------------------------------
+// 📡 送信する添付ファイル（地図画像）
+export interface OutgoingAttachment {
+  // 📌 添付ファイル名
+  name: string;
+  // 📦 添付ファイルのデータ（地図画像）
+  data: Buffer;
+}
+
+// 📡 送信メッセージ（Embed＋任意の添付）
+export interface OutgoingMessage {
+  // 📝 送信する Embed
+  embed: EmbedBuilder;
+  // 📦 添付ファイル（任意）
+  attachment?: OutgoingAttachment;
+}
+
+// 📡 Discord への送信境界。テストではフェイクに差し替える
+export interface ChannelSender {
+  send(channelId: string, message: OutgoingMessage): Promise<void>;
+}
+
+// ⚠️ 地図画像の生成境界（maps/ 側の実装を注入する。生成失敗や対象外は
+// null を返し、通知はテキストのみで送る）
+export interface MapProvider {
+  generate(event: NotifiableEvent): Promise<OutgoingAttachment | null>;
+}
+
+// 📌 全解除のまとめ通知の Embed（種別ごと）
+function allReleasedEmbed(kind: "warning" | "sediment" | "heat"): EmbedBuilder {
   switch (kind) {
     case "warning":
       return buildWarningAllReleasedEmbed();
@@ -99,76 +99,79 @@ function buildAllReleasedEmbed(kind: EventKind): EmbedBuilder | null {
       return buildSedimentAllReleasedEmbed();
     case "heat":
       return buildHeatAllReleasedEmbed();
-    default:
-      return null;
   }
 }
 
 // ------------------------------------------
-// 📡 通知配送本体
+// 📡 通知の調停役
 // ------------------------------------------
+// ⚠️ イベント受信 → 状態判定 → 重複排除 → 購読フィルタ → 送信、の調停役。
+// 初回接続時の再生分（replay）は通知せず、既見として取り込むだけに
+// する（起動直後に過去72時間分が一斉通知されるのを防ぐ）。ただし
+// 有効集合型の状態（warning 等）は再生分からも構築する（起動時点で
+// 発表中かどうかを正しく把握するため）。
 export class Notifier {
-  private readonly store: SubscriptionStore;
-  private readonly dedupe: DedupeTracker;
-  private readonly sender: Sender;
-  private readonly log: (message: string) => void;
-  private readonly tracker = new StateTracker();
-  private readonly maps: MapProvider | null;
+  readonly dedupe = new DedupeTracker();
+  readonly state: EventStateTracker;
+  private log: (message: string) => void;
 
-  constructor(deps: {
-    store: SubscriptionStore;
-    dedupe: DedupeTracker;
-    sender: Sender;
-    log?: (message: string) => void;
-    maps?: MapProvider;
-  }) {
-    this.store = deps.store;
-    this.dedupe = deps.dedupe;
-    this.sender = deps.sender;
-    this.log = deps.log ?? (() => undefined);
-    this.maps = deps.maps ?? null;
+  constructor(
+    private readonly store: SubscriptionStore,
+    private readonly sender: ChannelSender,
+    log?: (message: string) => void,
+    private readonly maps?: MapProvider,
+    // 🕐 現在時刻の供給元（地震の古さガード用。テストで固定できる）
+    now: () => number = () => Date.now(),
+  ) {
+    this.state = new EventStateTracker(now);
+    this.log = log ?? (() => {});
   }
 
-  // 📌 状態遷移の判定が必要な種別はトラッカーを通す
+  // 📌 有効集合型・遷移型の種別はトラッカーで通知可否を決める。
+  // 地震も古さガードのためトラッカーで判定する。それ以外の種別は
+  // 常に通知対象（重複排除は別途かかる）
   private track(event: NotifiableEvent, replay: boolean): TrackDecision {
     switch (event.kind) {
       case "quake":
-        return this.tracker.applyQuake(event, replay);
+        return this.state.applyQuake(event, replay);
       case "warning":
-        return this.tracker.trackWarning(event, replay);
+        return this.state.applyWarning(event, replay);
       case "sediment":
-        return this.tracker.trackSediment(event, replay);
+        return this.state.applySediment(event, replay);
       case "heat":
-        return this.tracker.trackHeat(event, replay);
+        return this.state.applyHeat(event, replay);
       case "river":
-        return this.tracker.trackRiver(event, replay);
+        return this.state.applyRiver(event, replay);
       default:
-        return { action: "notify", change: "publish" };
+        return { type: "notify", change: "publish" };
     }
   }
 
-  // 📡 A2S イベントの入口。replay は通知せず状態の初期化のみ
-  async handle(event: A2sEventBase, meta: { replay: boolean }): Promise<void> {
+  async handleEvent(event: A2sEventBase, opts: { replay: boolean }): Promise<void> {
     if (!isNotifiableEvent(event)) {
       this.dedupe.mark(event);
       return;
     }
-    const decision = this.track(event, meta.replay);
-    if (meta.replay) {
+    const decision = this.track(event, opts.replay);
+    if (opts.replay) {
       this.dedupe.mark(event);
       return;
     }
     if (!this.dedupe.shouldNotify(event)) return;
     this.dedupe.mark(event);
-
-    if (decision.action === "skip") return;
-    if (decision.action === "all-released") {
-      const embed = buildAllReleasedEmbed(event.kind);
-      if (!embed) return;
-      await this.sendToTargets(this.store.targetsForKind(event.kind), embed);
+    if (decision.type === "skip") return;
+    if (decision.type === "all-released") {
+      const kind = event.kind as "warning" | "sediment" | "heat";
+      const targets = this.store.targetsForKind(kind);
+      if (targets.length === 0) return;
+      const embed = allReleasedEmbed(kind);
+      for (const sub of targets) {
+        await this.trySend(sub.channelId, { embed });
+      }
       return;
     }
-
+    const targets = this.store.targetsFor(event);
+    if (targets.length === 0) return;
     const embed = buildNotificationEmbed(event, decision.change);
     let attachment: OutgoingAttachment | undefined;
     if (this.maps) {
@@ -181,33 +184,18 @@ export class Notifier {
       }
       if (attachment) embed.setImage(`attachment://${attachment.name}`);
     }
-
-    const maxScale = event.kind === "quake" ? event.maxScale : undefined;
-    const targets = this.store
-      .all()
-      .filter((s) => this.store.shouldNotify(s, event.kind, maxScale));
-    await this.sendToTargets(targets, embed, attachment);
-  }
-
-  // 📤 対象チャンネルへ送信する（1件の失敗で他を止めない）
-  private async sendToTargets(
-    targets: Subscription[],
-    embed: EmbedBuilder,
-    attachment?: OutgoingAttachment,
-  ): Promise<void> {
     for (const sub of targets) {
-      try {
-        await this.sender(sub.channelId, embed, attachment);
-      } catch (err) {
-        this.log(
-          `通知の送信に失敗しました (channel=${sub.channelId}): ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+      await this.trySend(sub.channelId, { embed, attachment });
     }
   }
-}
 
-// 📦 AttachmentBuilder への変換（index.ts の送信実装で使う）
-export function toAttachmentBuilder(attachment: OutgoingAttachment): AttachmentBuilder {
-  return new AttachmentBuilder(attachment.data, { name: attachment.name });
+  private async trySend(channelId: string, message: OutgoingMessage): Promise<void> {
+    try {
+      await this.sender.send(channelId, message);
+    } catch (err) {
+      this.log(
+        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 }

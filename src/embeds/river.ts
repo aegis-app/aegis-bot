@@ -1,77 +1,67 @@
 // ==========================================
-// 🏞️ 河川観測値の埋め込み
+// 🏞️ 河川観測値の Embed
 // ==========================================
-// 📌 A2S の河川観測値イベントを Discord 埋め込みにする。
-// 🌊 値は速報値（未精査）である旨を明記する（川の防災情報の作法）。
-// 通知は状態トラッカーが警戒域への遷移と回復だけを通す。
+// 🏞️ 河川観測値の Embed。SSE へは基準水位との比較状態（levelState）の
+// 遷移時だけ配信され、Bot 側では氾濫注意水位超過以上（stateSeverity
+// 2 以上）の遷移と、そこからの回復だけを通知する（state.ts の判断）。
+// ⚠️ 値は速報値（未精査）であり、その旨を本文に明記する。
 
 import { EmbedBuilder } from "discord.js";
 import type { RiverEvent } from "../types.js";
 import { RIVER_FOOTER } from "./common.js";
 
-// 📝 基準水位との比較状態の表示名
-export function riverStateLabel(stateSeverity: number): string {
-  switch (stateSeverity) {
-    case 5:
-      return "氾濫発生水位";
-    case 4:
-      return "氾濫危険水位";
-    case 3:
-      return "避難判断水位";
-    case 2:
-      return "氾濫注意水位";
-    case 1:
-      return "水防団待機水位";
-    case 0:
-      return "平常";
-    default:
-      return "欠測";
-  }
+export function riverColor(stateSeverity: number): number {
+  if (stateSeverity >= 5) return 0x8e24aa;
+  if (stateSeverity === 4) return 0xd32f2f;
+  if (stateSeverity === 3) return 0xe64a19;
+  if (stateSeverity === 2) return 0xef6c00;
+  if (stateSeverity === 1) return 0xf9a825;
+  if (stateSeverity < 0) return 0x757575;
+  return 0x42a5f5;
 }
 
-// ⚠️ 状態に応じた埋め込みの色
-function riverColor(stateSeverity: number): number {
-  if (stateSeverity >= 5) return 0x8e24aa;
-  if (stateSeverity >= 4) return 0xe53935;
-  if (stateSeverity >= 3) return 0xef6c00;
-  if (stateSeverity >= 2) return 0xfdd835;
-  return 0x43a047;
+// 🌊 設定されている基準水位だけを1行にまとめる
+export function riverThresholdLine(e: RiverEvent): string {
+  const t = e.thresholds;
+  const parts: string[] = [];
+  if (t.standby !== null) parts.push(`水防団待機 ${t.standby}m`);
+  if (t.caution !== null) parts.push(`氾濫注意 ${t.caution}m`);
+  if (t.refuge !== null) parts.push(`避難判断 ${t.refuge}m`);
+  if (t.danger !== null) parts.push(`氾濫危険 ${t.danger}m`);
+  if (t.flood !== null) parts.push(`氾濫発生 ${t.flood}m`);
+  return parts.join(" / ");
 }
 
 // ------------------------------------------
-// 🏞️ 河川観測値の埋め込みを組み立てる
+// 🏞️ 河川 Embed の構築
 // ------------------------------------------
 export function buildRiverEmbed(e: RiverEvent): EmbedBuilder {
-  const isRain = e.metric === "rain";
   const embed = new EmbedBuilder()
-    .setTitle(`${e.riverName} ${e.stationName}`)
+    .setTitle(`${e.riverName} ${e.stationName}（${e.levelState}）`)
     .setColor(riverColor(e.stateSeverity))
     .setFooter({ text: RIVER_FOOTER })
+    .setDescription("値は速報値（未精査）です。正式な観測値は国土交通省の水文水質データベース等で確認してください。")
     .addFields(
-      { name: "状態", value: riverStateLabel(e.stateSeverity), inline: true },
-      { name: "観測時刻", value: e.time, inline: true },
+      { name: "水系", value: e.systemName || "不明", inline: true },
+      { name: "観測時刻", value: e.observedAt, inline: true },
     );
-  if (isRain) {
-    const parts: string[] = [];
-    if (e.rain10m !== null) parts.push(`10分雨量 ${e.rain10m}mm`);
-    if (e.value !== null) parts.push(`現在値 ${e.value}mm`);
-    embed.addFields({ name: "雨量", value: parts.length > 0 ? parts.join(" / ") : "欠測" });
-  } else {
+  if (e.metric === "level") {
     embed.addFields({
-      name: "水位",
-      value: e.value !== null ? `${e.value.toFixed(2)}m` : "欠測",
+      name: "現在水位",
+      value: e.value !== null ? `${e.value}m` : "欠測",
       inline: true,
     });
-    const t = e.thresholds;
-    const thresholdParts: string[] = [];
-    if (t.standby !== null) thresholdParts.push(`水防団待機 ${t.standby.toFixed(2)}m`);
-    if (t.caution !== null) thresholdParts.push(`氾濫注意 ${t.caution.toFixed(2)}m`);
-    if (t.refuge !== null) thresholdParts.push(`避難判断 ${t.refuge.toFixed(2)}m`);
-    if (t.danger !== null) thresholdParts.push(`氾濫危険 ${t.danger.toFixed(2)}m`);
-    if (thresholdParts.length > 0) {
-      embed.addFields({ name: "基準水位", value: thresholdParts.join(" / ") });
-    }
+    const line = riverThresholdLine(e);
+    if (line) embed.addFields({ name: "基準水位", value: line });
+  } else {
+    const parts: string[] = [];
+    if (e.value !== null) parts.push(`時間雨量 ${e.value}mm`);
+    if (e.rain10m !== null) parts.push(`10分雨量 ${e.rain10m}mm`);
+    embed.addFields({
+      name: "雨量",
+      value: parts.length > 0 ? parts.join(" / ") : "欠測",
+      inline: true,
+    });
   }
-  embed.setDescription("水位・雨量は速報値（未精査）です。");
   return embed;
 }

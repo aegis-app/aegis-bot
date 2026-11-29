@@ -1,33 +1,29 @@
 // ==========================================
-// 📡 プレゼンス（接続状態の表示）
+// 📌 プレゼンス表示
 // ==========================================
-// 📌 Discord 上のプレゼンスに A2S との接続状態を表示する。
-// この Bot のプレゼンスは A2S 接続状態の表示そのものであるため、
-// フリート共通のプレゼンスサイクルの対象外（DESIGN.md の判断記録）。
-
 import { ActivityType, type Client } from "discord.js";
+import type { A2sClient } from "./a2s/client.js";
 
-// 📝 プレゼンスの表示文
-export function presenceText(pingMs: number, connected: boolean): string {
-  return `A.A.S | ${pingMs}ms | ${connected ? "接続中" : "再接続中"}`;
+// ------------------------------------------
+// 📌 プレゼンス表示
+// ------------------------------------------
+// 🔄 プレゼンス表示。確立書式「A.A.S | {ping}ms | 接続中」。
+// A2S との接続が切れている間は状態語を「再接続中」にする。
+// 📌 この Bot のプレゼンスは A2S 接続状態の表示そのものであるため、
+// フリート共通のプレゼンスサイクルの対象外（DESIGN.md の判断記録）。
+export function presenceText(pingMs: number, a2sConnected: boolean): string {
+  return `A.A.S | ${pingMs}ms | ${a2sConnected ? "接続中" : "再接続中"}`;
 }
 
-// ------------------------------------------
-// 📡 プレゼンスの定期更新
-// ------------------------------------------
-// 📌 1分ごとに ping と接続状態を反映する。戻り値は停止関数
-export function startPresence(
-  client: Client,
-  isConnected: () => boolean,
-): () => void {
+export function startPresence(client: Client, a2s: A2sClient, intervalMs = 60000): NodeJS.Timeout {
   const update = () => {
-    const ping = Math.max(0, Math.round(client.ws.ping));
-    client.user?.setActivity(presenceText(ping, isConnected()), {
+    if (!client.user) return;
+    client.user.setActivity(presenceText(Math.max(0, Math.round(client.ws.ping)), a2s.connected), {
       type: ActivityType.Watching,
     });
   };
   update();
-  const timer = setInterval(update, 60_000);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  const timer = setInterval(update, intervalMs);
+  timer.unref();
+  return timer;
 }

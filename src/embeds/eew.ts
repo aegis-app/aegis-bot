@@ -1,71 +1,74 @@
 // ==========================================
-// 🚨 緊急地震速報の埋め込み
+// 🚨 緊急地震速報（EEW）の Embed
 // ==========================================
-// 📌 A2S の EEW イベントを Discord 埋め込みにする。
-// 🚨 警報と予報で出典フッターを切り替える（A2S の表記ルール）。
-// ⚠️ 取消は専用の簡潔な埋め込みにする。
+// 🚨 緊急地震速報（EEW）の Embed。
+// 📝 出典表記は「｜」区切り・括弧なしの確立書式。
 
 import { EmbedBuilder } from "discord.js";
 import type { EewEvent } from "../types.js";
-import { depthLabel, magnitudeLabel, scaleLabel, scaleRangeLabel } from "../scale.js";
-import { EEW_FORECAST_FOOTER, EEW_WARN_FOOTER } from "./common.js";
+import { scaleLabel, scaleRangeLabel, depthLabel, magnitudeLabel } from "../scale.js";
 
-// 📍 細分区域ごとの予想震度行（上位8件 + 残りの件数）
-export function eewAreaLine(e: EewEvent): string {
-  const sorted = [...e.areaScales].sort((a, b) => b.scale - a.scale);
-  const head = sorted
-    .slice(0, 8)
-    .map((a) => `${a.name}: ${scaleRangeLabel(a.scale, a.scaleTo)}`);
-  const rest = sorted.length - head.length;
-  return head.join(" / ") + (rest > 0 ? ` ほか${rest}地域` : "");
-}
+export const EEW_WARN_FOOTER = "出典: 気象庁 緊急地震速報（警報）｜A.A.S 編集電文";
+export const EEW_FORECAST_FOOTER = "出典: 気象庁 緊急地震速報（予報）｜A.A.S 編集電文";
 
-// 🚨 揺れへの備えの案内文。取消の場合は空文字
-export function eewActionGuide(e: EewEvent): string {
+// 📌 行動ガイド（確立仕様の3段階）。推定最大震度で出し分ける:
+// - 45以上（5弱〜）: 強い揺れへの備え
+// - 40（震度4）: 中間の文言
+// - 30以下: 注意のみ
+// - 不明（-1）: 警報なら強い側、予報なら注意のみ
+// 取消報では行動ガイドを出さない（空文字）。
+export function eewActionGuide(e: Pick<EewEvent, "cancel" | "isWarn" | "estScale">): string {
   if (e.cancel) return "";
   if (e.estScale >= 45) return "強い揺れに備え、頭を守り安全な場所へ移動してください。";
   if (e.estScale === 40) return "やや強い揺れに備えてください。落下物に注意し、頭を守ってください。";
   if (e.estScale > 0) return "揺れに注意してください。";
-  // 📌 推定震度が不明（-1）の場合は警報かどうかで文面を決める
   return e.isWarn
     ? "強い揺れに備え、頭を守り安全な場所へ移動してください。"
     : "揺れに注意してください。";
 }
 
+// 📌 Embed の色。警報と、予報でも推定震度5弱以上は赤。予報で震度4以下
+// （不明を含む）は橙、取消は緑
+export function eewColor(e: Pick<EewEvent, "cancel" | "isWarn" | "estScale">): number {
+  if (e.cancel) return 0x43a047;
+  if (e.isWarn) return 0xd32f2f;
+  return e.estScale >= 45 ? 0xd32f2f : 0xef6c00;
+}
+
+// 📍 細分区域ごとの予想震度を1行にまとめる（予想の高い順に上位8件まで）
+export function areaScaleLine(e: EewEvent, limit = 8): string {
+  if (e.areaScales.length === 0) return "";
+  const sorted = [...e.areaScales].sort((a, b) => b.scale - a.scale);
+  const parts = sorted
+    .slice(0, limit)
+    .map((a) => `${a.name} ${scaleRangeLabel(a.scale, a.scaleTo)}`);
+  const rest = sorted.length - parts.length;
+  return parts.join(" / ") + (rest > 0 ? ` ほか${rest}地域` : "");
+}
+
 // ------------------------------------------
-// 🚨 緊急地震速報の埋め込みを組み立てる
+// 🚨 EEW Embed の構築
 // ------------------------------------------
 export function buildEewEmbed(e: EewEvent): EmbedBuilder {
-  if (e.cancel) {
-    return new EmbedBuilder()
-      .setTitle("緊急地震速報は取り消されました")
-      .setDescription(`${e.hypocenter} の緊急地震速報は取り消されました。`)
-      .setColor(0x43a047)
-      .setFooter({ text: e.isWarn ? EEW_WARN_FOOTER : EEW_FORECAST_FOOTER });
-  }
-  const title = e.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）";
-  const color = e.isWarn ? 0xd32f2f : e.estScale >= 45 ? 0xd32f2f : 0xef6c00;
+  const serialLabel = e.serial !== null ? `第${e.serial}報` : "";
+  const finalLabel = e.isFinal ? "（最終報）" : "";
+  const title = e.cancel
+    ? "緊急地震速報（取消）"
+    : `緊急地震速報（${e.isWarn ? "警報" : "予報"}）${serialLabel ? ` ${serialLabel}` : ""}${finalLabel}`;
   const embed = new EmbedBuilder()
-    .setTitle(`${title} ${e.hypocenter}`)
-    .setDescription(eewActionGuide(e))
-    .setColor(color)
+    .setTitle(title)
+    .setColor(eewColor(e))
     .setFooter({ text: e.isWarn ? EEW_WARN_FOOTER : EEW_FORECAST_FOOTER })
     .addFields(
-      { name: "推定最大震度", value: scaleLabel(e.estScale), inline: true },
-      { name: "推定規模", value: magnitudeLabel(e.estMagnitude), inline: true },
-      { name: "深さ", value: depthLabel(e.depthKm), inline: true },
       { name: "発生時刻", value: e.originTime, inline: true },
+      { name: "震源", value: e.hypocenter || "不明", inline: true },
+      { name: "予想最大震度", value: scaleLabel(e.estScale), inline: true },
+      { name: "推定マグニチュード", value: magnitudeLabel(e.estMagnitude), inline: true },
+      { name: "深さ", value: depthLabel(e.depthKm), inline: true },
     );
-  if (e.serial !== null) {
-    embed.addFields({ name: "報番号", value: `第${e.serial}報${e.isFinal ? "（最終報）" : ""}`, inline: true });
-  }
-  if (e.isAssumption) {
-    embed.addFields({ name: "震源要素", value: "仮定震源要素による速報です", inline: true });
-  }
-  const areas = eewAreaLine(e);
-  if (areas) embed.addFields({ name: "予想震度（細分区域）", value: areas });
-  if (e.prefs.length > 0) {
-    embed.addFields({ name: "対象都道府県", value: e.prefs.join("、") });
-  }
+  const guide = eewActionGuide(e);
+  if (guide) embed.setDescription(guide);
+  const line = areaScaleLine(e);
+  if (line) embed.addFields({ name: "各地の予想震度", value: line });
   return embed;
 }

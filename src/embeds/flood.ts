@@ -1,46 +1,56 @@
 // ==========================================
-// 🏞️ 指定河川洪水予報の埋め込み
+// 🏞️ 指定河川洪水予報の Embed
 // ==========================================
-// 📌 A2S の洪水予報イベントを Discord 埋め込みにする。
-// ⚠️ 重要度（氾濫発生=5 〜 氾濫注意=2、解除=0）で色を切り替え、
-// 対象観測所の水位状況を並べる。
+// 🏞️ 指定河川洪水予報の Embed。標題（title）をそのままタイトルにし、
+// 解除は色と表記で示す。
 
 import { EmbedBuilder } from "discord.js";
 import type { FloodEvent } from "../types.js";
-import { JMA_FOOTER, isoToJstLabel, truncateText } from "./common.js";
+import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
 
-// ⚠️ 重要度に応じた埋め込みの色
-function floodColor(severity: number): number {
-  if (severity >= 5) return 0x8e24aa;
-  if (severity >= 4) return 0xe53935;
-  if (severity >= 3) return 0xef6c00;
-  if (severity >= 2) return 0xfdd835;
-  return 0x43a047;
+export function floodColor(e: Pick<FloodEvent, "severity" | "cancelled">): number {
+  if (e.cancelled || e.severity <= 0) return 0x43a047;
+  if (e.severity >= 5) return 0x8e24aa;
+  if (e.severity === 4) return 0xd32f2f;
+  if (e.severity === 3) return 0xef6c00;
+  return 0xf9a825;
+}
+
+// 📍 対象観測所の現況行（上位8件まで）
+export function floodStationLines(e: FloodEvent, limit = 8): string[] {
+  return (e.stations ?? []).slice(0, limit).map((s) => {
+    const parts = [s.name];
+    if (s.waterLevel) parts.push(`水位 ${s.waterLevel}m`);
+    if (s.condition) parts.push(s.condition);
+    return parts.join(" / ");
+  });
 }
 
 // ------------------------------------------
-// 🏞️ 洪水予報の埋め込みを組み立てる
+// 🏞️ 洪水予報 Embed の構築
 // ------------------------------------------
 export function buildFloodEmbed(e: FloodEvent): EmbedBuilder {
+  const title = e.title || `${e.river} ${e.category}`;
   const embed = new EmbedBuilder()
-    .setTitle(`${e.category} ${e.river}`)
-    .setColor(floodColor(e.severity))
+    .setTitle(e.cancelled ? `${title}（解除）` : title)
+    .setColor(floodColor(e))
     .setFooter({ text: JMA_FOOTER })
     .addFields(
-      { name: "発表時刻", value: isoToJstLabel(e.reportDatetime), inline: true },
-      { name: "発表官署", value: e.office, inline: true },
+      { name: "対象河川", value: (e.rivers?.length ? e.rivers : [e.river]).join("、") || "不明", inline: true },
+      { name: "予報区域", value: e.area || "不明", inline: true },
+      { name: "種別", value: e.category || "不明", inline: true },
+      { name: "発表官署", value: e.office || "不明", inline: true },
+      { name: "発表日時", value: isoToJstLabel(e.reportDatetime), inline: true },
     );
-  if (e.area) embed.addFields({ name: "予報区域", value: e.area, inline: true });
-  const body = e.headline || e.text;
-  if (body) embed.setDescription(truncateText(body, 1000));
-  if (e.stations.length > 0) {
-    const lines = e.stations.map((s) => {
-      const parts = [s.name];
-      if (s.waterLevel) parts.push(`水位 ${s.waterLevel}m`);
-      if (s.condition) parts.push(s.condition);
-      return parts.join(" ");
+  const desc = joinHeadlineAndText(e.headline, e.text);
+  if (desc) embed.setDescription(truncateText(desc, 1200));
+  const lines = floodStationLines(e);
+  if (lines.length > 0) {
+    const rest = (e.stations?.length ?? 0) - lines.length;
+    embed.addFields({
+      name: "対象観測所の現況",
+      value: lines.join("\n") + (rest > 0 ? `\nほか${rest}観測所` : ""),
     });
-    embed.addFields({ name: "観測所の状況", value: truncateText(lines.join("\n"), 1000) });
   }
   return embed;
 }

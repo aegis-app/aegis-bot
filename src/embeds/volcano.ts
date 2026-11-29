@@ -1,59 +1,98 @@
 // ==========================================
-// 🌋 火山情報の埋め込み
+// 🌋 火山系の Embed
 // ==========================================
-// 📌 A2S の火山イベントを Discord 埋め込みにする。
-// 🌋 降灰予報の本文には全角スペース区切りの表が含まれるため、
-// 行単位の読みやすい形に整形してから載せる（reformatVolcanoText）。
+// 🌋 火山系（噴火速報 / 噴火警報・予報 / 降灰予報 / 解説情報 / 観測報）
+// の Embed。payload に位置情報は無いため地図は付けない（DESIGN.md）。
 
 import { EmbedBuilder } from "discord.js";
 import type { VolcanoEvent } from "../types.js";
 import { JMA_FOOTER, isoToJstLabel, joinHeadlineAndText, truncateText } from "./common.js";
 
-// ------------------------------------------
-// 🌋 降灰予報の表の整形
-// ------------------------------------------
-// 📝 降灰予報の行: 「Ｄ日ＨＨ時からＨＨ時 ＜方向＞ 降灰量 ＜大小＞ 降灰範囲 ＜数値＞km 小さな噴石の落下範囲 ＜数値＞km」
-const ASHFALL_ROW =
-  /(\d+)日\s*(\d+)時から\s*(\d+)時\s+(.+?)\s+降灰量\s+\S+\s+降灰範囲\s+(\d+(?:\.\d+)?)km\s+小さな噴石の落下範囲\s+(\d+(?:\.\d+)?)km/;
-
-// 🌋 全角英数字を半角にする
-function toHalfWidth(s: string): string {
-  return s.replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+export function volcanoColor(e: Pick<VolcanoEvent, "category" | "level">): number {
+  if (e.category === "噴火速報") return 0xd32f2f;
+  if (e.level !== null && e.level >= 4) return 0xd32f2f;
+  if (e.level !== null && e.level >= 3) return 0xef6c00;
+  if (e.category === "噴火警報・予報") return 0xef6c00;
+  return 0x607d8b;
 }
 
-// 📝 降灰予報の表を行単位に整形する。表でない行はそのまま返す
+export function volcanoLevelLabel(e: Pick<VolcanoEvent, "level" | "levelName">): string {
+  if (e.level === null) return "";
+  return e.levelName ? `レベル${e.level}（${e.levelName}）` : `レベル${e.level}`;
+}
+
+// 📝 降灰予報の表は、電文では全角スペースで桁揃えされた固定幅の表だが、
+// Discord のプロポーショナルフォントでは桁が揃わず、狭い画面では
+// 数値の途中で折り返して読めなくなる。表の行を「時刻・方向・距離」の
+// 1行形式に整形し直す（表が見つからない・行が解釈できない場合は原文のまま）。
+function normalizeTableLine(line: string): string {
+  return line
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/ｋｍ/g, "km")
+    .replace(/　/g, " ");
+}
+
+const ASHFALL_ROW = /^(\d{1,2})日(\d{1,2})時から(\d{1,2})時まで\s+(\S+)\s+(\d+)km\s+(\d+)km$/;
+
 export function reformatVolcanoText(text: string): string {
+  const lines = text.split("\n");
   const out: string[] = [];
-  for (const rawLine of text.split("\n")) {
-    const line = toHalfWidth(rawLine).replace(/　/g, " ").replace(/\s+/g, " ").trim();
-    const m = ASHFALL_ROW.exec(line);
-    if (m) {
-      out.push(`・${m[1]}日${m[2]}時〜${m[3]}時 ${m[4]}：降灰 ${m[5]}km／小さな噴石 ${m[6]}km`);
-    } else if (line) {
-      out.push(rawLine.trim());
+  let replaced = false;
+  let i = 0;
+  while (i < lines.length) {
+    const norm = normalizeTableLine(lines[i]);
+    const isHeader = norm.includes("火口からの方向") && norm.includes("降灰の距離");
+    if (!isHeader) {
+      out.push(lines[i]);
+      i++;
+      continue;
+    }
+    // 📌 ヘッダー行（「小さな噴石の距離」が次行に分かれている場合も一緒に読み飛ばす）
+    const headerLines = [lines[i]];
+    i++;
+    if (
+      i < lines.length &&
+      normalizeTableLine(lines[i]).includes("噴石の距離") &&
+      !ASHFALL_ROW.test(normalizeTableLine(lines[i]).trim())
+    ) {
+      headerLines.push(lines[i]);
+      i++;
+    }
+    const rows: string[] = [];
+    while (i < lines.length) {
+      const m = ASHFALL_ROW.exec(normalizeTableLine(lines[i]).trim());
+      if (!m) break;
+      const [, day, from, to, dir, ash, rock] = m;
+      const p = (s: string) => s.padStart(2, "0");
+      rows.push(`・${Number(day)}日${p(from)}時〜${p(to)}時 ${dir}：降灰 ${ash}km／小さな噴石 ${rock}km`);
+      i++;
+    }
+    if (rows.length > 0) {
+      out.push(...rows);
+      replaced = true;
+    } else {
+      // ⚠️ 行が解釈できなければ原文（ヘッダー）をそのまま残す
+      out.push(...headerLines);
     }
   }
-  return out.join("\n");
+  return replaced ? out.join("\n") : text;
 }
 
 // ------------------------------------------
-// 🌋 火山情報の埋め込みを組み立てる
+// 🌋 火山 Embed の構築
 // ------------------------------------------
 export function buildVolcanoEmbed(e: VolcanoEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(`${e.volcanoName} ${e.category}`)
-    .setColor(0x6d4c41)
+    .setColor(volcanoColor(e))
     .setFooter({ text: JMA_FOOTER })
-    .addFields({ name: "発表時刻", value: isoToJstLabel(e.reportDatetime), inline: true });
-  if (e.levelName) {
-    embed.addFields({ name: "噴火警戒レベル", value: e.levelName, inline: true });
-  } else if (e.level !== null) {
-    embed.addFields({ name: "噴火警戒レベル", value: `レベル${e.level}`, inline: true });
+    .addFields({ name: "発表日時", value: isoToJstLabel(e.reportDatetime), inline: true });
+  const level = volcanoLevelLabel(e);
+  if (level) embed.addFields({ name: "噴火警戒レベル", value: level, inline: true });
+  if (e.areas?.length) {
+    embed.addFields({ name: "対象市町村", value: truncateText(e.areas.join("、"), 1000) });
   }
-  if (e.areas.length > 0) {
-    embed.addFields({ name: "対象地域", value: e.areas.join("、") });
-  }
-  const body = joinHeadlineAndText(e.headline, e.text);
-  if (body) embed.setDescription(truncateText(reformatVolcanoText(body), 1500));
+  const desc = joinHeadlineAndText(e.headline, reformatVolcanoText(e.text));
+  if (desc) embed.setDescription(truncateText(desc, 1200));
   return embed;
 }

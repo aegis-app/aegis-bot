@@ -1,174 +1,170 @@
 // ==========================================
-// 📦 購読ストア（JSON ファイル）
+// 🗄️ 購読ストア（永続化と通知判定）
 // ==========================================
-// 📌 チャンネルごとの購読設定を JSON ファイルに保存する。
-// フォーマット: { "subscriptions": [ Subscription, ... ] }（2スペース整形）。
-// 保存は一時ファイルへの書き込み + rename で原子的（atomic）に行う。
-// kind ごとの ON/OFF は notifyKinds に保持する。キーが無い種別は
-// 既定で ON（後方互換: フェーズ1の購読レコードは notifyKinds を持たない）。
-
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { EventKind } from "./types.js";
-import { EVENT_KINDS } from "./types.js";
+import { EVENT_KINDS, type A2sEventBase, type EventKind } from "./types.js";
+
+// 📦 購読ストア。チャンネル単位の購読を JSON ファイルで永続化する。
+// 種別ごとの通知 ON/OFF（notifyKinds）を最初から持ち、明示されていない
+// 種別は有効（true）が既定。フェーズ2で種別を増やしても、この解決
+// ルールは変えない（旧 Bot v1.30.0 で確立した方式）。
+
+export type NotifyKind = EventKind;
+export const NOTIFY_KINDS: readonly NotifyKind[] = EVENT_KINDS;
 
 export interface Subscription {
   // 📌 ギルド ID
   guildId: string;
   // 📌 チャンネル ID
   channelId: string;
-  // 🔢 地震情報で通知する最小震度コード
+  // 📌 通知する最小震度コード（地震のみに適用）。既定 30 = 震度3
   minScale: number;
-  // 📌 種別ごとの ON/OFF。キーが無い種別は ON 扱い
-  notifyKinds: Partial<Record<EventKind, boolean>>;
-  // 🕐 作成日時（ISO 8601）
+  // 📦 種別ごとの ON/OFF。明示された種別だけを保持する
+  notifyKinds: Partial<Record<NotifyKind, boolean>>;
+  // 🕐 作成時刻（ISO 8601）
   createdAt: string;
-  // 🕐 更新日時（ISO 8601）
+  // 🕐 更新時刻（ISO 8601）
   updatedAt: string;
 }
 
-// 📌 既定の最小震度（震度3）
 export const DEFAULT_MIN_SCALE = 30;
 
-interface StoreFile {
-  subscriptions: Subscription[];
+// ------------------------------------------
+// 📌 種別の有効判定と通知判定
+// ------------------------------------------
+// 📌 種別の有効/無効を解決する。明示値があればそれを優先し、無ければ有効
+export function kindEnabled(sub: Subscription, kind: NotifyKind): boolean {
+  const explicit = sub.notifyKinds[kind];
+  return typeof explicit === "boolean" ? explicit : true;
 }
 
-// 📌 保存形式の正規化。欠けたフィールドは既定値で補う
-function normalize(raw: unknown): Subscription | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const r = raw as Record<string, unknown>;
-  if (typeof r.guildId !== "string" || typeof r.channelId !== "string") return null;
-  const now = new Date().toISOString();
-  const notifyKinds: Partial<Record<EventKind, boolean>> = {};
-  if (typeof r.notifyKinds === "object" && r.notifyKinds !== null) {
-    const src = r.notifyKinds as Record<string, unknown>;
-    for (const kind of EVENT_KINDS) {
-      if (typeof src[kind] === "boolean") notifyKinds[kind] = src[kind] as boolean;
+// 📌 この購読にこのイベントを通知すべきか（種別と最小震度の判定）
+export function shouldNotify(sub: Subscription, event: A2sEventBase): boolean {
+  if (!kindEnabled(sub, event.kind)) return false;
+  if (event.kind === "quake") {
+    const maxScale = (event as { maxScale?: unknown }).maxScale;
+    // 📌 最大震度が判明している地震だけを最小震度で絞る（不明は通す）
+    if (typeof maxScale === "number" && maxScale > 0 && maxScale < sub.minScale) return false;
+  }
+  return true;
+}
+
+function isNotifyKind(v: unknown): v is NotifyKind {
+  return typeof v === "string" && (NOTIFY_KINDS as readonly string[]).includes(v);
+}
+
+function validNotifyKinds(v: unknown): Partial<Record<NotifyKind, boolean>> {
+  const out: Partial<Record<NotifyKind, boolean>> = {};
+  if (v && typeof v === "object") {
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (isNotifyKind(k) && typeof val === "boolean") out[k] = val;
     }
   }
+  return out;
+}
+
+function normalizeSubscription(v: unknown): Subscription | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.channelId !== "string" || typeof o.guildId !== "string") return null;
+  const minScale =
+    typeof o.minScale === "number" && Number.isFinite(o.minScale) ? o.minScale : DEFAULT_MIN_SCALE;
+  const now = new Date().toISOString();
   return {
-    guildId: r.guildId,
-    channelId: r.channelId,
-    minScale: typeof r.minScale === "number" && Number.isFinite(r.minScale) ? r.minScale : DEFAULT_MIN_SCALE,
-    notifyKinds,
-    createdAt: typeof r.createdAt === "string" ? r.createdAt : now,
-    updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : now,
+    guildId: o.guildId,
+    channelId: o.channelId,
+    minScale,
+    notifyKinds: validNotifyKinds(o.notifyKinds),
+    createdAt: typeof o.createdAt === "string" ? o.createdAt : now,
+    updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : now,
   };
 }
 
 // ------------------------------------------
-// 📦 購読ストア本体
+// 🗄️ 購読ストア本体
 // ------------------------------------------
 export class SubscriptionStore {
-  private subscriptions: Subscription[] = [];
-  private readonly filePath: string;
+  private subs = new Map<string, Subscription>();
 
-  constructor(filePath: string) {
-    this.filePath = filePath;
-    this.load();
+  constructor(private readonly filePath: string) {}
+
+  get size(): number {
+    return this.subs.size;
   }
 
-  // 📦 ファイルから読み込む。無ければ空、壊れていれば空で開始する
-  private load(): void {
-    if (!existsSync(this.filePath)) {
-      this.subscriptions = [];
-      return;
+  load(): void {
+    this.subs.clear();
+    let raw: string;
+    try {
+      raw = readFileSync(this.filePath, "utf-8");
+    } catch {
+      return; // 📦 ファイルが無ければ空で開始
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as StoreFile;
-      const list = Array.isArray(parsed.subscriptions) ? parsed.subscriptions : [];
-      this.subscriptions = list.map(normalize).filter((s): s is Subscription => s !== null);
+      const parsed = JSON.parse(raw) as { subscriptions?: unknown[] };
+      for (const item of parsed.subscriptions ?? []) {
+        const sub = normalizeSubscription(item);
+        if (sub) this.subs.set(sub.channelId, sub);
+      }
     } catch {
-      // ⚠️ 壊れたファイルでは開始を止めず、空の購読として扱う
-      this.subscriptions = [];
+      // ⚠️ 壊れたファイルは空として扱い、上書き保存で復旧できるようにする
+      this.subs.clear();
     }
   }
 
-  // 📦 現在の状態をファイルへ原子的に保存する
-  private save(): void {
-    const dir = dirname(this.filePath);
-    if (dir && dir !== ".") mkdirSync(dir, { recursive: true });
-    const data: StoreFile = { subscriptions: this.subscriptions };
+  save(): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const body = JSON.stringify({ subscriptions: [...this.subs.values()] }, null, 2) + "\n";
     const tmp = `${this.filePath}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+    writeFileSync(tmp, body, "utf-8");
     renameSync(tmp, this.filePath);
   }
 
-  // 📌 全購読（コピー）を返す
-  all(): Subscription[] {
-    return this.subscriptions.map((s) => ({ ...s, notifyKinds: { ...s.notifyKinds } }));
+  list(): Subscription[] {
+    return [...this.subs.values()];
   }
 
-  // 🔍 チャンネルの購読を返す。無ければ null
-  get(channelId: string): Subscription | null {
-    const found = this.subscriptions.find((s) => s.channelId === channelId);
-    return found ? { ...found, notifyKinds: { ...found.notifyKinds } } : null;
+  get(channelId: string): Subscription | undefined {
+    return this.subs.get(channelId);
   }
 
-  // 📌 購読の追加・更新。notifyKinds は渡された種別だけを上書きする
+  // 🔄 購読の作成・更新。notifyKinds は渡された種別だけを上書きする
   upsert(input: {
     guildId: string;
     channelId: string;
     minScale?: number;
-    notifyKinds?: Partial<Record<EventKind, boolean>>;
+    notifyKinds?: Partial<Record<NotifyKind, boolean>>;
   }): Subscription {
     const now = new Date().toISOString();
-    const existing = this.subscriptions.find((s) => s.channelId === input.channelId);
-    if (existing) {
-      existing.guildId = input.guildId;
-      if (input.minScale !== undefined) existing.minScale = input.minScale;
-      if (input.notifyKinds) {
-        for (const [kind, value] of Object.entries(input.notifyKinds)) {
-          if (typeof value === "boolean") {
-            existing.notifyKinds[kind as EventKind] = value;
-          }
-        }
-      }
-      existing.updatedAt = now;
-      this.save();
-      return { ...existing, notifyKinds: { ...existing.notifyKinds } };
-    }
-    const created: Subscription = {
+    const existing = this.subs.get(input.channelId);
+    const sub: Subscription = {
       guildId: input.guildId,
       channelId: input.channelId,
-      minScale: input.minScale ?? DEFAULT_MIN_SCALE,
-      notifyKinds: { ...(input.notifyKinds ?? {}) },
-      createdAt: now,
+      minScale: input.minScale ?? existing?.minScale ?? DEFAULT_MIN_SCALE,
+      notifyKinds: { ...(existing?.notifyKinds ?? {}), ...validNotifyKinds(input.notifyKinds ?? {}) },
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    this.subscriptions.push(created);
+    this.subs.set(sub.channelId, sub);
     this.save();
-    return { ...created, notifyKinds: { ...created.notifyKinds } };
+    return sub;
   }
 
-  // 📌 購読の解除。解除できたら true
   remove(channelId: string): boolean {
-    const before = this.subscriptions.length;
-    this.subscriptions = this.subscriptions.filter((s) => s.channelId !== channelId);
-    if (this.subscriptions.length === before) return false;
-    this.save();
-    return true;
+    const removed = this.subs.delete(channelId);
+    if (removed) this.save();
+    return removed;
   }
 
-  // 🔍 その種別が有効かどうか（未指定は ON）
-  static kindEnabled(sub: Subscription, kind: EventKind): boolean {
-    const v = sub.notifyKinds[kind];
-    return v === undefined ? true : v;
+  // 📌 このイベントの通知先になる購読を返す
+  targetsFor(event: A2sEventBase): Subscription[] {
+    return this.list().filter((sub) => shouldNotify(sub, event));
   }
 
-  // 🔍 この購読先へこのイベントを通知すべきか
-  shouldNotify(sub: Subscription, kind: EventKind, maxScale?: number): boolean {
-    if (!SubscriptionStore.kindEnabled(sub, kind)) return false;
-    // 🔢 地震情報のみ最小震度で絞る。震度不明（-1 や未取得）は常に通す
-    if (kind === "quake" && maxScale !== undefined && maxScale > 0 && maxScale < sub.minScale) {
-      return false;
-    }
-    return true;
-  }
-
-  // 📍 ある種別の通知先一覧（最小震度フィルタなし）
-  targetsForKind(kind: EventKind): Subscription[] {
-    return this.all().filter((s) => SubscriptionStore.kindEnabled(s, kind));
+  // 📌 種別だけで通知先を返す（全解除のまとめ通知など、単一イベントに
+  // 紐づかない通知用。最小震度フィルタは適用しない）
+  targetsForKind(kind: NotifyKind): Subscription[] {
+    return this.list().filter((sub) => kindEnabled(sub, kind));
   }
 }

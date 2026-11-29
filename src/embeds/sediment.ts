@@ -1,32 +1,36 @@
 // ==========================================
-// 📌 土砂災害警戒情報の埋め込み
+// 🏔️ 土砂災害警戒情報の Embed
 // ==========================================
-// 📌 A2S の土砂災害警戒情報イベントを Discord 埋め込みにする。
-// 発表は市町村単位。全解除は専用の埋め込み。
+// 🏔️ 土砂災害警戒情報の Embed。warning と同じ「現在有効な集合」型で、
+// 通知は発表（対象市町村の新規追加）のみ。個別の解除は通知せず、
+// 全解除だけを buildSedimentAllReleasedEmbed で1件にまとめる。
 
 import { EmbedBuilder } from "discord.js";
 import type { SedimentEvent } from "../types.js";
 import { JMA_FOOTER, isoToJstLabel } from "./common.js";
 
 // ------------------------------------------
-// 📌 土砂災害警戒情報の埋め込みを組み立てる
+// 🏔️ 土砂災害 Embed の構築
 // ------------------------------------------
 export function buildSedimentEmbed(e: SedimentEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(`土砂災害警戒情報 ${e.prefName} ${e.cityName}`)
-    .setDescription("土砂災害の危険が高まっています。崖や沢の近くから離れてください。")
-    .setColor(0xef6c00)
+    .setColor(0xd32f2f)
     .setFooter({ text: JMA_FOOTER })
-    .addFields({ name: "発表時刻", value: isoToJstLabel(e.reportDatetime), inline: true });
-  if (e.headline) embed.addFields({ name: "見出し", value: e.headline });
+    .addFields(
+      { name: "都道府県", value: e.prefName, inline: true },
+      { name: "対象市町村", value: e.cityName, inline: true },
+      { name: "発表日時", value: isoToJstLabel(e.reportDatetime), inline: true },
+    );
+  if (e.headline) embed.setDescription(e.headline);
   return embed;
 }
 
-// 📌 全解除の埋め込み
+// 📌 全解除（対象市町村が全て解除された）ときのまとめ通知
 export function buildSedimentAllReleasedEmbed(): EmbedBuilder {
   return new EmbedBuilder()
-    .setTitle("土砂災害警戒情報はすべて解除されました")
-    .setDescription("発表されていた土砂災害警戒情報はすべて解除されました。")
+    .setTitle("土砂災害警戒情報（全解除）")
     .setColor(0x43a047)
-    .setFooter({ text: JMA_FOOTER });
+    .setFooter({ text: JMA_FOOTER })
+    .setDescription("土砂災害警戒情報は全ての市町村で解除されました。");
 }

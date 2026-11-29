@@ -1,15 +1,15 @@
 // ==========================================
-// 🌊 津波情報の埋め込み
+// 🌊 津波情報の Embed
 // ==========================================
-// 📌 A2S の津波イベントを Discord 埋め込みにする。
-// 🌊 グレード（大津波警報 / 津波警報 / 津波注意報）ごとに色と
-// タイトルを切り替え、区域ごとの予想高さ・到達時刻を並べる。
+// 🌊 津波情報の Embed。
+// 📝 出典表記は「｜」区切り・括弧なしの確立書式。
 
 import { EmbedBuilder } from "discord.js";
 import type { TsunamiEvent } from "../types.js";
-import { TSUNAMI_FOOTER } from "./common.js";
 
-// 🌊 グレードの表示名
+export const TSUNAMI_FOOTER = "出典: 気象庁・P2P地震情報（津波情報）｜A.A.S 編集電文";
+
+// 🌊 津波グレードの表示名
 export function tsunamiGradeLabel(grade: string): string {
   switch (grade) {
     case "MajorWarning":
@@ -23,48 +23,46 @@ export function tsunamiGradeLabel(grade: string): string {
   }
 }
 
-// 🌊 グレードに応じた埋め込みの色
-function tsunamiColor(grade: string): number {
-  switch (grade) {
+export function tsunamiColor(e: Pick<TsunamiEvent, "cancelled" | "grade">): number {
+  if (e.cancelled) return 0x43a047;
+  switch (e.grade) {
     case "MajorWarning":
-      return 0x8e24aa;
+      return 0x6a1b9a;
     case "Warning":
-      return 0xe53935;
+      return 0xd32f2f;
     case "Watch":
-      return 0xfdd835;
+      return 0xf9a825;
     default:
-      return 0x1e88e5;
+      return 0x42a5f5;
   }
 }
 
+// 📍 予報区ごとの行（グレード・予想高さ・到達予想）。上位15件まで
+export function tsunamiAreaLines(e: TsunamiEvent, limit = 15): string[] {
+  return e.areas.slice(0, limit).map((a) => {
+    const parts = [`${a.name}: ${tsunamiGradeLabel(a.grade)}`];
+    if (a.maxHeightLabel) parts.push(`予想 ${a.maxHeightLabel}`);
+    if (a.arrivalLabel) parts.push(`第1波到達 ${a.arrivalLabel}`);
+    if (a.firstHeightCondition) parts.push(a.firstHeightCondition);
+    return parts.join(" / ");
+  });
+}
+
 // ------------------------------------------
-// 🌊 津波情報の埋め込みを組み立てる
+// 🌊 津波 Embed の構築
 // ------------------------------------------
 export function buildTsunamiEmbed(e: TsunamiEvent): EmbedBuilder {
-  if (e.cancelled) {
-    return new EmbedBuilder()
-      .setTitle("津波警報・注意報は解除されました")
-      .setDescription("発表されていた津波警報・注意報はすべて解除されました。")
-      .setColor(0x43a047)
-      .setFooter({ text: TSUNAMI_FOOTER });
-  }
   const embed = new EmbedBuilder()
-    .setTitle(`${tsunamiGradeLabel(e.grade)}が発表されました`)
-    .setDescription("海岸や河口付近から離れ、安全な場所へ避難してください。")
-    .setColor(tsunamiColor(e.grade))
+    .setTitle(e.cancelled ? "津波情報（解除）" : tsunamiGradeLabel(e.grade))
+    .setColor(tsunamiColor(e))
     .setFooter({ text: TSUNAMI_FOOTER })
     .addFields({ name: "発表時刻", value: e.time, inline: true });
-  const head = e.areas.slice(0, 15);
-  for (const area of head) {
-    const parts: string[] = [tsunamiGradeLabel(area.grade)];
-    if (area.maxHeightLabel) parts.push(`予想 ${area.maxHeightLabel}`);
-    if (area.arrivalLabel) parts.push(`第1波 ${area.arrivalLabel}`);
-    if (area.firstHeightCondition) parts.push(area.firstHeightCondition);
-    embed.addFields({ name: area.name, value: parts.join(" / "), inline: true });
+  const lines = tsunamiAreaLines(e);
+  if (lines.length > 0) {
+    const rest = e.areas.length - lines.length;
+    const body = lines.join("\n") + (rest > 0 ? `\nほか${rest}区域` : "");
+    embed.addFields({ name: "対象区域", value: body });
   }
-  const rest = e.areas.length - head.length;
-  if (rest > 0) {
-    embed.addFields({ name: "対象区域", value: `ほか${rest}区域` });
-  }
+  if (e.cancelled) embed.setDescription("津波警報・注意報は解除されました。");
   return embed;
 }

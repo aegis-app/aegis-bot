@@ -1,193 +1,178 @@
 // ==========================================
-// 📌 状態遷移トラッカー（フェーズ2）
+// 📌 有効集合・遷移の状態トラッカー
 // ==========================================
-// 📌 「保持され、同じ key の続報で状態が変わる」種別の通知判定。
-// dedupe が (key, updatedAt) の重複を弾くのに対し、こちらは
-// 「何が変わったら通知するか」を種別ごとの意味で判定する:
-//  - ⚠️ warning: 最高重要度または警報以上の集合が変わったら通知。
-//    全解除（released で保持が空になった）ら全解除の通知を送る。
-//  - 📌 sediment: 発表は通知。解除は全市町村が解除されたときだけ通知。
-//  - 🌡️ heat: レベルが変わったら通知。解除は最後の1件のときだけ通知。
-//  - 🏞️ river: 状態の重要度が 2 以上へ上がった / 下がったときに通知。
-// 📡 再生（replay）イベントは通知せず、状態の初期化だけに使う。
+import type { HeatEvent, QuakeEvent, RiverEvent, SedimentEvent, WarningEvent } from "./types.js";
 
-import type {
-  HeatEvent,
-  RiverEvent,
-  SedimentEvent,
-  WarningEvent,
-} from "./types.js";
+// 🔄 有効集合型・遷移型の種別について、Bot 側で前回状態を保持して
+// 「通知すべき変化か」を判定するトラッカー。
+//
+// A2S の意味論（API.md §3）:
+// - warning / sediment / heat は「現在有効な集合」で、解除は SSE
+//   でのみ released=true のイベントとして1回だけ届く（保持されない）
+// - river は levelState の遷移時だけ SSE に push される
+//
+// 通知方針（判断記録は DESIGN.md）:
+// - warning: 発表（区域の新規出現）と切替（最大重要度の変化、または
+//   警報級（severity 3 以上）の構成変化）を通知する。個別地域の解除は
+//   通知せず、発表中の区域が全て解除された時点で全解除を1件だけ
+//   通知する
+// - sediment: 発表（市町村の新規追加）のみ通知し、全解除は1件に
+//   まとめる。続報（見出しの更新）は通知しない
+// - heat: 発表とレベルの変化を通知し、全解除は1件にまとめる
+// - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への遷移と、
+//   そこから平常側（0〜1）への回復だけを通知する。雨量観測所は
+//   levelState の概念が無く（平常/欠測のみ）、結果として通知されない
+// - quake: 発生から60分以上経ったイベントは、初回検知では通知せず
+//   記録だけし、更新は記録済みの最大震度を上回った場合だけ通知する
+//   （古い電文の再配信が updatedAt を進めて届いても、新規通知として
+//   再投稿しないための Bot 側ガード。判断記録は DESIGN.md）
 
-// ------------------------------------------
-// 📌 トラッカーの判定結果
-// ------------------------------------------
 export type TrackDecision =
-  // 📌 通知する。change は「新規発表（publish）」か「切替（change）」か
-  | { action: "notify"; change: "publish" | "change" }
-  // 📌 通知しない
-  | { action: "skip" }
-  // 📌 全解除の通知を送る
-  | { action: "all-released" };
+  | { type: "notify"; change: "publish" | "change" }
+  | { type: "skip" }
+  | { type: "all-released" };
 
-const SKIP: TrackDecision = { action: "skip" };
+const SKIP: TrackDecision = { type: "skip" };
 
-// ------------------------------------------
-// ⚠️ 警報・注意報の状態
-// ------------------------------------------
+// 🕐 地震の古さガードの境界（発生からこの時間以上経ったイベントは
+// 「古いイベント」として扱う。ちょうど60分は古い側に倒す）
+export const STALE_QUAKE_MS = 60 * 60 * 1000;
+
+// 🕐 地震の発生時刻（epoch ミリ秒）。表示（embeds/quake.ts）と同じく、
+// 国外地震は originTime、国内地震は time を使う（どちらも JST 表記
+// "YYYY/MM/DD HH:mm:ss"）。解釈できない場合は null を返す
+export function quakeOccurredAtMs(
+  e: Pick<QuakeEvent, "time" | "originTime" | "foreign">,
+): number | null {
+  const text = e.foreign && e.originTime ? e.originTime : e.time;
+  const m = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text ?? "");
+  if (!m) return null;
+  return (
+    Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])) -
+    9 * 60 * 60 * 1000
+  );
+}
+
 interface WarningState {
-  // ⚠️ 区域内の最大重要度
   maxSeverity: number;
-  // ⚠️ 警報以上（severity>=3）の「コード:重要度」の集合（ソート済み連結文字列）
+  // 🔄 警報級（severity 3 以上）の code+severity の集合（切替判定用）
   alertSet: string;
 }
 
-function warningStateOf(e: WarningEvent): WarningState {
-  const alertSet = e.warnings
+function alertSetOf(e: WarningEvent): string {
+  return e.warnings
     .filter((w) => w.severity >= 3)
     .map((w) => `${w.code}:${w.severity}`)
     .sort()
     .join(",");
-  return { maxSeverity: e.maxSeverity, alertSet };
 }
 
 // ------------------------------------------
-// 📌 状態遷移トラッカー本体
+// 📌 状態トラッカー本体
 // ------------------------------------------
-export class StateTracker {
+export class EventStateTracker {
   private warnings = new Map<string, WarningState>();
   private sediments = new Set<string>();
   private heats = new Map<string, number>();
   private rivers = new Map<string, number>();
+  // 🌍 地震キーごとの「取り込み済みの最大震度」（古さガードの比較基準。
+  // 通知したものも、古くて記録だけにしたものも同じ基準で数える）
+  private quakes = new Map<string, number>();
 
-  // ------------------------------------------
-  // ⚠️ 警報・注意報
-  // ------------------------------------------
-  // 📡 再生は状態の初期化だけに使い、通知しない
-  trackWarning(e: WarningEvent, replay: boolean): TrackDecision {
+  // 🕐 現在時刻の供給元（テストで時計を固定するために差し替え可能にする）
+  constructor(private readonly now: () => number = () => Date.now()) {}
+
+  // 🔢 現在把握している有効件数（/status 等の診断用）
+  get activeCounts(): { warning: number; sediment: number; heat: number } {
+    return {
+      warning: this.warnings.size,
+      sediment: this.sediments.size,
+      heat: this.heats.size,
+    };
+  }
+
+  applyWarning(e: WarningEvent, replay: boolean): TrackDecision {
     if (e.released) {
       const had = this.warnings.delete(e.key);
-      if (replay) return SKIP;
-      // 📌 保持していた最後の区域が解除されたら全解除を通知する
-      if (had && this.warnings.size === 0) return { action: "all-released" };
+      if (!replay && had && this.warnings.size === 0) return { type: "all-released" };
       return SKIP;
     }
-    const next = warningStateOf(e);
     const prev = this.warnings.get(e.key);
+    const next: WarningState = { maxSeverity: e.maxSeverity, alertSet: alertSetOf(e) };
     this.warnings.set(e.key, next);
     if (replay) return SKIP;
-    if (!prev) return { action: "notify", change: "publish" };
+    if (!prev) return { type: "notify", change: "publish" };
     if (prev.maxSeverity !== next.maxSeverity || prev.alertSet !== next.alertSet) {
-      return { action: "notify", change: "change" };
+      return { type: "notify", change: "change" };
     }
     return SKIP;
   }
 
-  // ------------------------------------------
-  // 📌 土砂災害警戒情報
-  // ------------------------------------------
-  trackSediment(e: SedimentEvent, replay: boolean): TrackDecision {
+  applySediment(e: SedimentEvent, replay: boolean): TrackDecision {
     if (e.released) {
       const had = this.sediments.delete(e.key);
-      if (replay) return SKIP;
-      if (had && this.sediments.size === 0) return { action: "all-released" };
+      if (!replay && had && this.sediments.size === 0) return { type: "all-released" };
       return SKIP;
     }
     const isNew = !this.sediments.has(e.key);
     this.sediments.add(e.key);
     if (replay) return SKIP;
-    // 📌 発表（新規）だけを通知する。同一区域の続報は通知しない
-    return isNew ? { action: "notify", change: "publish" } : SKIP;
+    return isNew ? { type: "notify", change: "publish" } : SKIP;
   }
 
-  // ------------------------------------------
-  // 🌡️ 熱中症警戒アラート
-  // ------------------------------------------
-  trackHeat(e: HeatEvent, replay: boolean): TrackDecision {
+  applyHeat(e: HeatEvent, replay: boolean): TrackDecision {
     if (e.released || e.level <= 0) {
       const had = this.heats.delete(e.key);
-      if (replay) return SKIP;
-      if (had && this.heats.size === 0) return { action: "all-released" };
+      if (!replay && had && this.heats.size === 0) return { type: "all-released" };
       return SKIP;
     }
     const prev = this.heats.get(e.key);
     this.heats.set(e.key, e.level);
     if (replay) return SKIP;
-    if (prev === undefined) return { action: "notify", change: "publish" };
-    if (prev !== e.level) return { action: "notify", change: "change" };
-    return SKIP;
+    if (prev === undefined) return { type: "notify", change: "publish" };
+    return prev !== e.level ? { type: "notify", change: "change" } : SKIP;
   }
 
-  // ------------------------------------------
-  // 🏞️ 河川観測値
-  // ------------------------------------------
-  trackRiver(e: RiverEvent, replay: boolean): TrackDecision {
+  applyRiver(e: RiverEvent, replay: boolean): TrackDecision {
     const prev = this.rivers.get(e.key) ?? 0;
-    const sev = e.stateSeverity;
-    this.rivers.set(e.key, sev);
+    this.rivers.set(e.key, e.stateSeverity);
     if (replay) return SKIP;
-    // 📌 警戒域（2以上）への遷移と、警戒域からの回復だけを通知する
-    if (sev >= 2 && sev !== prev) {
-      return { action: "notify", change: sev > prev ? "publish" : "change" };
-    }
-    if (prev >= 2 && sev >= 0 && sev < 2) {
-      return { action: "notify", change: "change" };
-    }
+    const sev = e.stateSeverity;
+    // ⚠️ 氾濫注意水位超過以上への遷移（新規・悪化・横ばい移動）
+    if (sev >= 2 && sev !== prev) return { type: "notify", change: sev > prev ? "publish" : "change" };
+    // 📌 警戒状態（2 以上）から平常側への回復
+    if (prev >= 2 && sev >= 0 && sev < 2) return { type: "notify", change: "change" };
     return SKIP;
   }
 
-  // ------------------------------------------
-  // 🌍 地震情報（古い地震の再配信ガード、v1.1.3）
-  // ------------------------------------------
-  // 📌 P2P が新しい地震の詳細報に便乗して、古い地震の電文を
-  // 新規イベントとして再配信することがある（2026-11-28 の実例:
-  // 11/26 の熊本 M4.0 が 2 日後に再通知された）。A.A.S 側の再配信
-  // 抑止（v0.1.1）と対で、こちらでも多層防御として弾く:
-  //  - 🕐 発生から 60 分以上経った地震は「古い地震」とみなす。
-  //  - 📌 初見の古い地震は通知せず、観測した最大震度をベースライン
-  //    として記録するだけにする（取りこぼしの可能性とのバランス:
-  //    記録しておくことで、後の訂正で震度が上がれば通知できる）。
-  //  - 🔄 ベースラインがある古い地震は、最大震度がベースラインを
-  //    超えたときだけ「訂正」として通知する（同値・低下は通知しない）。
-  //  - 📡 再生（replay）分は常に従来どおり通知しない（ベースライン
-  //    記録だけは行う）。
-  //  - ⚠️ 発生時刻が解析できない地震はガード対象外（従来どおり通知）。
-  // ベースラインはメモリ上のみ（再起動でリセットされる）。再起動
-  // 直後は SSE 再生分がベースラインを再構築するため、実害は小さい。
-  private quakeBaselines = new Map<string, number>();
-
-  // 🕐 地震の発生時刻（epoch ミリ秒）。解析できなければ null
-  quakeOccurredAtMs(e: { foreign: boolean; originTime: string | null; time: string }): number | null {
-    const text = e.foreign && e.originTime ? e.originTime : e.time;
-    const m = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text);
-    if (!m) return null;
-    // 📝 A2S の時刻表記は JST。"YYYY/MM/DD HH:mm:ss" を UTC として
-    // 解釈した値から 9 時間引くと epoch になる
-    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - 9 * 3_600_000;
-  }
-
-  // 🌍 地震情報の通知判定（古い地震の再配信ガード込み）
-  applyQuake(
-    e: { key: string; maxScale: number; foreign: boolean; originTime: string | null; time: string },
-    replay: boolean,
-    nowMs: number = Date.now(),
-  ): TrackDecision {
-    const baseline = this.quakeBaselines.get(e.key);
-    // 📌 ベースラインは判定より前に、観測した最大値へ更新する
-    // （record-only の初見でも、後の訂正判定の基準になる）
-    if (baseline === undefined || e.maxScale > baseline) {
-      this.quakeBaselines.set(e.key, e.maxScale);
+  // 🌍 地震の古さガード。A2S 側で古い電文が再配信されると updatedAt が
+  // 進んで届くため、(key, updatedAt) の重複排除だけでは「続報」と
+  // 区別できず、過去の地震が新規通知として再投稿されてしまう
+  // （2026-11-28 に 11/26 発生の地震で実際に発生）。発生時刻を基準に
+  // Bot 側でも二重にガードする（判断記録は DESIGN.md §8）。
+  applyQuake(e: QuakeEvent, replay: boolean): TrackDecision {
+    const prev = this.quakes.get(e.key);
+    // 📌 比較基準は「これまでに取り込んだ最大震度」に保つ。最後の値で
+    // 保つと、下げ訂正の後に元の震度へ戻る更新が「上回った」ことに
+    // なって再通知してしまうため、最大値で保持する
+    if (prev === undefined || e.maxScale > prev) {
+      this.quakes.set(e.key, e.maxScale);
     }
+    // 📡 再生分は通知しないが、比較基準の構築には使う（再起動後に
+    // 届く再配信を初回検知と誤認しないため）
     if (replay) return SKIP;
-    const occurredAt = this.quakeOccurredAtMs(e);
-    if (occurredAt === null) return { action: "notify", change: "publish" };
-    if (nowMs - occurredAt < STALE_QUAKE_MS) {
-      return { action: "notify", change: "publish" };
+    const occurredMs = quakeOccurredAtMs(e);
+    // 🕐 発生時刻を解釈できない場合はガードを掛けず従来どおり通知する
+    // （古さが証明できないものを落とすと実通知の欠落になり得るため）。
+    // 発生から60分未満のイベントも従来どおり（段階マージの続報を含む）
+    if (occurredMs === null || this.now() - occurredMs < STALE_QUAKE_MS) {
+      return { type: "notify", change: "publish" };
     }
-    // 🕐 ここから先は古い地震（発生から 60 分以上）
-    if (baseline === undefined) return SKIP; // 📌 初見はベースライン記録のみ
-    return e.maxScale > baseline ? { action: "notify", change: "change" } : SKIP;
+    // ⚠️ 発生から60分以上経ったイベント。初回検知は記録だけして
+    // 通知しない（上の基準記録により既通知として扱われる）。更新は
+    // 記録済みの最大震度を上回った場合だけ通知する（気象庁の訂正で
+    // 震度が上がる正規ケースを通すため）。同じ・下がる訂正は通知しない
+    if (prev === undefined) return SKIP;
+    return e.maxScale > prev ? { type: "notify", change: "change" } : SKIP;
   }
 }
-
-// 🕐 「古い地震」とみなす経過時間（60 分）
-export const STALE_QUAKE_MS = 60 * 60 * 1000;

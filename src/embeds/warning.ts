@@ -1,68 +1,73 @@
 // ==========================================
-// ⚠️ 気象警報・注意報の埋め込み
+// ⚠️ 気象警報・注意報の Embed
 // ==========================================
-// 📌 A2S の警報・注意報イベントを Discord 埋め込みにする。
-// ⚠️ 重要度（特別警報 / 警報 / 注意報）でグループ化して並べ、
-// 状態トラッカーの判定（発表 / 切替）でタイトルを切り替える。
-// 全解除は専用の埋め込み。
+// ⚠️ 気象警報・注意報の Embed。
+// 📌 warning は「現在有効な集合」型で、通知対象になるのは発表と切替
+// （重要度の変化等）のみ。個別地域の解除は通知せず、全解除だけを
+// buildWarningAllReleasedEmbed で1件にまとめる（判断は DESIGN.md）。
 
-import { EmbedBuilder} from "discord.js";
-import type { WarningEvent} from "../types.js";
-import { JMA_FOOTER, isoToJstLabel} from "./common.js";
+import { EmbedBuilder } from "discord.js";
+import type { WarningEvent } from "../types.js";
+import { JMA_FOOTER, isoToJstLabel } from "./common.js";
 
-// ⚠️ 重要度のグループ見出し
-const SEVERITY_GROUPS: { severity: number; label: string}[] = [
-{ severity: 4, label: "特別警報"},
-{ severity: 3, label: "警報"},
-{ severity: 2, label: "注意報"},
-];
-
-// 📝 警報・注意報の一覧行（重要度グループごと）
-export function warningLines(e: WarningEvent): string {
-const lines: string[] = [];
-const grouped = new Set<number>();
-for (const g of SEVERITY_GROUPS) {
-const items = e.warnings.filter((w) => w.severity === g.severity);
-if (items.length === 0) continue;
-grouped.add(g.severity);
-const names = items.map((w) => (w.status && w.status!== "継続"? `${w.name}（${w.status}）`: w.name));
-lines.push(`${names.join("、")}`);
-}
-// 📌 グループ外の重要度（想定外の値）はそのまま末尾に並べる
-const others = e.warnings.filter((w) =>!grouped.has(w.severity));
-if (others.length > 0) lines.push(others.map((w) => w.name).join("、"));
-return lines.join("\n");
+export function warningSeverityLabel(severity: number): string {
+  switch (severity) {
+    case 4:
+      return "特別警報";
+    case 3:
+      return "警報";
+    case 2:
+      return "注意報";
+    default:
+      return "警報・注意報";
+  }
 }
 
-// ⚠️ 最高重要度に応じた埋め込みの色
-function warningColor(maxSeverity: number): number {
-if (maxSeverity >= 4) return 0x8e24aa;
-if (maxSeverity >= 3) return 0xe53935;
-if (maxSeverity >= 2) return 0xfdd835;
-return 0x90a4ae;
+export function warningColor(maxSeverity: number): number {
+  if (maxSeverity >= 4) return 0x8e24aa;
+  if (maxSeverity === 3) return 0xd32f2f;
+  if (maxSeverity === 2) return 0xf9a825;
+  return 0x757575;
+}
+
+// ⚠️ 発表中の警報・注意報を重要度ごとの行にまとめる
+export function warningLines(e: WarningEvent): string[] {
+  const lines: string[] = [];
+  for (const sev of [4, 3, 2]) {
+    const names = e.warnings
+      .filter((w) => w.severity === sev)
+      .map((w) => (w.status && w.status !== "継続" ? `${w.name}（${w.status}）` : w.name));
+    if (names.length > 0) lines.push(`${names.join("、")}`);
+  }
+  const others = e.warnings.filter((w) => w.severity !== 4 && w.severity !== 3 && w.severity !== 2);
+  if (others.length > 0) lines.push(others.map((w) => w.name).join("、"));
+  return lines;
 }
 
 // ------------------------------------------
-// ⚠️ 警報・注意報の埋め込みを組み立てる
+// ⚠️ 警報・注意報 Embed の構築
 // ------------------------------------------
-export function buildWarningEmbed(e: WarningEvent, change: "publish" | "change"): EmbedBuilder {
-const verb = change === "publish"? "発表": "切替";
-const embed = new EmbedBuilder()
-.setTitle(`気象警報・注意報（${verb}） ${e.prefName} ${e.areaName}`)
-.setColor(warningColor(e.maxSeverity))
-.setFooter({ text: JMA_FOOTER})
-.addFields({ name: "発表時刻", value: isoToJstLabel(e.reportDatetime), inline: true});
-if (e.headline) embed.setDescription(e.headline);
-const lines = warningLines(e);
-if (lines) embed.addFields({ name: "警報・注意報", value: lines});
-return embed;
+// 📌 change は通知の種別: "publish" = 新規発表、"change" = 切替（続報）
+export function buildWarningEmbed(e: WarningEvent, change: "publish" | "change" = "publish"): EmbedBuilder {
+  const embed = new EmbedBuilder()
+    .setTitle(`気象警報・注意報（${change === "publish" ? "発表" : "切替"}） ${e.prefName} ${e.areaName}`)
+    .setColor(warningColor(e.maxSeverity))
+    .setFooter({ text: JMA_FOOTER })
+    .addFields(
+      { name: "発表日時", value: isoToJstLabel(e.reportDatetime), inline: true },
+      { name: "最大重要度", value: warningSeverityLabel(e.maxSeverity), inline: true },
+    );
+  if (e.headline) embed.setDescription(e.headline);
+  const lines = warningLines(e);
+  if (lines.length > 0) embed.addFields({ name: "発表中の警報・注意報", value: lines.join("\n") });
+  return embed;
 }
 
-// ⚠️ 全解除の埋め込み
+// 📌 全解除（発表中だった区域が全て解除された）ときのまとめ通知
 export function buildWarningAllReleasedEmbed(): EmbedBuilder {
-return new EmbedBuilder()
-.setTitle("気象警報・注意報はすべて解除されました")
-.setDescription("発表されていた警報・注意報はすべて解除されました。")
-.setColor(0x43a047)
-.setFooter({ text: JMA_FOOTER});
+  return new EmbedBuilder()
+    .setTitle("気象警報・注意報（全解除）")
+    .setColor(0x43a047)
+    .setFooter({ text: JMA_FOOTER })
+    .setDescription("発表されていた警報・注意報は全て解除されました。");
 }
