@@ -14,7 +14,7 @@ import { buildDailySummaryEmbed, filterYesterdayQuakes } from "../src/summary.js
 import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
-import { computeMapView, projectInView, splitRemotePoints } from "../src/maps/core.js";
+import { computeMapView, headerPanelRect, projectInView, splitRemotePoints } from "../src/maps/core.js";
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
 import { eewAreaCount, eewMapPoints, eewPanelItems } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
@@ -257,6 +257,16 @@ test("splitRemotePoints: 沖縄のみは分割せず、本土と混在すると�
   assert.equal(mixed.main.length, 1);
   assert.equal(mixed.southwest.length, 1);
   assert.equal(mixed.ogasawara.length, 1);
+});
+
+// 📐 ヘッダーバックパネル（Issue #8）: 幅はタイトル行と発行時刻の
+// 広い方に左右 12px の余白を足したもの。位置と高さは固定
+test("headerPanelRect: タイトル行が広い場合はタイトル行に幅を合わせる", () => {
+  assert.deepEqual(headerPanelRect(500, 120), { x: 12, y: 10, w: 524, h: 74 });
+});
+
+test("headerPanelRect: 発行時刻が広い場合は発行時刻に幅を合わせる", () => {
+  assert.deepEqual(headerPanelRect(300, 480), { x: 12, y: 10, w: 504, h: 74 });
 });
 
 test("computeMapView: 全点がマージン内に収まるビューを返す", () => {
