@@ -158,6 +158,10 @@ test("Notifier: 再生分は送らず、実イベントは購読先へ1回だけ
     const sender: ChannelSender = {
       send: async (channelId, message) => {
         sent.push({ channelId, message });
+        return "m1";
+      },
+      edit: async (channelId, _messageId, message) => {
+        sent.push({ channelId, message });
       },
     };
     // 🕐 時計を固定し、地震は発生から5分の新鮮なものとして扱う

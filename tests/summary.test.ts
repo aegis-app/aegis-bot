@@ -60,7 +60,9 @@ function makeScheduler(dir: string, nowIso: string, events: QuakeEvent[]): { sch
     sender: {
       send: async (_channelId, message) => {
         sent.push(message);
+        return "m1";
       },
+      edit: async () => {},
     },
     now: () => new Date(nowIso),
     stateFile,

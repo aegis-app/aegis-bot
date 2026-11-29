@@ -127,6 +127,10 @@ function makeNotifier(): { notifier: Notifier; sent: unknown[]; cleanup: () => v
   const sender: ChannelSender = {
     send: async (_channelId, message) => {
       sent.push(message);
+      return "m1";
+    },
+    edit: async (_channelId, _messageId, message) => {
+      sent.push(message);
     },
   };
   const notifier = new Notifier(store, sender, undefined, undefined, () => NOW);
