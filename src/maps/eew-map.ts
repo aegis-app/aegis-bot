@@ -25,6 +25,7 @@ import {
   type EewAreaPoint,
   type PrefStationIndex,
 } from "./eew-area-coords.js";
+import type { RegionPolygons } from "./region-fill.js";
 
 // 📍 震源座標の正規化（(0,0) は欠測として扱う）
 function eewHypo(e: EewEvent): { lat: number; lon: number } | null {
@@ -115,6 +116,48 @@ export function eewMapPoints(index: PrefStationIndex, e: EewEvent): EewAreaPoint
 }
 
 /**
+ * 🗺️ 塗る区域名 → 予想震度の対応を求める（区域塗り用）。
+ * - 通常の地域は areaScales の地域名が区域キーと完全一致するため、
+ *   名前でそのまま引く（同名は最大震度を残す）。マーカー座標を
+ *   解決できなかった地域も、ポリゴン側で塗れるため対象に含める
+ * - 震源地域フォールバックの点（areaScales に無い名前の点）は、
+ *   表示名（= 震源地名）→ 震源地名 → 末尾の「地方」を落とした形
+ *   の順に区域キーを試し、最初に一致した区域を推定最大震度で塗る
+ */
+export function eewRegionScales(
+  e: EewEvent,
+  areaPoints: EewAreaPoint[],
+  regions: RegionPolygons,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  const areaNames = new Set<string>();
+  for (const a of e.areaScales ?? []) {
+    if (!a || typeof a.name !== "string" || a.name === "" || !(a.scale > 0)) continue;
+    areaNames.add(a.name);
+    if (!regions[a.name]) continue;
+    const prev = result.get(a.name);
+    if (prev === undefined || a.scale > prev) result.set(a.name, a.scale);
+  }
+  const hypocenter = typeof e.hypocenter === "string" ? e.hypocenter.trim() : "";
+  for (const p of areaPoints) {
+    // 📌 通常の地域点は areaScales 側で処理済み
+    if (areaNames.has(p.name)) continue;
+    const candidates: string[] = [p.name];
+    if (hypocenter !== "" && hypocenter !== p.name) candidates.push(hypocenter);
+    for (const c of [...candidates]) {
+      if (c.endsWith("地方")) candidates.push(c.slice(0, -"地方".length));
+    }
+    for (const c of candidates) {
+      if (regions[c]) {
+        result.set(c, p.scale);
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * 🗾 緊急地震速報レポート形式マップの PNG を生成する。
  * 取消報・（地域座標も震源も無い場合）は null。
  */
@@ -122,6 +165,7 @@ export async function buildEewMapPng(
   e: EewEvent,
   index: PrefStationIndex,
   opts: { now?: Date } = {},
+  regions: RegionPolygons | null = null,
 ): Promise<Buffer | null> {
   if (e.cancel) return null;
   const hypo = eewHypo(e);
@@ -138,6 +182,8 @@ export async function buildEewMapPng(
     darkLabel: p.scale === 40,
   }));
   const anyOpenEnded = areaPoints.some((p) => p.openEnded);
+  // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
+  const scaleByName = regions ? eewRegionScales(e, areaPoints, regions) : null;
   return assembleReportMap({
     titleMain: e.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）",
     titleSub: "Earthquake Early Warning",
@@ -150,6 +196,7 @@ export async function buildEewMapPng(
     credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
     labelMode: "choose",
     legend: anyOpenEnded ? "↑ … 程度以上（予想の下限のみ判明）" : undefined,
+    regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
     now: opts.now,
   });
 }

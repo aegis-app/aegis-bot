@@ -14,6 +14,7 @@ import type { EewEvent, NotifiableEvent, QuakeEvent, TsunamiEvent } from "../typ
 import { buildPrefStationIndex, type PrefStationIndex } from "./eew-area-coords.js";
 import { buildEewMapPng } from "./eew-map.js";
 import { buildQuakeMapPng, type StationCoordIndex } from "./quake-map.js";
+import type { EewPolygonsMaster, RegionPolygons } from "./region-fill.js";
 import { buildTsunamiMapPng } from "./tsunami-map.js";
 import type { CoastlineMaster, TsunamiZonesMaster } from "./tsunami-zones.js";
 import type { LogFn } from "../log.js";
@@ -56,18 +57,35 @@ export class MapService implements MapProvider {
     return { coordIndex: this.coordIndex, prefIndex: this.prefIndex };
   }
 
+  // 🗺️ 細分区域ポリゴン（eew-polygons）を用意する。形が不正な
+  // 区域は落とし、使える区域が無ければ null（塗りなしで描く）
+  private async regionPolygons(): Promise<RegionPolygons | null> {
+    const data = (await this.masterCache.get("eew-polygons")) as EewPolygonsMaster | null;
+    const regions = data?.regions;
+    if (!regions || typeof regions !== "object") return null;
+    const valid: Record<string, EewPolygonsMaster["regions"][string]> = {};
+    for (const [name, entry] of Object.entries(regions)) {
+      if (entry && Array.isArray(entry.polygons) && entry.polygons.length > 0) {
+        valid[name] = entry;
+      }
+    }
+    return Object.keys(valid).length > 0 ? valid : null;
+  }
+
   async generate(event: NotifiableEvent): Promise<OutgoingAttachment | null> {
     try {
       if (event.kind === "quake") {
         const sets = await this.stationSets();
         if (!sets) return null;
-        const png = await buildQuakeMapPng(event as QuakeEvent, sets.coordIndex);
+        const regions = await this.regionPolygons();
+        const png = await buildQuakeMapPng(event as QuakeEvent, sets.coordIndex, {}, regions);
         return png ? { name: "quake-map.png", data: png } : null;
       }
       if (event.kind === "eew") {
         const sets = await this.stationSets();
         if (!sets) return null;
-        const png = await buildEewMapPng(event as EewEvent, sets.prefIndex);
+        const regions = await this.regionPolygons();
+        const png = await buildEewMapPng(event as EewEvent, sets.prefIndex, {}, regions);
         return png ? { name: "eew-map.png", data: png } : null;
       }
       if (event.kind === "tsunami") {
