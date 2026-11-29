@@ -812,6 +812,36 @@ async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<voi
 // ------------------------------------------
 // 🗾 レポート形式マップの組み立て（メイン入口）
 // ------------------------------------------
+// 🎨 ヘッダーバックパネルの色。左下の凡例（0.72）より少し薄いのは、
+// パネルの面積が大きく、下の地図を残すため（Issue #8、DESIGN.md §8）
+const HEADER_PANEL_BG = "rgba(4,10,16,0.62)";
+// 📐 ヘッダーバックパネルの配置（ヘッダー文字は x=24 始まり）
+const HEADER_PANEL_X = 12;
+const HEADER_PANEL_Y = 10;
+// 📐 パネルの高さ。タイトル（ベースライン 42）と発行時刻（同 68）の
+// 2 行を上下の余白つきで覆う固定値
+const HEADER_PANEL_H = 74;
+// 📐 パネル内側の左右の余白（文字の左右に取る）
+const HEADER_PANEL_PAD_X = 12;
+
+/**
+ * 📐 ヘッダーバックパネルの矩形を返す（純粋関数）。
+ * 幅はタイトル行の実描画幅と発行時刻の実測幅の広い方に合わせ、
+ * 文字の左右に HEADER_PANEL_PAD_X の余白を取る。
+ */
+export function headerPanelRect(
+  titleLineW: number,
+  issueTimeW: number,
+): { x: number; y: number; w: number; h: number } {
+  const contentW = Math.max(titleLineW, issueTimeW);
+  return {
+    x: HEADER_PANEL_X,
+    y: HEADER_PANEL_Y,
+    w: contentW + HEADER_PANEL_PAD_X * 2,
+    h: HEADER_PANEL_H,
+  };
+}
+
 export interface AssembleReportMapOptions {
   // 📝 タイトル（日本語）
   titleMain: string;
@@ -912,9 +942,27 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     await drawRegion(ctx, region, { labelMode: opts.labelMode, underlay });
   }
 
-  // 📝 タイトルと発行時刻（地図左上）
-  ctx.shadowColor = "rgba(0,0,0,0.55)";
-  ctx.shadowBlur = 4;
+  // 📝 タイトルと発行時刻（地図左上）。白文字＋薄い影だけでは明るい
+  // タイル（海・市街地）の上で洗い出されるため、背後に半透明の濃色
+  // パネルを敷いて可読性を確保する（Issue #8、DESIGN.md §8）
+  ctx.font = `bold 28px ${FONT}`;
+  const titleMainW = ctx.measureText(opts.titleMain).width;
+  ctx.font = `15px ${FONT}`;
+  const titleSubW = ctx.measureText(opts.titleSub).width;
+  ctx.font = `16px ${FONT}`;
+  const issueTimeW = ctx.measureText(opts.issueTime).width;
+  // 📐 タイトル行の実描画幅。サブタイトルは titleWidth（呼び出し側の
+  // 見積り）の位置に描かれ、実測のタイトル幅より右へ出ることがある
+  // ため、大きい方を基準にしてサブタイトルがパネルからはみ出さない
+  // ようにする
+  const titleLineW = Math.max(titleMainW, opts.titleWidth) + 12 + titleSubW;
+  const headerPanel = headerPanelRect(titleLineW, issueTimeW);
+  ctx.fillStyle = HEADER_PANEL_BG;
+  ctx.beginPath();
+  ctx.roundRect(headerPanel.x, headerPanel.y, headerPanel.w, headerPanel.h, 6);
+  ctx.fill();
+  // 📝 パネルを敷いたのでヘッダー文字に影は付けない
+  ctx.shadowBlur = 0;
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 28px ${FONT}`;
   ctx.fillText(opts.titleMain, 24, 42);
@@ -924,7 +972,6 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.fillStyle = "#ffffff";
   ctx.font = `16px ${FONT}`;
   ctx.fillText(opts.issueTime, 24, 68);
-  ctx.shadowBlur = 0;
 
   // 📝 凡例（地図左下）とクレジット（地図右下）
   if (opts.legend) {
