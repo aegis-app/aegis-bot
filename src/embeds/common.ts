@@ -21,6 +21,10 @@ export const RIVER_FOOTER = "出典: 国土交通省 川の防災情報｜A.A.S 
 // 利用している旨の明記が利用条件）
 export const HEAT_FOOTER = "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文";
 
+// 🏠 避難情報（自治体が発表し、都道府県の防災ポータル経由で
+// A.A.S が取り込む。詳細へのリンクは Embed の出典フィールドに置く）
+export const EVACUATION_FOOTER = "出典: 都道府県防災ポータル｜A.A.S 編集電文";
+
 import type { EmbedBuilder } from "discord.js";
 
 // ------------------------------------------

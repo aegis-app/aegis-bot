@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の全14種別を定義し、フェーズ2で扱いを広げられる
+// 種別そのものは A2S の全15種別を定義し、フェーズ2で扱いを広げられる
 // ようにしておく。
 
 // ------------------------------------------
@@ -24,7 +24,8 @@ export type EventKind =
   | "volcano"
   | "river"
   | "dam"
-  | "heat";
+  | "heat"
+  | "evacuation";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -41,6 +42,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "river",
   "dam",
   "heat",
+  "evacuation",
 ];
 
 // ------------------------------------------
@@ -512,7 +514,67 @@ export interface HeatEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全14種別）
+// 🏠 避難情報（自治体発表）
+// ------------------------------------------
+// 📌 同一視キーは `evacuation:<都道府県コード>:<市区町村コード>`。
+// 市区町村コードを出さない県ではコードの代わりに市区町村名が入る
+export interface EvacuationDistrict {
+  // 📍 地区名（ポータル表記。市区町村名の接頭辞は取り除いてある）
+  name: string;
+  // 📌 区分名（緊急安全確保 / 避難指示 / 高齢者等避難 など原表記）
+  category: string;
+  // ⚠️ 警戒レベル（3=高齢者等避難 / 4=避難指示 / 5=緊急安全確保）。
+  // 決まらない場合は null
+  level: number | null;
+  // 📌 この地区の状態（発令中 / 解除済み）
+  status: "issued" | "lifted";
+  // 🕐 この地区の発令・解除日時（JST 表記）。ポータルに無い場合は null
+  issuedAt: string | null;
+  // 👥 対象世帯数。ポータルが数値を出さない場合は null
+  households: number | null;
+  // 👥 対象人数。ポータルが数値を出さない場合は null
+  people: number | null;
+}
+
+export interface EvacuationEvent extends A2sEventBase {
+  // 📌 イベント種別（A2S の kind）
+  kind: "evacuation";
+  // 📍 都道府県コード（JIS X 0401 の2桁）
+  prefCode: string;
+  // 📍 都道府県名
+  prefName: string;
+  // 📍 市区町村コード（JIS X 0402 の5桁）。ポータルがコードを出さ
+  // ない県では ""（同一視キーは市区町村名になる）
+  cityCode: string;
+  // 📍 市区町村名（宮城県は区単位「仙台市宮城野区」）
+  cityName: string;
+  // 📌 全体状態。保持されるのは常に "issued" で、"lifted" は発令
+  // 一覧から消えた市区町村について配信専用に1回だけ生成される
+  status: "issued" | "lifted";
+  // ⚠️ 発令中の地区の最大警戒レベル。読み取れない場合と解除
+  // イベントでは null
+  maxLevel: number | null;
+  // 📰 災害名・見出し。ポータルに無い場合は ""
+  headline: string;
+  // 🕐 最新の発表日時（JST 表記）。代表時刻 time と同じ値
+  announcedAt: string | null;
+  // 🕐 代表時刻（= announcedAt）。不明な場合は ""
+  time: string;
+  // 📋 地区別の内訳。埼玉県（地区情報が無い）では空配列になる
+  districts: EvacuationDistrict[];
+  // 👥 対象世帯数の合計。読み取れない場合は null
+  totalHouseholds: number | null;
+  // 👥 対象人数の合計。読み取れない場合は null
+  totalPeople: number | null;
+  // ✅ 公式ポータル由来かどうか。将来の非公式フォールバック経路の
+  // イベントでは false になり、Embed で非公式と明示する
+  official: boolean;
+  // 🔗 参照した詳細ページ（埼玉県は JSON ビュー）の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全15種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -528,7 +590,8 @@ export type NotifiableEvent =
   | VolcanoEvent
   | RiverEvent
   | DamEvent
-  | HeatEvent;
+  | HeatEvent
+  | EvacuationEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
