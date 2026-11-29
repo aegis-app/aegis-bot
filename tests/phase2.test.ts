@@ -223,6 +223,7 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["river", river()],
     ["dam", { ...BASE, kind: "dam", key: "k", damCode: "1", name: "下久保ダム", riverName: "神流川", systemName: "利根川水系", storageLevel: 100, storageRate: 80, inflow: 10, outflow: 20, discharging: false, observedAt: "2026/11/28 07:00", time: "2026/11/28 07:10:00" }],
     ["heat", heat()],
+    ["evacuation", { ...BASE, kind: "evacuation", key: "k", prefCode: "10", prefName: "群馬県", cityCode: "102024", cityName: "高崎市", status: "issued", maxLevel: 4, headline: "", announcedAt: "2026/11/28 07:00", time: "2026/11/28 07:00", districts: [], totalHouseholds: null, totalPeople: null, official: true, sourceUrl: "https://example.com" }],
   ];
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
