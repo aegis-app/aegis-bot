@@ -140,7 +140,11 @@ export interface MapView {
   top: number;
 }
 
-const VIEW_MARGIN = 22;
+// 📌 収容判定のマージン（px）。点の中心ではなく、マーカーの半径と
+// ラベルの高さまで含めて端の内側に収まる値にする。ビュー原点はタイル
+// 境界（256px）へスナップされ、中心寄せの余白が最大 255px 食われる
+// ため、小さいと判定を通っても描画が端にはりついて見切れる。
+const VIEW_MARGIN = 64;
 const MIN_LAT_SPAN = 0.8;
 const MIN_LON_SPAN = 1.0;
 
