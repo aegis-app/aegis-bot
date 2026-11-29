@@ -81,3 +81,70 @@ test("A2sClient: SSE は ready までを再生として渡し、以後を実イ�
     { key: "new", replay: false },
   ]);
 });
+
+test("A2sClient: 壊れた SSE フレームは内容なしでログに出し、正常なイベントは届く", async () => {
+  const streamText =
+    "event: quake\ndata: { not json\n\n" +
+    'event: quake\ndata: {"foo":1}\n\n' +
+    "event: ready\ndata: {}\n\n" +
+    'event: quake\ndata: {"kind":"quake","key":"ok","updatedAt":"2026-11-28T01:00:00.000Z"}\n\n';
+  const fetchFn = (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/v1/stream")) {
+      return new Response(streamText, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    return jsonResponse({ events: [] });
+  }) as typeof fetch;
+
+  const received: string[] = [];
+  const logs: string[] = [];
+  const client = new A2sClient({
+    baseUrl: "http://a2s.local:8730",
+    token: "secret-token",
+    fetchFn,
+    log: (m) => logs.push(m),
+    onEvent: (event: A2sEventBase) => {
+      received.push(event.key);
+    },
+  });
+  client.start();
+  for (let i = 0; i < 50 && received.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  client.stop();
+  assert.deepEqual(received, ["ok"]);
+  // 🧪 壊れたフレームは2件あるが、ログは初回の1件だけ（間引き）。
+  // 内容（"not json"）はログに含めない
+  const brokenLogs = logs.filter((m) => m.includes("解釈できない SSE フレーム"));
+  assert.equal(brokenLogs.length, 1);
+  assert.ok(brokenLogs[0].includes("累計 1 件"));
+  assert.ok(!logs.some((m) => m.includes("not json")));
+});
+
+test("A2sClient: 壊れたフレームのログは100回ごとにも出る", async () => {
+  const streamText = "event: quake\ndata: ???\n\n".repeat(101) + "event: ready\ndata: {}\n\n";
+  const fetchFn = (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/v1/stream")) {
+      return new Response(streamText, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    return jsonResponse({ events: [] });
+  }) as typeof fetch;
+
+  const logs: string[] = [];
+  const client = new A2sClient({
+    baseUrl: "http://a2s.local:8730",
+    token: "secret-token",
+    fetchFn,
+    log: (m) => logs.push(m),
+  });
+  client.start();
+  for (let i = 0; i < 100 && !logs.some((m) => m.includes("累計 100 件")); i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  client.stop();
+  const brokenLogs = logs.filter((m) => m.includes("解釈できない SSE フレーム"));
+  assert.equal(brokenLogs.length, 2);
+  assert.ok(brokenLogs[0].includes("累計 1 件"));
+  assert.ok(brokenLogs[1].includes("累計 100 件"));
+});

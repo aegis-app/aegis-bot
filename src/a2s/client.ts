@@ -48,6 +48,8 @@ export class A2sClient {
   private connectedNow = false;
   // 🕐 最後に受け取ったイベントの updatedAt（REST 補完の since= に使う）
   private lastUpdatedAt: string | null = null;
+  // ⚠️ 解釈できなかったフレームの累計（ログの間引きに使う）
+  private brokenFrames = 0;
 
   constructor(opts: A2sClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -121,6 +123,15 @@ export class A2sClient {
     if (this.connectedNow === v) return;
     this.connectedNow = v;
     this.onConnectionChange?.(v);
+  }
+
+  // ⚠️ 解釈できないフレームは内容を出さずに数だけ数え、初回と
+  // 100 回ごとにログへ出す（黙って捨てると劣化に気づけないため）
+  private noteBrokenFrame(): void {
+    this.brokenFrames += 1;
+    if (this.brokenFrames === 1 || this.brokenFrames % 100 === 0) {
+      this.log(`解釈できない SSE フレームを破棄しました（累計 ${this.brokenFrames} 件）`);
+    }
   }
 
   private noteUpdatedAt(event: A2sEventBase): void {
@@ -200,9 +211,13 @@ export class A2sClient {
         try {
           event = JSON.parse(frame.data) as A2sEventBase;
         } catch {
+          this.noteBrokenFrame();
           continue;
         }
-        if (!event || typeof event.key !== "string" || typeof event.kind !== "string") continue;
+        if (!event || typeof event.key !== "string" || typeof event.kind !== "string") {
+          this.noteBrokenFrame();
+          continue;
+        }
         this.noteUpdatedAt(event);
         await this.onEvent?.(event, { replay });
       }
