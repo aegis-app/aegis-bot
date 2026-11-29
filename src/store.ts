@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { EVENT_KINDS, type A2sEventBase, type EventKind } from "./types.js";
+import { createLogger, type LogFn } from "./log.js";
 
 // 📦 購読ストア。チャンネル単位の購読を JSON ファイルで永続化する。
 // 種別ごとの通知 ON/OFF（notifyKinds）を最初から持ち、明示されていない
@@ -87,7 +88,11 @@ function normalizeSubscription(v: unknown): Subscription | null {
 export class SubscriptionStore {
   private subs = new Map<string, Subscription>();
 
-  constructor(private readonly filePath: string) {}
+  constructor(
+    private readonly filePath: string,
+    // 📝 破損時の退避は必ずログに残すため、既定でもロガーを持つ
+    private readonly log: LogFn = createLogger("store"),
+  ) {}
 
   get size(): number {
     return this.subs.size;
@@ -108,8 +113,17 @@ export class SubscriptionStore {
         if (sub) this.subs.set(sub.channelId, sub);
       }
     } catch {
-      // ⚠️ 壊れたファイルは空として扱い、上書き保存で復旧できるようにする
+      // ⚠️ 壊れたファイルは退避してから空で起動する（次回保存の
+      // 上書きで証拠を消さない。Aegis Bot 共通仕様 §5）。退避自体が
+      // 失敗した場合も含め、必ずログに残す
       this.subs.clear();
+      const aside = `${this.filePath}.corrupt-${new Date().toISOString()}`;
+      try {
+        renameSync(this.filePath, aside);
+        this.log(`購読ファイルが壊れていたため ${aside} へ退避し、空で起動しました`);
+      } catch {
+        this.log(`購読ファイルが壊れていますが退避に失敗しました。空で起動します: ${this.filePath}`);
+      }
     }
   }
 

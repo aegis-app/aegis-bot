@@ -2,7 +2,7 @@
 // 🧪 購読ストアと購読フィルタのテスト
 // ==========================================
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -64,6 +64,29 @@ test("購読ストア: 作成・永続化・再読み込み", () => {
     assert.equal(reloaded.get("c2")?.minScale, 30);
     assert.equal(reloaded.remove("c1"), true);
     assert.equal(reloaded.remove("c1"), false);
+    assert.equal(reloaded.size, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("購読ストア: 壊れたファイルは退避して空で起動し、必ずログに残る", () => {
+  const { dir, file } = tmpStoreFile();
+  try {
+    writeFileSync(file, "{ this is not json", "utf8");
+    const logs: string[] = [];
+    const store = new SubscriptionStore(file, (m) => logs.push(m));
+    store.load();
+    assert.equal(store.size, 0);
+    // 📦 元の場所からは退避され、.corrupt-<時刻> の退避ファイルが残る
+    assert.equal(existsSync(file), false);
+    const aside = readdirSync(dir).filter((n) => n.startsWith("subscriptions.json.corrupt-"));
+    assert.equal(aside.length, 1);
+    assert.ok(logs.some((m) => m.includes("退避")));
+    // 📦 退避後は通常どおり保存・再読み込みできる
+    store.upsert({ guildId: "g", channelId: "c" });
+    const reloaded = new SubscriptionStore(file);
+    reloaded.load();
     assert.equal(reloaded.size, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
