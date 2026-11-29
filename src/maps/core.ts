@@ -311,12 +311,6 @@ export interface PlacedPointLabel {
   text: string;
   // 📌 ラベルの矩形
   rect: LabelRect;
-  // 📌 引き出し線が必要か
-  leader: boolean;
-  // 📍 引き出し線の始点（x）
-  anchorX: number;
-  // 📍 引き出し線の始点（y）
-  anchorY: number;
   // 📌 震源ラベルかどうか
   isHypo: boolean;
 }
@@ -330,7 +324,10 @@ export function measureLabel(ctx: SKRSContext2D, text: string): { w: number; h: 
 }
 
 // 📌 ラベルの配置を計画する。
-// mode="plan": 近傍8方向→遠方8方向（52/80/112/152px）の順に探す。
+// mode="plan": 近傍8方向（マーカー半径+6px）→44px→72px の順に探す。
+//   全て塞がっていれば、試した候補の中で重なり面積が最小のものに置く。
+//   72px より遠くには置かない（引き出し線で遠方へ逃がす方式は
+//   Issue #10 で廃止した。線が読みにくく、対応関係も分かりにくいため）。
 // mode="choose": 上下左右の chooseLabelRect で探す。
 export function planPointLabels(
   ctx: SKRSContext2D,
@@ -346,7 +343,6 @@ export function planPointLabels(
     const { w, h } = measureLabel(ctx, job.text);
     const gap = job.r + 6;
     let rect: LabelRect | null = null;
-    let leader = false;
     if (mode === "choose") {
       rect = chooseLabelRect(job, w, h, regionW, regionH, blocked);
     } else {
@@ -356,27 +352,32 @@ export function planPointLabels(
         w,
         h,
       });
-      const free = (c: LabelRect): boolean =>
-        insideRect(c, regionW, regionH) && !blocked.some((b) => rectOverlapArea(c, b, 2) > 0);
-      for (let i = 0; i < 8 && !rect; i++) {
-        const c = at(gap, (i / 8) * Math.PI * 2);
-        if (free(c)) rect = c;
-      }
-      for (const dist of [52, 80, 112, 152]) {
+      // 📌 候補の重なり総面積（0 なら完全に空いている）
+      const overlapTotal = (c: LabelRect): number =>
+        blocked.reduce((sum, b) => sum + rectOverlapArea(c, b, 2), 0);
+      // 📌 空きが無い場合の予備: 重なりが最小だった候補（同点は先に試した方）
+      let best: LabelRect | null = null;
+      let bestOverlap = Number.POSITIVE_INFINITY;
+      for (const dist of [gap, 44, 72]) {
         if (rect) break;
         for (let i = 0; i < 8; i++) {
           const c = at(dist, (i / 8) * Math.PI * 2);
-          if (free(c)) {
+          if (!insideRect(c, regionW, regionH)) continue;
+          const overlap = overlapTotal(c);
+          if (overlap <= 0) {
             rect = c;
-            const centerDist = Math.hypot(c.x + w / 2 - job.x, c.y + h / 2 - job.y);
-            leader = centerDist > gap + 28;
             break;
+          }
+          if (overlap < bestOverlap) {
+            bestOverlap = overlap;
+            best = c;
           }
         }
       }
+      rect ??= best;
     }
     if (!rect) continue;
-    placed.push({ text: job.text, rect, leader, anchorX: job.x, anchorY: job.y, isHypo: job.isHypo ?? false });
+    placed.push({ text: job.text, rect, isHypo: job.isHypo ?? false });
     blocked.push(rect);
   }
   return placed;
@@ -520,14 +521,6 @@ export function dateValues(s: string): string[] {
 // 📝 ラベル矩形を描く（半透明の黒地＋白文字。震源は赤系）
 export function drawLabelRect(ctx: SKRSContext2D, label: PlacedPointLabel, ox: number, oy: number): void {
   const { rect } = label;
-  if (label.leader) {
-    ctx.strokeStyle = "rgba(255,255,255,0.7)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(ox + label.anchorX, oy + label.anchorY);
-    ctx.lineTo(ox + rect.x + rect.w / 2, oy + rect.y + rect.h / 2);
-    ctx.stroke();
-  }
   ctx.fillStyle = "rgba(4,10,16,0.78)";
   ctx.beginPath();
   ctx.roundRect(ox + rect.x, oy + rect.y, rect.w, rect.h);
