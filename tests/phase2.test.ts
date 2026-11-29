@@ -17,8 +17,9 @@ import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
 import { computeMapView, headerPanelRect, planPointLabels, projectInView, splitRemotePoints } from "../src/maps/core.js";
 import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
-import { eewAreaCount, eewMapPoints, eewPanelItems } from "../src/maps/eew-map.js";
-import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
+import { buildEewMapPng, eewAreaCount, eewMapPoints, eewPanelItems, eewRegionScales } from "../src/maps/eew-map.js";
+import { buildQuakeMapPng, quakeMapPoints, quakePanelItems, quakeRegionScales } from "../src/maps/quake-map.js";
+import { pointInPolygon, pointInRing, type RegionPolygons } from "../src/maps/region-fill.js";
 import { buildTsunamiMapPng, tsunamiPanelItems } from "../src/maps/tsunami-map.js";
 import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
 import type {
@@ -508,6 +509,98 @@ test("震度レポート図: PNG が生成できる", async () => {
   assert.equal(png[1], 0x50); // 📌 'P'
   assert.equal(png[2], 0x4e); // 📌 'N'
   assert.equal(png[3], 0x47); // 📌 'G'
+});
+
+// 🗺️ 区域ポリゴンの合成フィクスチャ（[経度, 緯度] の矩形リング）
+function squareRegion(lon0: number, lat0: number, lon1: number, lat1: number): [number, number][][][] {
+  return [[[[lon0, lat0], [lon1, lat0], [lon1, lat1], [lon0, lat1], [lon0, lat0]]]];
+}
+
+test("区域の点内判定: 内側・外側・穴の中を区別できる", () => {
+  const ring: [number, number][] = [[130, 30], [131, 30], [131, 31], [130, 31], [130, 30]];
+  assert.equal(pointInRing(130.5, 30.5, ring), true);
+  assert.equal(pointInRing(132, 30.5, ring), false);
+  assert.equal(pointInRing(130.5, 32, ring), false);
+  // 📌 穴つきポリゴン: 穴の中は外側、穴と外周の間は内側
+  const withHole: [number, number][][][] = [[
+    [[130, 30], [132, 30], [132, 32], [130, 32], [130, 30]],
+    [[130.5, 30.5], [131.5, 30.5], [131.5, 31.5], [130.5, 31.5], [130.5, 30.5]],
+  ]];
+  assert.equal(pointInPolygon(131, 31, withHole), false);
+  assert.equal(pointInPolygon(130.25, 31, withHole), true);
+  assert.equal(pointInPolygon(133, 31, withHole), false);
+  // 📌 複数ポリゴン: どちらかの内側なら内側
+  const two: [number, number][][][] = [...squareRegion(130, 30, 131, 31), ...squareRegion(135, 35, 136, 36)];
+  assert.equal(pointInPolygon(135.5, 35.5, two), true);
+  assert.equal(pointInPolygon(133, 33, two), false);
+});
+
+test("地震の区域塗り: 区域ごとに全観測点の最大震度を選ぶ", () => {
+  const index = buildStationCoordIndex(GUNMA_STATIONS);
+  // 📌 群馬県南西部を覆う矩形（富岡・藤岡・高崎・前橋の一部が入る）
+  const regions: RegionPolygons = {
+    "テスト地域A": { code: 1, pref: "群馬県", polygons: squareRegion(138.8, 36.2, 139.15, 36.45) },
+    "テスト地域B": { code: 2, pref: "群馬県", polygons: squareRegion(140.0, 37.0, 141.0, 38.0) },
+  };
+  const e = quake({
+    points: [
+      { name: "前橋市大手町", pref: "群馬県", scale: 30 },
+      { name: "高崎市高松町", pref: "群馬県", scale: 50 },
+      { name: "富岡市七日市", pref: "群馬県", scale: 40 },
+      { name: "桐生市元宿町", pref: "群馬県", scale: 45 },
+      { name: "未知の観測点", pref: "群馬県", scale: 70 },
+    ] as QuakeEvent["points"],
+  });
+  const scales = quakeRegionScales(e, index, regions);
+  // 📌 A には前橋(30)・高崎(50)・富岡(40)が入り最大は 50。桐生は A の外、
+  // 未知の観測点は座標を引けないため数えない。B には何も入らない
+  assert.deepEqual([...scales.entries()], [["テスト地域A", 50]]);
+});
+
+test("EEW の区域塗り: areaScales の名前で引き、フォールバックは震源地名から引く", () => {
+  const index = buildPrefStationIndex(KUMAMOTO_STATIONS, KUMAMOTO_PREFS);
+  const regions: RegionPolygons = {
+    "熊本県天草・芦北": { code: 1, pref: "熊本県", polygons: squareRegion(130.0, 32.0, 130.6, 32.7) },
+  };
+  // 📌 通常: areaScales の地域名がそのまま区域キーになる
+  const withAreas = eewForecast({
+    areaScales: [{ pref: "熊本県", name: "熊本県天草・芦北", scale: 25, scaleTo: null }],
+  });
+  const scales1 = eewRegionScales(withAreas, eewMapPoints(index, withAreas), regions);
+  assert.deepEqual([...scales1.entries()], [["熊本県天草・芦北", 25]]);
+  // 📌 フォールバック: 点の表示名は「熊本県天草・芦北地方」で、末尾の
+  // 「地方」を落とした形が区域キーに一致し、推定最大震度で塗る
+  const fallbackEvent = eewForecast();
+  const scales2 = eewRegionScales(fallbackEvent, eewMapPoints(index, fallbackEvent), regions);
+  assert.deepEqual([...scales2.entries()], [["熊本県天草・芦北", 30]]);
+  // 📌 区域キーが無ければ何も塗らない
+  const scales3 = eewRegionScales(fallbackEvent, eewMapPoints(index, fallbackEvent), {});
+  assert.equal(scales3.size, 0);
+});
+
+test("区域塗りつきレポート図: 地震・EEW とも PNG が生成できる", async () => {
+  const coordIndex = buildStationCoordIndex(GUNMA_STATIONS);
+  const q = quake({
+    prefScales: [{ pref: "群馬県", scale: 50 }],
+    points: GUNMA_STATIONS.map((s) => ({ name: s.addr, pref: "群馬県", scale: 50 })) as QuakeEvent["points"],
+  });
+  const qRegions: RegionPolygons = {
+    "テスト地域A": { code: 1, pref: "群馬県", polygons: squareRegion(138.8, 36.2, 139.15, 36.45) },
+  };
+  const qPng = await buildQuakeMapPng(q, coordIndex, {}, qRegions);
+  assert.ok(qPng);
+  assert.equal(qPng[0], 0x89);
+  // 📌 区域を渡さない従来呼び出しも変わらず生成できる
+  const qPngPlain = await buildQuakeMapPng(q, coordIndex);
+  assert.ok(qPngPlain);
+
+  const prefIndex = buildPrefStationIndex(KUMAMOTO_STATIONS, KUMAMOTO_PREFS);
+  const eRegions: RegionPolygons = {
+    "熊本県天草・芦北": { code: 1, pref: "熊本県", polygons: squareRegion(130.0, 32.0, 130.6, 32.7) },
+  };
+  const ePng = await buildEewMapPng(eewForecast(), prefIndex, {}, eRegions);
+  assert.ok(ePng);
+  assert.equal(ePng[0], 0x89);
 });
 
 test("津波レポート図: PNG が生成でき、解除では null", async () => {
