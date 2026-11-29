@@ -1,84 +1,136 @@
 // ==========================================
-// 🚨 緊急地震速報のレポートマップ
+// 📚 緊急地震速報レポート形式マップ（1280×720）
 // ==========================================
-// 📌 細分区域ごとの予想震度マーカー＋震源の × 印＋右パネル
-// （推定最大震度・推定規模・発生時刻・震源地・対象地域）。
-// 📍 区域の座標は震度観測点マスターから導出する
-// （eew-area-coords.ts）。
-// 🚨 取消の場合は地図を作らない。
-
+// 📌 旧 Bot（aegis-discord-bot）の eew-map.ts と同じ体裁・項目・
+// 表記で、座標解決の入力だけを A2S マスターデータの索引
+// （PrefStationIndex）に差し替えたもの。
+// - 対象地域は細分区域の代表座標に予想震度の丸マーカーを置く
+// - 震源は × 印（白の下地＋赤の本線）
+// - 取消報は描かない（null）。地域座標が無くても震源があれば描く
+// 📍 マーカーの重なり回避で座標データは改変しない。
+import { scaleLabel } from "../scale.js";
 import type { EewEvent } from "../types.js";
-import { depthLabel, scaleLabel, scaleRangeLabel } from "../scale.js";
-import { renderReportMap, type PanelItem, type PlottedPoint } from "./core.js";
-import { scaleColor, scaleRadius } from "./quake-map.js";
+import {
+  assembleReportMap,
+  dateValues,
+  isValidCoord,
+  scaleColor,
+  scaleRadius,
+  type MapPoint,
+  type ReportPanelItem,
+} from "./core.js";
 import { resolveEewAreaPoints, type PrefStationIndex } from "./eew-area-coords.js";
 
-// 📝 地図クレジット
-export const EEW_MAP_CREDIT = "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文";
+// 📍 震源座標の正規化（(0,0) は欠測として扱う）
+function eewHypo(e: EewEvent): { lat: number; lon: number } | null {
+  const { lat, lon } = e;
+  if (typeof lat !== "number" || typeof lon !== "number" || !isValidCoord(lat, lon)) return null;
+  if (lat === 0 && lon === 0) return null;
+  return { lat, lon };
+}
 
-// 📋 パネル項目の開始 Y 座標列
+// 📝 マーカー内の文字（「程度以上」は ↑ を付ける）
+export function eewMarkerLabel(scale: number, scaleToValue: number | null): string {
+  const label = scaleLabel(scale);
+  const openEnded = scaleToValue === 99;
+  return openEnded ? `${label}↑` : label;
+}
+
 const PANEL_YS = [24, 136, 196, 276, 380];
 
-// ------------------------------------------
-// 🚨 EEW マップを生成する
-// ------------------------------------------
-// 📌 取消、または座標を導出できた区域が無い場合は null
-export async function buildEewMap(event: EewEvent, index: PrefStationIndex): Promise<Buffer | null> {
-  if (event.cancel) return null;
-  const { points } = resolveEewAreaPoints(index, event.areaScales);
-  if (points.length === 0) return null;
-
-  const plotted: PlottedPoint[] = points.map((p) => ({
-    lat: p.lat,
-    lon: p.lon,
-    name: p.name,
-    color: scaleColor(p.scale),
-    radius: scaleRadius(p.scale),
-    rank: p.scale,
-    markerText: scaleRangeLabel(p.scale, p.scaleTo),
-  }));
-  const top = plotted[0];
-  if (top) top.textLabel = top.name;
-
-  const hypocenter =
-    event.lat !== null && event.lon !== null ? { lat: event.lat, lon: event.lon } : null;
-
-  const epicenterNotes: string[] = [`深さ ${depthLabel(event.depthKm)}`];
-  if (event.isAssumption) epicenterNotes.push("仮定震源要素");
-
-  const panelItems: PanelItem[] = [
-    { kind: "big", label: "推定最大震度", value: scaleLabel(event.estScale) },
+// 📋 EEW レポートのパネル項目
+export function eewPanelItems(e: EewEvent, areaCount: string | null): ReportPanelItem[] {
+  const hypoNotes: string[] = [];
+  if (e.depthKm !== null && e.depthKm !== undefined) {
+    hypoNotes.push(`深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}`);
+  }
+  if (e.isAssumption) hypoNotes.push("仮定震源要素");
+  const items: ReportPanelItem[] = [
     {
-      kind: "value",
+      label: "推定最大震度",
+      sub: "Est. Max Intensity",
+      values: [e.estScale > 0 ? scaleLabel(e.estScale) : "不明"],
+      kind: "big",
+    },
+    {
       label: "推定規模",
-      value: event.estMagnitude !== null ? `M${event.estMagnitude.toFixed(1)}` : "M―",
-    },
-    { kind: "date", label: "発生時刻", value: event.originTime },
-    {
-      kind: "epicenter",
-      label: "震源地",
-      value: event.hypocenter,
-      note: epicenterNotes.join(" / "),
-    },
-    {
+      sub: "Magnitude",
+      values: [e.estMagnitude !== null && e.estMagnitude !== undefined ? `M${e.estMagnitude.toFixed(1)}` : "M―"],
       kind: "value",
-      label: "対象地域",
-      value: `${points.length}地域`,
-      note: event.serial !== null ? `第${event.serial}報` : undefined,
+    },
+    { label: "発生時刻", sub: "Date", values: dateValues(e.originTime), kind: "date" },
+    {
+      label: "震源地",
+      sub: "Epicenter",
+      values: [e.hypocenter || "不明"],
+      kind: "epicenter",
+      note: hypoNotes.length > 0 ? hypoNotes.join(" / ") : undefined,
     },
   ];
+  if (areaCount !== null) {
+    items.push({
+      label: "対象地域",
+      sub: "Areas",
+      values: [areaCount],
+      kind: "value",
+      note: e.serial !== null && e.serial !== undefined ? `第${e.serial}報` : undefined,
+    });
+  }
+  return items;
+}
 
-  const anyOpenEnded = points.some((p) => p.openEnded);
-  return renderReportMap({
-    points: plotted,
-    hypocenter,
-    credit: EEW_MAP_CREDIT,
-    panelItems,
-    panelYs: PANEL_YS.slice(0, panelItems.length),
-    title: event.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）",
+// 📝 対象地域の件数表記（地域名の重複を除いた数。引けなければ
+// 都道府県数、それも無ければ null）
+export function eewAreaCount(e: EewEvent): string | null {
+  const names = new Set<string>();
+  for (const a of e.areaScales ?? []) {
+    if (a && typeof a.name === "string" && a.name !== "" && a.scale > 0) names.add(a.name);
+  }
+  if (names.size > 0) return `${names.size}地域`;
+  const prefs = new Set<string>();
+  for (const a of e.areaScales ?? []) {
+    if (a && typeof a.pref === "string" && a.pref !== "") prefs.add(a.pref);
+  }
+  if (prefs.size > 0) return `${prefs.size}都道府県`;
+  return null;
+}
+
+/**
+ * 🗾 緊急地震速報レポート形式マップの PNG を生成する。
+ * 取消報・（地域座標も震源も無い場合）は null。
+ */
+export async function buildEewMapPng(
+  e: EewEvent,
+  index: PrefStationIndex,
+  opts: { now?: Date } = {},
+): Promise<Buffer | null> {
+  if (e.cancel) return null;
+  const hypo = eewHypo(e);
+  const { points: areaPoints } = resolveEewAreaPoints(index, e);
+  if (areaPoints.length === 0 && !hypo) return null;
+  const points: MapPoint[] = areaPoints.map((p) => ({
+    name: p.name,
+    lat: p.lat,
+    lon: p.lon,
+    rank: p.scale,
+    radius: scaleRadius(p.scale),
+    color: scaleColor(p.scale),
+    markerLabel: eewMarkerLabel(p.scale, p.scaleTo),
+    darkLabel: p.scale === 40,
+  }));
+  const anyOpenEnded = areaPoints.some((p) => p.openEnded);
+  return assembleReportMap({
+    titleMain: e.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）",
+    titleSub: "Earthquake Early Warning",
     titleWidth: 348,
-    issueTime: event.time,
-    legend: anyOpenEnded ? "↑ … 程度以上（予想の下限のみ判明）" : undefined,
+    issueTime: e.time,
+    points,
+    hypo,
+    panelItems: eewPanelItems(e, eewAreaCount(e)),
+    panelYs: PANEL_YS,
+    credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
     labelMode: "choose",
+    legend: anyOpenEnded ? "↑ … 程度以上（予想の下限のみ判明）" : undefined,
+    now: opts.now,
   });
 }

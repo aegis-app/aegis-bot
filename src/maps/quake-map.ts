@@ -1,52 +1,92 @@
 // ==========================================
-// 🌍 地震情報のレポートマップ
+// 📚 地震レポート形式マップ（1280×720）
 // ==========================================
-// 📌 震度観測点の色付きマーカー＋震源の × 印＋右パネル
-// （最大震度・規模・発生時刻・震源地・津波）で構成する。
-// 📍 観測点の座標は震度観測点マスター（住所キー）から引く。
-
+// 📌 旧 Bot（aegis-discord-bot）の quake-map.ts と同じ体裁・
+// 項目・表記で、座標解決の入力だけを A2S マスターデータの
+// 索引（buildStationCoordIndex の出力）に差し替えたもの。
+// - 左に詳細地図、右に黒パネル、パネル下に全国概観図
+// - 各地の震度は「都道府県内の最大震度」の丸マーカー（震度ラベル入り）
+// - 震源は × 印（白の下地＋赤の本線）
+// - 遠方地域は左下へ差し込み図を分離（本土と混在する場合のみ）
+// 📍 マーカーの重なり回避で座標データは改変しない。
+import { scaleLabel } from "../scale.js";
 import type { QuakeEvent } from "../types.js";
-import { depthLabel, scaleLabel } from "../scale.js";
-import { renderReportMap, type PanelItem, type PlottedPoint } from "./core.js";
+import {
+  assembleReportMap,
+  isValidCoord,
+  scaleColor,
+  scaleRadius,
+  type MapPoint,
+  type ReportPanelItem,
+} from "./core.js";
+import { dateValues } from "./core.js";
 
-// ------------------------------------------
-// 🔢 震度ごとのマーカー色
-// ------------------------------------------
-export const SCALE_COLORS: Record<number, string> = {
-  10: "#9e9e9e",
-  20: "#1e88e5",
-  30: "#43a047",
-  40: "#fdd835",
-  45: "#fb8c00",
-  50: "#e53935",
-  55: "#c2185b",
-  60: "#8e24aa",
-  70: "#6a1b9a",
-};
+// 📍 震度観測点の座標索引（addr → 座標）
+export type StationCoordIndex = ReadonlyMap<string, { lat: number; lon: number }>;
 
-// 📌 震度コードの色。未定義の値は、以下で最も大きい定義済み震度の色
-export function scaleColor(scale: number): string {
-  const direct = SCALE_COLORS[scale];
-  if (direct) return direct;
-  const defined = Object.keys(SCALE_COLORS)
-    .map((k) => Number(k))
-    .filter((k) => k <= scale)
-    .sort((a, b) => b - a);
-  return SCALE_COLORS[defined[0] ?? 10];
+// 📌 震源座標の正規化（(0,0) は欠測として扱う）
+function quakeHypo(e: QuakeEvent): { lat: number; lon: number } | null {
+  const { lat, lon } = e;
+  if (typeof lat !== "number" || typeof lon !== "number" || !isValidCoord(lat, lon)) return null;
+  if (lat === 0 && lon === 0) return null;
+  return { lat, lon };
 }
 
-// 📌 震度コードのマーカー半径
-export function scaleRadius(scale: number): number {
-  if (scale >= 45) return 16;
-  if (scale >= 30) return 13;
-  return 11;
+export interface QuakeMapPoints {
+  // 📍 描く点群
+  points: MapPoint[];
+  // 📍 震源（×印）。無ければ null
+  hypo: { lat: number; lon: number } | null;
+  // 🔍 座標を解決できなかった観測点数
+  unresolved: number;
 }
 
-// 📝 地図クレジット
-export const QUAKE_MAP_CREDIT = "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文";
+/**
+ * 📌 地震イベントを地図の点群へ変換する。
+ * - 震度点は prefScales の「都道府県内の最大震度」で描く
+ * - 都道府県の座標は、その都道府県の観測点のうち最大震度と
+ *   一致する点（無ければ同県内の最大震度点）の座標を使う
+ */
+export function quakeMapPoints(e: QuakeEvent, index: StationCoordIndex): QuakeMapPoints {
+  const points: MapPoint[] = [];
+  let unresolved = 0;
+  const byPref = new Map<string, { name: string; lat: number; lon: number; scale: number }[]>();
+  for (const p of e.points ?? []) {
+    if (!p || p.scale <= 0) continue;
+    const coord = index.get(p.name);
+    if (!coord) {
+      unresolved++;
+      continue;
+    }
+    const list = byPref.get(p.pref) ?? [];
+    list.push({ name: p.name, lat: coord.lat, lon: coord.lon, scale: p.scale });
+    byPref.set(p.pref, list);
+  }
+  const prefScales = new Map<string, number>();
+  for (const ps of e.prefScales ?? []) {
+    if (ps && typeof ps.pref === "string") prefScales.set(ps.pref, ps.scale);
+  }
+  for (const [pref, stations] of byPref) {
+    const maxScale = Math.max(...stations.map((s) => s.scale));
+    const prefMax = prefScales.get(pref);
+    const target = prefMax !== undefined && stations.some((s) => s.scale === prefMax) ? prefMax : maxScale;
+    const rep = stations.find((s) => s.scale === target) ?? stations[0];
+    points.push({
+      name: pref,
+      lat: rep.lat,
+      lon: rep.lon,
+      rank: target,
+      radius: scaleRadius(target),
+      color: scaleColor(target),
+      markerLabel: scaleLabel(target),
+      darkLabel: target === 40,
+    });
+  }
+  return { points, hypo: quakeHypo(e), unresolved };
+}
 
-// 🌊 パネル表示用の津波の見通し。表示しない場合は null
-export function reportTsunamiText(tsunamiKind: string): string | null {
+// 📝 津波の文言（パネル用。無ければ null）
+export function reportTsunamiText(tsunamiKind: string | null | undefined): string | null {
   switch (tsunamiKind) {
     case "None":
       return "心配なし";
@@ -65,67 +105,66 @@ export function reportTsunamiText(tsunamiKind: string): string | null {
   }
 }
 
-// 📋 パネル項目の開始 Y 座標列
 const PANEL_YS = [24, 140, 200, 282, 392];
 
-// ------------------------------------------
-// 🌍 地震マップを生成する
-// ------------------------------------------
-// 📌 座標が引けた観測点が1つも無く震源座標も無い場合は null
-export async function buildQuakeMap(
-  event: QuakeEvent,
-  coordIndex: Map<string, { lat: number; lon: number }>,
-): Promise<Buffer | null> {
-  const points: PlottedPoint[] = [];
-  for (const p of event.points) {
-    const coord = coordIndex.get(p.name);
-    if (!coord) continue;
-    points.push({
-      lat: coord.lat,
-      lon: coord.lon,
-      name: p.name,
-      color: scaleColor(p.scale),
-      radius: scaleRadius(p.scale),
-      rank: p.scale,
-      markerText: scaleLabel(p.scale),
-    });
-  }
-  const hypocenter =
-    event.lat !== null && event.lon !== null ? { lat: event.lat, lon: event.lon } : null;
-  if (points.length === 0 && !hypocenter) return null;
-
-  // 📍 最も震度の大きい観測点に名前ラベルを付ける
-  const top = [...points].sort((a, b) => b.rank - a.rank)[0];
-  if (top) top.textLabel = top.name;
-
-  const panelItems: PanelItem[] = [
-    { kind: "big", label: "最大震度", value: scaleLabel(event.maxScale) },
+// 📋 地震レポートのパネル項目
+export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
+  const items: ReportPanelItem[] = [
     {
-      kind: "value",
-      label: "規模",
-      value: event.magnitude !== null ? `M${event.magnitude.toFixed(1)}` : "M―",
+      label: "最大震度",
+      sub: "Max Intensity",
+      values: [e.maxScale > 0 ? scaleLabel(e.maxScale) : "不明"],
+      kind: "big",
     },
-    { kind: "date", label: "発生時刻", value: event.time },
     {
-      kind: "epicenter",
+      label: "規模",
+      sub: "Magnitude",
+      values: [e.magnitude !== null && e.magnitude !== undefined ? `M${e.magnitude.toFixed(1)}` : "M―"],
+      kind: "value",
+    },
+    {
+      label: "発生時刻",
+      sub: "Date",
+      values: dateValues(e.foreign && e.originTime ? e.originTime : e.time),
+      kind: "date",
+    },
+    {
       label: "震源地",
-      value: event.hypocenter,
-      note: `深さ ${depthLabel(event.depthKm)}`,
+      sub: "Epicenter",
+      values: [e.hypocenter || "不明"],
+      kind: "epicenter",
+      note: e.depthKm !== null && e.depthKm !== undefined ? `深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}` : undefined,
     },
   ];
-  const tsunamiText = reportTsunamiText(event.tsunamiKind);
-  if (tsunamiText) {
-    panelItems.push({ kind: "value", label: "津波", value: tsunamiText });
+  const tsunamiText = reportTsunamiText(e.tsunamiKind);
+  if (tsunamiText !== null) {
+    items.push({ label: "津波", sub: "Tsunami", values: [tsunamiText], kind: "value" });
   }
+  return items;
+}
 
-  return renderReportMap({
-    points,
-    hypocenter,
-    credit: QUAKE_MAP_CREDIT,
-    panelItems,
-    panelYs: PANEL_YS.slice(0, panelItems.length),
-    title: "各地域の震度情報",
+/**
+ * 🗾 地震レポート形式マップの PNG を生成する。
+ * 震度点も震源も無い場合は null（描く意味がないため）。
+ */
+export async function buildQuakeMapPng(
+  e: QuakeEvent,
+  index: StationCoordIndex,
+  opts: { now?: Date } = {},
+): Promise<Buffer | null> {
+  const { points, hypo } = quakeMapPoints(e, index);
+  if (points.length === 0 && !hypo) return null;
+  return assembleReportMap({
+    titleMain: "各地域の震度情報",
+    titleSub: "Seismic Intensity Area Report",
     titleWidth: 288,
-    issueTime: event.announcedTime || event.time,
+    issueTime: e.announcedTime || e.time,
+    points,
+    hypo,
+    panelItems: quakePanelItems(e),
+    panelYs: PANEL_YS,
+    credit: "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    labelMode: "plan",
+    now: opts.now,
   });
 }

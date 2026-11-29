@@ -1,43 +1,136 @@
 // ==========================================
-// 🌊 津波情報のレポートマップ
+// 📚 津波レポート形式マップ（1280×720）
 // ==========================================
-// 📌 対象予報区のグレード色マーカー＋海岸線の下地＋右パネル
-// （区分・発表時刻・対象予報区・予想される高さ）で構成する。
-// 📍 予報区の座標は津波予報区マスターから引く。
-// 🌊 解除の場合は地図を作らない。
-
+// 📌 旧 Bot（aegis-discord-bot）の tsunami-map.ts と同じ体裁・
+// 項目・表記で、座標・海岸線の入力だけを A2S マスターデータ
+// （tsunami-zones / coastline）に差し替えたもの。
+// - 予報区の代表座標に区分色の丸マーカー（予想高さラベル入り）
+// - 海岸線データがあれば、対象予報区の海岸線を区分色で強調する
+// - 解除・座標解決ゼロ件は描かない（null）
+// 📍 マーカーの重なり回避で座標データは改変しない。
+import type { SKRSContext2D } from "@napi-rs/canvas";
 import type { TsunamiEvent } from "../types.js";
 import { tsunamiGradeLabel } from "../embeds/tsunami.js";
 import {
-  renderReportMap,
-  isSouthwest,
-  panelYsFor,
-  type PanelItem,
-  type PlottedPoint,
-  type RegionPlan,
+  assembleReportMap,
+  dateValues,
+  type ReportPanelItem,
 } from "./core.js";
-import type { SKRSContext2D } from "@napi-rs/canvas";
 import {
-  gradeRadius,
   resolveTsunamiAreaPoints,
   tsunamiGradeColor,
-  tsunamiGradeKanji,
-  type CoastSegment,
+  tsunamiGradeRank,
+  tsunamiMarkerLabel,
+  type CoastlineMaster,
+  type TsunamiAreaPoint,
+  type TsunamiZonesMaster,
 } from "./tsunami-zones.js";
 
-// 📝 地図クレジット
-export const TSUNAMI_MAP_CREDIT = "地図: 国土地理院 / 出典: 気象庁 津波情報｜A.A.S 編集電文";
+// 📌 区分のマーカー半径
+export function gradeRadius(grade: string): number {
+  const rank = tsunamiGradeRank(grade);
+  if (rank >= 3) return 17;
+  if (rank === 2) return 15;
+  if (rank === 1) return 13;
+  return 11;
+}
 
-// 📋 パネルの区分表示色
-export const GRADE_PANEL_COLORS: Record<string, string> = {
+// 📝 予想高さラベルの順位付け（代表ラベルの選定用）
+export function heightLabelRank(label: string | null | undefined): number {
+  if (!label) return -1;
+  if (label.includes("巨大")) return 1000;
+  const m = /(\d+(?:\.\d+)?)\s*m/.exec(label);
+  if (m) return Number.parseFloat(m[1]) + (label.includes("超") ? 0.5 : 0);
+  if (label.includes("高い")) return 500;
+  return 0;
+}
+
+/**
+ * 📝 代表となる予想高さラベル。情報全体の区分と一致する区域の
+ * ラベルを優先し、その中で最も高いものを返す。ラベルが全く
+ * 無ければ null。
+ */
+export function representativeHeightLabel(t: TsunamiEvent): string | null {
+  const areas = t.areas ?? [];
+  const sameGrade = areas.filter((a) => a.grade === t.grade && a.maxHeightLabel);
+  const pool = sameGrade.length > 0 ? sameGrade : areas.filter((a) => a.maxHeightLabel);
+  let best: string | null = null;
+  let bestRank = -1;
+  for (const a of pool) {
+    const rank = heightLabelRank(a.maxHeightLabel);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = a.maxHeightLabel ?? null;
+    }
+  }
+  return best;
+}
+
+const GRADE_PANEL_COLORS: Record<string, string> = {
   MajorWarning: "#ba68c8",
   Warning: "#ef5350",
   Watch: "#fdd835",
   Unknown: "#64b5f6",
 };
 
-// 📍 島嶼部とみなす南西諸島の予報区（これ以外が混ざる場合は
-// インセットのラベルを「九州南部・南西諸島」に切り替える）
+const PANEL_KIND_HEIGHTS: Record<ReportPanelItem["kind"], number> = {
+  grade: 96,
+  date: 80,
+  value: 68,
+  epicenter: 100,
+  big: 116,
+};
+
+// 📋 津波レポートのパネル項目
+export function tsunamiPanelItems(
+  t: TsunamiEvent,
+  plotted: { plottedCount: number },
+): ReportPanelItem[] {
+  const names = new Set<string>();
+  for (const a of t.areas ?? []) {
+    if (a && typeof a.name === "string" && a.name !== "") names.add(a.name);
+  }
+  const items: ReportPanelItem[] = [
+    {
+      label: "区分",
+      sub: "Grade",
+      values: [tsunamiGradeLabel(t.grade)],
+      kind: "grade",
+      color: GRADE_PANEL_COLORS[t.grade] ?? "#64b5f6",
+    },
+    { label: "発表時刻", sub: "Date", values: dateValues(t.time), kind: "date" },
+    {
+      label: "対象予報区",
+      sub: "Zones",
+      values: [`${names.size}区`],
+      kind: "value",
+      note: plotted.plottedCount < names.size ? `地図には${plotted.plottedCount}区を表示` : undefined,
+    },
+  ];
+  const height = representativeHeightLabel(t);
+  if (height !== null) {
+    items.push({
+      label: "予想される高さ",
+      sub: "Expected Height",
+      values: [height],
+      kind: "value",
+      note: "最も高い区分の地域",
+    });
+  }
+  return items;
+}
+
+// 📋 パネル項目の開始 Y 座標列（項目種別の高さから積み上げる）
+function panelYsFor(items: ReportPanelItem[]): number[] {
+  const ys: number[] = [];
+  let y = 24;
+  for (const item of items) {
+    ys.push(y);
+    y += PANEL_KIND_HEIGHTS[item.kind];
+  }
+  return ys;
+}
+
 const ISLAND_SOUTHWEST = new Set([
   "沖縄本島地方",
   "大東島地方",
@@ -46,134 +139,90 @@ const ISLAND_SOUTHWEST = new Set([
   "種子島・屋久島地方",
 ]);
 
-// 🔢 高さ表記の順位（代表値の選定用。巨大=1000 / 高い=500 /
-// 数値表記はその数値、「〜m超」は +0.5）
-export function heightLabelRank(label: string | null): number {
-  if (!label) return 0;
-  if (label.includes("巨大")) return 1000;
-  if (label.includes("高い")) return 500;
-  const m = /(\d+(?:\.\d+)?)\s*m/.exec(label);
-  if (m) return Number(m[1]) + (label.includes("超") ? 0.5 : 0);
-  return 0;
-}
-
-// 🌊 代表となる予想高さ（最も高いグレードの区域から選ぶ）
-export function representativeHeightLabel(event: TsunamiEvent): string {
-  const ranked = [...event.areas].sort((a, b) => {
-    const gradeDiff = gradeRankOf(b.grade) - gradeRankOf(a.grade);
-    if (gradeDiff !== 0) return gradeDiff;
-    return heightLabelRank(b.maxHeightLabel) - heightLabelRank(a.maxHeightLabel);
-  });
-  for (const a of ranked) {
-    if (a.maxHeightLabel) return a.maxHeightLabel;
+// 🌊 海岸線の強調描画（対象予報区のみ、区分色でなぞる）
+function underlayFor(
+  t: TsunamiEvent,
+  points: TsunamiAreaPoint[],
+  coastline: CoastlineMaster["zones"] | null,
+): (() => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void) | undefined {
+  if (!coastline) return undefined;
+  const gradeByName = new Map<string, string>();
+  for (const a of t.areas ?? []) {
+    if (a && typeof a.name === "string") gradeByName.set(a.name, a.grade);
   }
-  return "不明";
-}
-
-function gradeRankOf(grade: string): number {
-  switch (grade) {
-    case "MajorWarning":
-      return 3;
-    case "Warning":
-      return 2;
-    case "Watch":
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-// 📝 予報区名の正規化（末尾の「沿岸」を落とす）
-function normalizeZoneName(name: string): string {
-  return name.endsWith("沿岸") ? name.slice(0, -2) : name;
-}
-
-// ------------------------------------------
-// 🌊 津波マップを生成する
-// ------------------------------------------
-// 📌 解除、または座標を引けた予報区が無い場合は null
-export async function buildTsunamiMap(
-  event: TsunamiEvent,
-  zones: Map<string, { lat: number; lon: number }>,
-  coastline: CoastSegment[] | null,
-): Promise<Buffer | null> {
-  if (event.cancelled) return null;
-  const { points, unresolved } = resolveTsunamiAreaPoints(zones, event.areas);
-  if (points.length === 0) return null;
-
-  const plotted: PlottedPoint[] = points.map((p) => ({
-    lat: p.lat,
-    lon: p.lon,
-    name: p.name,
-    color: tsunamiGradeColor(p.grade),
-    radius: gradeRadius(p.rank),
-    rank: p.rank * 100 + heightLabelRank(p.maxHeightLabel),
-    markerText:
-      p.maxHeightLabel && p.maxHeightLabel.length <= 4 ? p.maxHeightLabel : tsunamiGradeKanji(p.grade),
-  }));
-  const top = plotted[0];
-  if (top) top.textLabel = top.name;
-
-  const panelItems: PanelItem[] = [
-    {
-      kind: "grade",
-      label: "区分",
-      value: tsunamiGradeLabel(event.grade),
-      color: GRADE_PANEL_COLORS[event.grade] ?? "#64b5f6",
-    },
-    { kind: "date", label: "発表時刻", value: event.time },
-    {
-      kind: "value",
-      label: "対象予報区",
-      value: `${event.areas.length}区`,
-      note: points.length < event.areas.length ? `地図には${points.length}区を表示` : undefined,
-    },
-    { kind: "value", label: "予想される高さ", value: representativeHeightLabel(event) },
-  ];
-
-  // 🏞️ 対象予報区の海岸線を、その区域のグレード色で下地に描く
-  const gradeByZone = new Map(points.map((p) => [normalizeZoneName(p.name), p.grade]));
-  const underlay = coastline
-    ? (ctx: SKRSContext2D, region: RegionPlan): void => {
-        ctx.save();
-        ctx.globalAlpha = 0.85;
-        ctx.lineWidth = 3;
-        for (const seg of coastline) {
-          const grade = gradeByZone.get(normalizeZoneName(seg.zone));
-          if (!grade) continue;
-          ctx.strokeStyle = tsunamiGradeColor(grade);
-          ctx.beginPath();
-          seg.points.forEach((pt, i) => {
-            const pos = region.view.project(pt);
-            const x = region.x + pos.x;
-            const y = region.y + pos.y;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          });
-          ctx.stroke();
-        }
-        ctx.restore();
+  const drawn = new Set<string>();
+  return () => (ctx, toPx) => {
+    for (const p of points) {
+      if (drawn.has(p.name)) continue;
+      drawn.add(p.name);
+      const lines =
+        coastline[p.name] ??
+        (p.name.endsWith("沿岸") ? coastline[p.name.slice(0, -"沿岸".length)] : undefined) ??
+        coastline[`${p.name}沿岸`];
+      if (!lines) continue;
+      ctx.strokeStyle = tsunamiGradeColor(gradeByName.get(p.name) ?? p.grade);
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 3;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const line of lines) {
+        line.forEach(([lon, lat], i) => {
+          const { x, y } = toPx(lat, lon);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
       }
-    : undefined;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  };
+}
 
-  // 📍 南西諸島インセットのラベル判定（島嶼部以外の区域が混ざる場合）
-  const swPoints = points.filter((p) => isSouthwest(p));
-  const southwestLabel =
-    swPoints.length > 0 && swPoints.some((p) => !ISLAND_SOUTHWEST.has(p.name))
-      ? "九州南部・南西諸島"
-      : undefined;
+/**
+ * 🌊 津波レポート形式マップの PNG を生成する。
+ * 解除・座標解決ゼロ件は null。
+ */
+export async function buildTsunamiMapPng(
+  t: TsunamiEvent,
+  zones: TsunamiZonesMaster["zones"],
+  coastline: CoastlineMaster["zones"] | null,
+  opts: { now?: Date } = {},
+): Promise<Buffer | null> {
+  if (t.cancelled) return null;
+  const { points } = resolveTsunamiAreaPoints(zones, t);
+  if (points.length === 0) return null;
+  const items = tsunamiPanelItems(t, { plottedCount: points.length });
 
-  return renderReportMap({
-    points: plotted,
-    credit: TSUNAMI_MAP_CREDIT,
-    panelItems,
-    panelYs: panelYsFor(panelItems),
-    title: tsunamiGradeLabel(event.grade),
+  // 📍 南西諸島インセットのラベル: 島嶼部だけなら既定、九州南部の
+  // 沿岸が混ざる場合は広い表記にする
+  const swPoints = points.filter((p) => p.lat < 31.5 && p.lon < 132.0);
+  let southwestLabel: string | undefined;
+  if (swPoints.length > 0 && !swPoints.every((p) => ISLAND_SOUTHWEST.has(p.name))) {
+    southwestLabel = "九州南部・南西諸島";
+  }
+
+  return assembleReportMap({
+    titleMain: `津波情報（${tsunamiGradeLabel(t.grade)}）`,
+    titleSub: "Tsunami Information",
     titleWidth: 348,
-    issueTime: event.time,
-    legend:
-      unresolved.length > 0 ? `地図に表示できなかった予報区: ${unresolved.join("、")}` : undefined,
+    issueTime: t.time,
+    points: points.map((p) => ({
+      name: p.name,
+      lat: p.lat,
+      lon: p.lon,
+      rank: tsunamiGradeRank(p.grade),
+      radius: gradeRadius(p.grade),
+      color: tsunamiGradeColor(p.grade),
+      markerLabel: tsunamiMarkerLabel(p),
+      darkLabel: p.grade === "Watch",
+    })),
+    hypo: null,
+    panelItems: items,
+    panelYs: panelYsFor(items),
+    credit: "地図: 国土地理院 / 出典: 気象庁 津波情報｜A.A.S 編集電文",
+    labelMode: "plan",
     southwestLabel,
-    underlay,
+    underlayFor: underlayFor(t, points, coastline),
+    now: opts.now,
   });
 }

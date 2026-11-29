@@ -19,98 +19,78 @@ import { FONT_FAMILY } from "../fonts.js";
 // ------------------------------------------
 // 🗾 寸法とレイアウト
 // ------------------------------------------
-// 📌 レポート画像の幅
-export const REPORT_W = 1280;
-// 📌 レポート画像の高さ
-export const REPORT_H = 720;
-// 📌 詳細地図の幅
+export const W = 1280;
+export const H = 720;
+export const MAP_X = 0;
+export const MAP_Y = 0;
 export const MAP_W = 960;
-// 📌 詳細地図の高さ
 export const MAP_H = 720;
-// 📌 右パネルの左端
-export const PANEL_X = 960;
-// 📌 右パネルの幅
-export const PANEL_W = 320;
-// 📌 パネルの背景色
-export const PANEL_BG = "#0b0f14";
-// 📌 アクセント色（パネル左端の帯など）
-export const ACCENT = "#f57c00";
-// 📌 概観図の左端
-export const OVERVIEW_X = PANEL_X + 16;
-// 📌 概観図の上端
-export const OVERVIEW_Y = 452;
-// 📌 概観図の幅
-export const OVERVIEW_W = PANEL_W - 32;
-// 📌 概観図の高さ
-export const OVERVIEW_H = 216;
-// 📌 日本全体の範囲（概観図の対象）
-export const JAPAN_EXTENT = { minLat: 24, maxLat: 46, minLon: 124, maxLon: 146.5 };
+export const PANEL_X = MAP_W;
+export const PANEL_W = W - MAP_W;
 
-// ------------------------------------------
-// 🌐 タイル取得の設定
-// ------------------------------------------
-const TILE_SIZE = 256;
-const TILE_URL_BASE = "https://cyberjapandata.gsi.go.jp/xyz/pale";
+export const INSET_W = 330;
+export const INSET_H = 250;
+export const INSET_MARGIN = 12;
+export const INSET_SNAP = 128;
+export const INSET_LABEL = "沖縄・奄美地方";
+export const INSET_LABEL_OGASAWARA = "小笠原・伊豆諸島";
+
+export const TILE_SIZE = 256;
+const TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/pale";
 const TILE_TIMEOUT_MS = 4000;
 const TILE_USER_AGENT = "aegis-bot/0.2 (+https://github.com/aegis-app/aegis-bot)";
+export const MAX_TILES_PER_REGION = 24;
 const SEA_COLOR = "#bed2ff";
 const FALLBACK_BG = "#0d2138";
 const GRID_COLOR = "#26436b";
-// 📌 1地域あたりのタイル上限（超えたらズームを下げる）
-const MAX_TILES_PER_REGION = 24;
-// 📌 ズームを下げて再試行する回数
 const TILE_ZOOM_FALLBACK_STEPS = 2;
-const ZOOM_MIN = 5;
-const ZOOM_MAX = 9;
+export const MIN_ZOOM = 5;
+export const MAX_ZOOM = 9;
+
+const JAPAN_EXTENT = { latMin: 24.0, latMax: 46.0, lonMin: 124.0, lonMax: 146.5 };
+const OVERVIEW_ZOOM = 4;
+export const OVERVIEW_X = PANEL_X + 16;
+export const OVERVIEW_Y = 452;
+export const OVERVIEW_W = PANEL_W - 32;
+export const OVERVIEW_H = 216;
+
+export const FONT = `"${FONT_FAMILY}", sans-serif`;
+export const ACCENT = "#f57c00";
+export const PANEL_BG = "#0b0f14";
+const PANEL_SUB_COLOR = "#9fb4c8";
 
 // ------------------------------------------
-// 📍 差し込み図（インセット）の設定
+// 🔢 震度の色とマーカー半径
 // ------------------------------------------
-const INSET_W = 330;
-const INSET_H = 250;
-const INSET_MARGIN = 12;
-// 📌 南西諸島とみなす境界（緯度・経度）
-const SOUTHWEST = { maxLat: 31.5, maxLon: 132.0 };
-// 📌 小笠原・伊豆諸島とみなす境界（緯度・経度）
-const OGASAWARA = { maxLat: 33.5, minLon: 139.5 };
-const INSET_LABEL_SOUTHWEST = "沖縄・奄美地方";
-const INSET_LABEL_OGASAWARA = "小笠原・伊豆諸島";
+export const SCALE_COLORS: Record<number, string> = {
+  10: "#9e9e9e",
+  20: "#1e88e5",
+  30: "#43a047",
+  40: "#fdd835",
+  45: "#fb8c00",
+  50: "#e53935",
+  55: "#c2185b",
+  60: "#8e24aa",
+  70: "#6a1b9a",
+};
 
-// ------------------------------------------
-// 📍 座標とビューの型
-// ------------------------------------------
-export interface LatLon {
-  // 📍 緯度
-  lat: number;
-  // 📍 経度
-  lon: number;
+const SCALE_ORDER = [10, 20, 30, 40, 45, 50, 55, 60, 70];
+
+// 📌 震度コードの色。未定義の値は、以下で最も大きい定義済み震度の色
+export function scaleColor(scale: number): string {
+  if (SCALE_COLORS[scale]) return SCALE_COLORS[scale];
+  let best = 10;
+  for (const s of SCALE_ORDER) {
+    if (s <= scale) best = s;
+  }
+  return SCALE_COLORS[best];
 }
 
-export interface ViewBounds {
-  // 📍 南端の緯度
-  minLat: number;
-  // 📍 北端の緯度
-  maxLat: number;
-  // 📍 西端の経度
-  minLon: number;
-  // 📍 東端の経度
-  maxLon: number;
-}
-
-// 📍 描画対象の点（マーカー）
-export interface PlottedPoint extends LatLon {
-  // 📍 点の名称（ラベル用）
-  name: string;
-  // 📌 マーカーの塗り色
-  color: string;
-  // 📌 マーカーの半径（px）
-  radius: number;
-  // 📌 優先度（大きいほど後に描き、ラベルを取りやすい）
-  rank: number;
-  // 📝 マーカー内に描く短い文字列（任意）
-  markerText?: string;
-  // 📝 横に描くテキストラベル（任意。最上位の点に付ける想定）
-  textLabel?: string;
+// 📌 震度コードのマーカー半径
+export function scaleRadius(scale: number): number {
+  if (scale >= 45) return 16;
+  if (scale >= 30) return 13;
+  return 11;
 }
 
 // ------------------------------------------
@@ -121,8 +101,9 @@ export function lonToWorldX(lon: number, zoom: number): number {
 }
 
 export function latToWorldY(lat: number, zoom: number): number {
-  const sin = Math.sin((lat * Math.PI) / 180);
-  return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * TILE_SIZE * 2 ** zoom;
+  const clamped = Math.max(-85.0511, Math.min(85.0511, lat));
+  const rad = (clamped * Math.PI) / 180;
+  return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * TILE_SIZE * 2 ** zoom;
 }
 
 export function worldXToLon(x: number, zoom: number): number {
@@ -134,96 +115,267 @@ export function worldYToLat(y: number, zoom: number): number {
   return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 
-// ------------------------------------------
-// 🗾 地図ビュー（中心＋ズーム＋描画サイズ）
-// ------------------------------------------
-export class MapView {
-  constructor(
-    // 📍 中心座標
-    readonly center: LatLon,
-    // 🔢 ズームレベル
-    readonly zoom: number,
-    // 📌 描画幅（px）
-    readonly width: number,
-    // 📌 描画高さ（px）
-    readonly height: number,
-  ) {}
-
-  // 📍 座標をビュー内のピクセル位置へ変換する
-  project(p: LatLon): { x: number; y: number } {
-    const cx = lonToWorldX(this.center.lon, this.zoom);
-    const cy = latToWorldY(this.center.lat, this.zoom);
-    return {
-      x: lonToWorldX(p.lon, this.zoom) - cx + this.width / 2,
-      y: latToWorldY(p.lat, this.zoom) - cy + this.height / 2,
-    };
-  }
-
-  // 📍 ビューがカバーする地理範囲
-  get bounds(): ViewBounds {
-    const cx = lonToWorldX(this.center.lon, this.zoom);
-    const cy = latToWorldY(this.center.lat, this.zoom);
-    return {
-      minLon: worldXToLon(cx - this.width / 2, this.zoom),
-      maxLon: worldXToLon(cx + this.width / 2, this.zoom),
-      minLat: worldYToLat(cy + this.height / 2, this.zoom),
-      maxLat: worldYToLat(cy - this.height / 2, this.zoom),
-    };
-  }
-
-  // 🔢 ズームだけを変えたビューを返す
-  withZoom(zoom: number): MapView {
-    return new MapView(this.center, zoom, this.width, this.height);
-  }
+export function isValidCoord(lat: unknown, lon: unknown): boolean {
+  return (
+    typeof lat === "number" &&
+    typeof lon === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  );
 }
 
-// 📍 点群が収まるビューを計算する（点が無ければ日本全体）
-export function computeView(
-  points: LatLon[],
-  width: number,
-  height: number,
-  opts: { minZoom?: number; maxZoom?: number; padding?: number } = {},
+// ------------------------------------------
+// 📍 表示範囲とズームの決定
+// ------------------------------------------
+export interface MapView {
+  // 📌 ズームレベル
+  zoom: number;
+  // 📍 ビューの左端（ワールド座標 px）
+  left: number;
+  // 📍 ビューの上端（ワールド座標 px）
+  top: number;
+}
+
+const VIEW_MARGIN = 22;
+const MIN_LAT_SPAN = 0.8;
+const MIN_LON_SPAN = 1.0;
+
+/**
+ * 📌 全点がスナップ後のビューポート内にマージンつきで収まる最大
+ * ズームと原点を返す（旧 Bot の computeMapView と同じ規則。
+ * スナップ後の実ビューポートで収容を検証し、全点の描画を保証する）。
+ */
+export function computeMapView(
+  coords: { lat: number; lon: number }[],
+  vpW: number = MAP_W,
+  vpH: number = MAP_H,
+  snap: number = TILE_SIZE,
+  allowFreeOrigin: boolean = false,
+  maxZoom: number = MAX_ZOOM,
+  minSpan?: { lat: number; lon: number },
 ): MapView {
-  const minZoom = opts.minZoom ?? ZOOM_MIN;
-  const maxZoom = opts.maxZoom ?? ZOOM_MAX;
-  const padding = opts.padding ?? 0.3;
-  let minLat: number, maxLat: number, minLon: number, maxLon: number;
-  if (points.length === 0) {
-    ({ minLat, maxLat, minLon, maxLon } = JAPAN_EXTENT);
-  } else {
-    minLat = Math.min(...points.map((p) => p.lat));
-    maxLat = Math.max(...points.map((p) => p.lat));
-    minLon = Math.min(...points.map((p) => p.lon));
-    maxLon = Math.max(...points.map((p) => p.lon));
-    // 📌 1点だけ・同緯度経度のときは最小の広がりを持たせる
-    if (maxLat - minLat < 1.0) {
-      const c = (maxLat + minLat) / 2;
-      minLat = c - 0.5;
-      maxLat = c + 0.5;
-    }
-    if (maxLon - minLon < 1.0) {
-      const c = (maxLon + minLon) / 2;
-      minLon = c - 0.5;
-      maxLon = c + 0.5;
-    }
-    const latPad = (maxLat - minLat) * padding;
-    const lonPad = (maxLon - minLon) * padding;
-    minLat -= latPad;
-    maxLat += latPad;
-    minLon -= lonPad;
-    maxLon += lonPad;
+  const minLatSpan = minSpan?.lat ?? MIN_LAT_SPAN;
+  const minLonSpan = minSpan?.lon ?? MIN_LON_SPAN;
+  const pts = coords.length > 0 ? coords : [
+    { lat: JAPAN_EXTENT.latMin, lon: JAPAN_EXTENT.lonMin },
+    { lat: JAPAN_EXTENT.latMax, lon: JAPAN_EXTENT.lonMax },
+  ];
+  const lats = pts.map((c) => c.lat);
+  const lons = pts.map((c) => c.lon);
+  let latMin = Math.min(...lats);
+  let latMax = Math.max(...lats);
+  let lonMin = Math.min(...lons);
+  let lonMax = Math.max(...lons);
+  if (latMax - latMin < minLatSpan) {
+    const c = (latMin + latMax) / 2;
+    latMin = c - minLatSpan / 2;
+    latMax = c + minLatSpan / 2;
   }
-  const center = { lat: (minLat + maxLat) / 2, lon: (minLon + maxLon) / 2 };
-  let zoom = minZoom;
-  for (let z = maxZoom; z >= minZoom; z--) {
-    const dx = lonToWorldX(maxLon, z) - lonToWorldX(minLon, z);
-    const dy = latToWorldY(minLat, z) - latToWorldY(maxLat, z);
-    if (dx <= width && dy <= height) {
-      zoom = z;
-      break;
-    }
+  if (lonMax - lonMin < minLonSpan) {
+    const c = (lonMin + lonMax) / 2;
+    lonMin = c - minLonSpan / 2;
+    lonMax = c + minLonSpan / 2;
   }
-  return new MapView(center, zoom, width, height);
+  const makeView = (zoom: number): MapView => {
+    const cx = (lonToWorldX(lonMin, zoom) + lonToWorldX(lonMax, zoom)) / 2;
+    const cy = (latToWorldY(latMin, zoom) + latToWorldY(latMax, zoom)) / 2;
+    let left = cx - vpW / 2;
+    let top = cy - vpH / 2;
+    if (!allowFreeOrigin && snap > 0) {
+      left = Math.floor(left / snap) * snap;
+      top = Math.floor(top / snap) * snap;
+    }
+    return { zoom, left, top };
+  };
+  const fits = (view: MapView): boolean =>
+    pts.every((c) => {
+      const x = lonToWorldX(c.lon, view.zoom) - view.left;
+      const y = latToWorldY(c.lat, view.zoom) - view.top;
+      return x >= VIEW_MARGIN && y >= VIEW_MARGIN && x <= vpW - VIEW_MARGIN && y <= vpH - VIEW_MARGIN;
+    });
+  for (let z = maxZoom; z >= MIN_ZOOM; z--) {
+    const view = makeView(z);
+    if (fits(view)) return view;
+  }
+  return makeView(MIN_ZOOM);
+}
+
+// 📍 ビューに対する射影（ビューポート内のピクセル座標）
+export function projectInView(view: MapView, lat: number, lon: number): { x: number; y: number } {
+  return {
+    x: lonToWorldX(lon, view.zoom) - view.left,
+    y: latToWorldY(lat, view.zoom) - view.top,
+  };
+}
+
+// ------------------------------------------
+// 📍 遠方地域の振り分け
+// ------------------------------------------
+const SW_LAT_MAX = 31.5;
+const SW_LON_MAX = 132.0;
+const OG_LAT_MAX = 33.5;
+const OG_LON_MIN = 139.5;
+
+export type RemoteRegionId = "southwest" | "ogasawara";
+
+export function remoteRegionOf(lat: number, lon: number): RemoteRegionId | null {
+  if (lat < SW_LAT_MAX && lon < SW_LON_MAX) return "southwest";
+  if (lat < OG_LAT_MAX && lon >= OG_LON_MIN) return "ogasawara";
+  return null;
+}
+
+export function splitRemotePoints<T extends { lat: number; lon: number }>(
+  points: T[],
+): { main: T[]; southwest: T[]; ogasawara: T[] } {
+  const main: T[] = [];
+  const southwest: T[] = [];
+  const ogasawara: T[] = [];
+  for (const p of points) {
+    const region = remoteRegionOf(p.lat, p.lon);
+    if (region === "southwest") southwest.push(p);
+    else if (region === "ogasawara") ogasawara.push(p);
+    else main.push(p);
+  }
+  return { main, southwest, ogasawara };
+}
+
+// ------------------------------------------
+// 📝 テキストラベルの配置計画
+// ------------------------------------------
+export interface LabelRect {
+  // 📌 左
+  x: number;
+  // 📌 上
+  y: number;
+  // 📌 幅
+  w: number;
+  // 📌 高さ
+  h: number;
+}
+
+function rectOverlapArea(a: LabelRect, b: LabelRect, pad: number): number {
+  const ox = Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x - pad, b.x - pad);
+  const oy = Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y - pad, b.y - pad);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+function insideRect(r: LabelRect, w: number, h: number): boolean {
+  return r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h;
+}
+
+// 📌 choose モードの候補（上→下→右→左）
+export function chooseLabelRect(
+  marker: { x: number; y: number; r: number },
+  w: number,
+  h: number,
+  regionW: number,
+  regionH: number,
+  blocked: LabelRect[],
+): LabelRect | null {
+  const gap = marker.r + 6;
+  const candidates: LabelRect[] = [
+    { x: marker.x - w / 2, y: marker.y - gap - h, w, h },
+    { x: marker.x - w / 2, y: marker.y + gap, w, h },
+    { x: marker.x + gap, y: marker.y - h / 2, w, h },
+    { x: marker.x - gap - w, y: marker.y - h / 2, w, h },
+  ];
+  for (const c of candidates) {
+    if (insideRect(c, regionW, regionH) && !blocked.some((b) => rectOverlapArea(c, b, 2) > 0)) return c;
+  }
+  return null;
+}
+
+export interface PointLabelJob {
+  // 📍 マーカーの位置（x）
+  x: number;
+  // 📍 マーカーの位置（y）
+  y: number;
+  // 📌 マーカーの半径
+  r: number;
+  // 📝 ラベル文字列
+  text: string;
+  // 📌 震源ラベルかどうか（色を変える）
+  isHypo?: boolean;
+}
+
+export interface PlacedPointLabel {
+  // 📝 ラベル文字列
+  text: string;
+  // 📌 ラベルの矩形
+  rect: LabelRect;
+  // 📌 引き出し線が必要か
+  leader: boolean;
+  // 📍 引き出し線の始点（x）
+  anchorX: number;
+  // 📍 引き出し線の始点（y）
+  anchorY: number;
+  // 📌 震源ラベルかどうか
+  isHypo: boolean;
+}
+
+const LABEL_FONT = `bold 15px ${FONT}`;
+
+// 📏 ラベルの寸法を測る
+export function measureLabel(ctx: SKRSContext2D, text: string): { w: number; h: number } {
+  ctx.font = LABEL_FONT;
+  return { w: Math.ceil(ctx.measureText(text).width) + 14, h: 24 };
+}
+
+// 📌 ラベルの配置を計画する。
+// mode="plan": 近傍8方向→遠方8方向（52/80/112/152px）の順に探す。
+// mode="choose": 上下左右の chooseLabelRect で探す。
+export function planPointLabels(
+  ctx: SKRSContext2D,
+  jobs: PointLabelJob[],
+  regionW: number,
+  regionH: number,
+  hardRects: LabelRect[],
+  mode: "plan" | "choose" = "plan",
+): PlacedPointLabel[] {
+  const placed: PlacedPointLabel[] = [];
+  const blocked: LabelRect[] = [...hardRects];
+  for (const job of jobs) {
+    const { w, h } = measureLabel(ctx, job.text);
+    const gap = job.r + 6;
+    let rect: LabelRect | null = null;
+    let leader = false;
+    if (mode === "choose") {
+      rect = chooseLabelRect(job, w, h, regionW, regionH, blocked);
+    } else {
+      const at = (dist: number, ang: number): LabelRect => ({
+        x: job.x + Math.cos(ang) * dist - w / 2,
+        y: job.y + Math.sin(ang) * dist - h / 2,
+        w,
+        h,
+      });
+      const free = (c: LabelRect): boolean =>
+        insideRect(c, regionW, regionH) && !blocked.some((b) => rectOverlapArea(c, b, 2) > 0);
+      for (let i = 0; i < 8 && !rect; i++) {
+        const c = at(gap, (i / 8) * Math.PI * 2);
+        if (free(c)) rect = c;
+      }
+      for (const dist of [52, 80, 112, 152]) {
+        if (rect) break;
+        for (let i = 0; i < 8; i++) {
+          const c = at(dist, (i / 8) * Math.PI * 2);
+          if (free(c)) {
+            rect = c;
+            const centerDist = Math.hypot(c.x + w / 2 - job.x, c.y + h / 2 - job.y);
+            leader = centerDist > gap + 28;
+            break;
+          }
+        }
+      }
+    }
+    if (!rect) continue;
+    placed.push({ text: job.text, rect, leader, anchorX: job.x, anchorY: job.y, isHypo: job.isHypo ?? false });
+    blocked.push(rect);
+  }
+  return placed;
 }
 
 // ------------------------------------------
@@ -231,13 +383,13 @@ export function computeView(
 // ------------------------------------------
 const tileCache = new Map<string, Promise<Image | null>>();
 
-function fetchTile(z: number, x: number, y: number): Promise<Image | null> {
-  const key = `${z}/${x}/${y}`;
+async function fetchTile(zoom: number, tx: number, ty: number): Promise<Image | null> {
+  const key = `${zoom}/${tx}/${ty}`;
   const cached = tileCache.get(key);
   if (cached) return cached;
   const promise = (async (): Promise<Image | null> => {
     try {
-      const res = await fetch(`${TILE_URL_BASE}/${z}/${x}/${y}.png`, {
+      const res = await fetch(`${TILE_URL}/${zoom}/${tx}/${ty}.png`, {
         headers: { "User-Agent": TILE_USER_AGENT },
         signal: AbortSignal.timeout(TILE_TIMEOUT_MS),
       });
@@ -252,172 +404,254 @@ function fetchTile(z: number, x: number, y: number): Promise<Image | null> {
   return promise;
 }
 
-// 📌 ビューのタイル範囲を数える
-function tileRangeOf(view: MapView): { x0: number; x1: number; y0: number; y1: number; count: number } {
-  const cx = lonToWorldX(view.center.lon, view.zoom);
-  const cy = latToWorldY(view.center.lat, view.zoom);
-  const x0 = Math.floor((cx - view.width / 2) / TILE_SIZE);
-  const x1 = Math.floor((cx + view.width / 2) / TILE_SIZE);
-  const y0 = Math.floor((cy - view.height / 2) / TILE_SIZE);
-  const y1 = Math.floor((cy + view.height / 2) / TILE_SIZE);
-  return { x0, x1, y0, y1, count: (x1 - x0 + 1) * (y1 - y0 + 1) };
-}
-
-// 📌 タイル枚数が上限を超える場合はズームを下げたビューを返す
-function viewWithTileBudget(view: MapView): MapView {
-  let current = view;
-  for (let step = 0; step <= TILE_ZOOM_FALLBACK_STEPS; step++) {
-    if (tileRangeOf(current).count <= MAX_TILES_PER_REGION) return current;
-    if (current.zoom <= ZOOM_MIN) return current;
-    current = current.withZoom(current.zoom - 1);
-  }
-  return current;
-}
-
-// ------------------------------------------
-// 🗾 地図の下地（タイル or フォールバック）を描く
-// ------------------------------------------
-async function drawBase(ctx: SKRSContext2D, view: MapView, ox: number, oy: number): Promise<void> {
-  const v = viewWithTileBudget(view);
-  const range = tileRangeOf(v);
-  const jobs: Promise<{ img: Image | null; tx: number; ty: number }>[] = [];
-  const maxTile = 2 ** v.zoom - 1;
-  for (let tx = range.x0; tx <= range.x1; tx++) {
-    for (let ty = range.y0; ty <= range.y1; ty++) {
+function tileJobsForView(view: MapView, w: number, h: number): { tx: number; ty: number }[] {
+  const jobs: { tx: number; ty: number }[] = [];
+  const x0 = Math.floor(view.left / TILE_SIZE);
+  const x1 = Math.floor((view.left + w) / TILE_SIZE);
+  const y0 = Math.floor(view.top / TILE_SIZE);
+  const y1 = Math.floor((view.top + h) / TILE_SIZE);
+  const maxTile = 2 ** view.zoom - 1;
+  for (let tx = x0; tx <= x1; tx++) {
+    for (let ty = y0; ty <= y1; ty++) {
       if (tx < 0 || ty < 0 || tx > maxTile || ty > maxTile) continue;
-      jobs.push(fetchTile(v.zoom, tx, ty).then((img) => ({ img, tx, ty })));
+      jobs.push({ tx, ty });
     }
   }
-  const tiles = await Promise.all(jobs);
+  return jobs;
+}
+
+// 🗾 地図の下地（タイル or フォールバック）を描く
+async function drawBase(ctx: SKRSContext2D, view0: MapView, ox: number, oy: number, w: number, h: number): Promise<void> {
+  let view = view0;
+  let jobs = tileJobsForView(view, w, h);
+  for (let step = 0; step < TILE_ZOOM_FALLBACK_STEPS && jobs.length > MAX_TILES_PER_REGION && view.zoom > MIN_ZOOM; step++) {
+    view = { zoom: view.zoom - 1, left: view.left / 2, top: view.top / 2 };
+    jobs = tileJobsForView(view, w, h);
+  }
+  const tiles = await Promise.all(
+    jobs.map(async (j) => ({ ...j, img: await fetchTile(view.zoom, j.tx, j.ty) })),
+  );
   const loaded = tiles.filter((t) => t.img !== null);
   if (loaded.length === 0) {
-    drawFallbackBase(ctx, v, ox, oy);
+    drawFallbackBase(ctx, view, ox, oy, w, h);
     return;
   }
   ctx.fillStyle = SEA_COLOR;
-  ctx.fillRect(ox, oy, v.width, v.height);
-  const cx = lonToWorldX(v.center.lon, v.zoom);
-  const cy = latToWorldY(v.center.lat, v.zoom);
+  ctx.fillRect(ox, oy, w, h);
   for (const t of loaded) {
-    const dx = ox + t.tx * TILE_SIZE - (cx - v.width / 2);
-    const dy = oy + t.ty * TILE_SIZE - (cy - v.height / 2);
+    const dx = ox + t.tx * TILE_SIZE - view.left;
+    const dy = oy + t.ty * TILE_SIZE - view.top;
     ctx.drawImage(t.img as Image, dx, dy);
   }
 }
 
 // 📌 タイルが1枚も取れない場合の背景（濃紺＋緯線経線）
-function drawFallbackBase(ctx: SKRSContext2D, view: MapView, ox: number, oy: number): void {
+function drawFallbackBase(ctx: SKRSContext2D, view: MapView, ox: number, oy: number, w: number, h: number): void {
   ctx.fillStyle = FALLBACK_BG;
-  ctx.fillRect(ox, oy, view.width, view.height);
-  const b = view.bounds;
+  ctx.fillRect(ox, oy, w, h);
+  const minLon = worldXToLon(view.left, view.zoom);
+  const maxLon = worldXToLon(view.left + w, view.zoom);
+  const maxLat = worldYToLat(view.top, view.zoom);
+  const minLat = worldYToLat(view.top + h, view.zoom);
   ctx.strokeStyle = GRID_COLOR;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let lon = Math.ceil(b.minLon); lon <= Math.floor(b.maxLon); lon++) {
-    const { x } = view.project({ lat: b.minLat, lon });
+  for (let lon = Math.ceil(minLon); lon <= Math.floor(maxLon); lon++) {
+    const { x } = projectInView(view, minLat, lon);
     ctx.moveTo(ox + x, oy);
-    ctx.lineTo(ox + x, oy + view.height);
+    ctx.lineTo(ox + x, oy + h);
   }
-  for (let lat = Math.ceil(b.minLat); lat <= Math.floor(b.maxLat); lat++) {
-    const { y } = view.project({ lat, lon: b.minLon });
+  for (let lat = Math.ceil(minLat); lat <= Math.floor(maxLat); lat++) {
+    const { y } = projectInView(view, lat, minLon);
     ctx.moveTo(ox, oy + y);
-    ctx.lineTo(ox + view.width, oy + y);
+    ctx.lineTo(ox + w, oy + y);
   }
   ctx.stroke();
 }
 
 // ------------------------------------------
-// 📍 地域の分割（メイン＋差し込み図）
+// 📍 描画点とパネル項目
 // ------------------------------------------
-export interface RegionPlan {
-  // 📌 描画位置（左）
+export interface MapPoint {
+  // 📝 点の名称
+  name: string;
+  // 📍 緯度
+  lat: number;
+  // 📍 経度
+  lon: number;
+  // 📌 優先度（大きいほど後に描き、ラベルを取りやすい）
+  rank: number;
+  // 📌 マーカーの半径（px）
+  radius: number;
+  // 📌 マーカーの塗り色
+  color: string;
+  // 📝 マーカー内に描く文字列
+  markerLabel: string;
+  // 📌 マーカー内文字を暗色にするか（明るい色のマーカー用）
+  darkLabel: boolean;
+}
+
+export interface ReportPanelItem {
+  // 📝 項目名（日本語）
+  label: string;
+  // 📝 項目名（英語サブ）
+  sub: string;
+  // 📝 値（複数行になる場合は複数要素）
+  values: string[];
+  // 📌 項目の種別
+  kind: "big" | "date" | "epicenter" | "grade" | "value";
+  // 📝 補足（任意）
+  note?: string;
+  // 📌 区分バンドの色（grade のみ）
+  color?: string;
+}
+
+// 🕐 日時文字列をパネルの日付項目用に [日付, 時刻] へ分ける
+export function dateValues(s: string): string[] {
+  const m = /^(\d{4}\/\d{2}\/\d{2})[ ](\d{2}:\d{2})(?::\d{2})?$/.exec(s ?? "");
+  if (m) return [m[1], m[2]];
+  return [s];
+}
+
+// 📝 ラベル矩形を描く（半透明の黒地＋白文字。震源は赤系）
+export function drawLabelRect(ctx: SKRSContext2D, label: PlacedPointLabel, ox: number, oy: number): void {
+  const { rect } = label;
+  if (label.leader) {
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ox + label.anchorX, oy + label.anchorY);
+    ctx.lineTo(ox + rect.x + rect.w / 2, oy + rect.y + rect.h / 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(4,10,16,0.78)";
+  ctx.beginPath();
+  ctx.roundRect(ox + rect.x, oy + rect.y, rect.w, rect.h);
+  ctx.fill();
+  ctx.fillStyle = label.isHypo ? "#ff8a80" : "#ffffff";
+  ctx.font = LABEL_FONT;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label.text, ox + rect.x + rect.w / 2, oy + rect.y + rect.h / 2 + 1);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+// ------------------------------------------
+// 📋 右パネルを描く
+// ------------------------------------------
+export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: number[]): void {
+  ctx.fillStyle = PANEL_BG;
+  ctx.fillRect(PANEL_X, 0, PANEL_W, H);
+  ctx.fillStyle = ACCENT;
+  ctx.fillRect(PANEL_X, 0, 4, H);
+  const x = PANEL_X + 20;
+  const maxW = PANEL_W - 40;
+  items.forEach((item, i) => {
+    const y = ys[i] ?? 24;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(item.label, x, y + 16);
+    const labelW = ctx.measureText(item.label).width;
+    ctx.fillStyle = PANEL_SUB_COLOR;
+    ctx.font = `11px ${FONT}`;
+    ctx.fillText(item.sub, x + labelW + 8, y + 16);
+    switch (item.kind) {
+      case "big": {
+        ctx.fillStyle = item.color ?? "#ffffff";
+        ctx.font = `bold 62px ${FONT}`;
+        ctx.fillText(item.values[0] ?? "", x, y + 16 + 62);
+        break;
+      }
+      case "grade": {
+        ctx.fillStyle = item.color ?? "#64b5f6";
+        const gw = Math.min(maxW, 220);
+        ctx.beginPath();
+        ctx.roundRect(x, y + 26, gw, 46);
+        ctx.fill();
+        ctx.fillStyle = "#0b0f14";
+        ctx.font = `bold 26px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.fillText(item.values[0] ?? "", x + gw / 2, y + 26 + 33);
+        ctx.textAlign = "left";
+        break;
+      }
+      case "date": {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold 22px ${FONT}`;
+        ctx.fillText(item.values[0] ?? "", x, y + 16 + 30);
+        if (item.values[1]) ctx.fillText(item.values[1], x, y + 16 + 58);
+        break;
+      }
+      case "epicenter": {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold 23px ${FONT}`;
+        const lines = wrapText(ctx, item.values[0] ?? "", maxW, 2);
+        lines.forEach((line, li) => ctx.fillText(line, x, y + 16 + 30 + li * 29));
+        if (item.note) {
+          ctx.fillStyle = PANEL_SUB_COLOR;
+          ctx.font = `14px ${FONT}`;
+          ctx.fillText(item.note, x, y + 16 + 30 + lines.length * 29 + 6);
+        }
+        break;
+      }
+      case "value": {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold 29px ${FONT}`;
+        ctx.fillText(item.values[0] ?? "", x, y + 16 + 34);
+        if (item.note) {
+          ctx.fillStyle = PANEL_SUB_COLOR;
+          ctx.font = `14px ${FONT}`;
+          ctx.fillText(item.note, x, y + 16 + 34 + 22);
+        }
+        break;
+      }
+    }
+  });
+}
+
+// 📝 文字列を最大幅で折り返す（最大 maxLines 行）
+function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const ch of text) {
+    if (ctx.measureText(line + ch).width > maxWidth && line) {
+      lines.push(line);
+      if (lines.length >= maxLines) return lines;
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// ------------------------------------------
+// 🗾 地域ごとの描画
+// ------------------------------------------
+interface MapRegion {
   x: number;
-  // 📌 描画位置（上）
   y: number;
-  // 📌 描画幅
   w: number;
-  // 📌 描画高さ
   h: number;
-  // 🗾 この地域のビュー
   view: MapView;
-  // 📝 差し込み図のラベル（メインには無い）
   label?: string;
-  // 📌 地域の種別
-  kind: "main" | "southwest" | "ogasawara";
+  points: MapPoint[];
+  hypo: { lat: number; lon: number } | null;
 }
 
-// 📍 南西諸島かどうか
-export function isSouthwest(p: LatLon): boolean {
-  return p.lat < SOUTHWEST.maxLat && p.lon < SOUTHWEST.maxLon;
+export interface DrawRegionOptions {
+  labelMode: "plan" | "choose";
+  underlay?: (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
 }
 
-// 📍 小笠原・伊豆諸島かどうか
-export function isOgasawara(p: LatLon): boolean {
-  return p.lat < OGASAWARA.maxLat && p.lon >= OGASAWARA.minLon;
-}
-
-// 📌 点群をメイン＋差し込み図に分割する計画を立てる。
-// 遠方地域だけの場合は分離せず、全体を1つのビューで描く。
-export function planRegions(
-  points: LatLon[],
-  width: number,
-  height: number,
-  opts: { southwestLabel?: string } = {},
-): RegionPlan[] {
-  const sw = points.filter(isSouthwest);
-  const og = points.filter(isOgasawara);
-  const main = points.filter((p) => !isSouthwest(p) && !isOgasawara(p));
-  const hasRemote = (sw.length > 0 || og.length > 0) && main.length > 0;
-  if (!hasRemote) {
-    return [{ x: 0, y: 0, w: width, h: height, view: computeView(points, width, height), kind: "main" }];
-  }
-  const plans: RegionPlan[] = [
-    { x: 0, y: 0, w: width, h: height, view: computeView(main, width, height), kind: "main" },
-  ];
-  let insetY = height - INSET_MARGIN - INSET_H;
-  if (sw.length > 0) {
-    plans.push({
-      x: INSET_MARGIN,
-      y: insetY,
-      w: INSET_W,
-      h: INSET_H,
-      view: computeView(sw, INSET_W, INSET_H),
-      label: opts.southwestLabel ?? INSET_LABEL_SOUTHWEST,
-      kind: "southwest",
-    });
-    insetY -= INSET_H + INSET_MARGIN;
-  }
-  if (og.length > 0) {
-    plans.push({
-      x: INSET_MARGIN,
-      y: insetY,
-      w: INSET_W,
-      h: INSET_H,
-      view: computeView(og, INSET_W, INSET_H),
-      label: INSET_LABEL_OGASAWARA,
-      kind: "ogasawara",
-    });
-  }
-  return plans;
-}
-
-// ------------------------------------------
-// 📍 マーカーの重なり回避（描画位置のみ）
-// ------------------------------------------
-export interface PlacedMarker {
-  // 📍 対象の点
-  point: PlottedPoint;
-  // 📌 描画位置（x）
-  x: number;
-  // 📌 描画位置（y）
-  y: number;
-}
-
-// 📌 優先度の高い順に置き、重なる場合は周囲8方向へずらす。
-// ⚠️ ずらすのは描画位置だけで、座標データは変更しない。
-export function separateMarkers(items: { point: PlottedPoint; x: number; y: number }[]): PlacedMarker[] {
+// 📍 マーカーの重なり回避（描画位置のみをずらす）
+function separateMarkers(items: { point: MapPoint; x: number; y: number }[]): { point: MapPoint; x: number; y: number }[] {
   const sorted = [...items].sort((a, b) => b.point.rank - a.point.rank);
-  const placed: PlacedMarker[] = [];
+  const placed: { point: MapPoint; x: number; y: number }[] = [];
   const overlaps = (x: number, y: number, r: number): boolean =>
     placed.some((p) => Math.hypot(p.x - x, p.y - y) < (p.point.radius + r) * 0.55);
   for (const item of sorted) {
@@ -443,278 +677,121 @@ export function separateMarkers(items: { point: PlottedPoint; x: number; y: numb
   return placed;
 }
 
-// ------------------------------------------
-// 📝 テキストラベルの配置計画
-// ------------------------------------------
-export interface Rect {
-  // 📌 左
-  x: number;
-  // 📌 上
-  y: number;
-  // 📌 幅
-  w: number;
-  // 📌 高さ
-  h: number;
-}
-
-export interface PlannedLabel {
-  // 📍 対象マーカー
-  marker: PlacedMarker;
-  // 📝 ラベル文字列
-  text: string;
-  // 📌 ラベルの矩形
-  rect: Rect;
-  // 📌 引き出し線が必要か
-  leader: boolean;
-}
-
-function rectsIntersect(a: Rect, b: Rect): boolean {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-}
-
-function insideRect(r: Rect, w: number, h: number): boolean {
-  return r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h;
-}
-
-// 📌 choose モードの候補（上→下→右→左）
-export function chooseLabelRect(
-  marker: PlacedMarker,
-  w: number,
-  h: number,
-  regionW: number,
-  regionH: number,
-  blocked: Rect[],
-): Rect | null {
-  const gap = marker.point.radius + 6;
-  const candidates: Rect[] = [
-    { x: marker.x - w / 2, y: marker.y - gap - h, w, h },
-    { x: marker.x - w / 2, y: marker.y + gap, w, h },
-    { x: marker.x + gap, y: marker.y - h / 2, w, h },
-    { x: marker.x - gap - w, y: marker.y - h / 2, w, h },
-  ];
-  for (const c of candidates) {
-    if (insideRect(c, regionW, regionH) && !blocked.some((b) => rectsIntersect(c, b))) return c;
+async function drawRegion(ctx: SKRSContext2D, region: MapRegion, opts: DrawRegionOptions): Promise<void> {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(region.x, region.y, region.w, region.h);
+  ctx.clip();
+  await drawBase(ctx, region.view, region.x, region.y, region.w, region.h);
+  if (opts.underlay) {
+    opts.underlay(ctx, (lat, lon) => {
+      const p = projectInView(region.view, lat, lon);
+      return { x: region.x + p.x, y: region.y + p.y };
+    });
   }
-  return null;
-}
-
-// 📌 ラベルの配置を計画する。
-// mode="place": 近傍8方向→遠方8方向（52/80/112/152px）の順に探す。
-// mode="choose": 上下左右の chooseLabelRect で探す。
-export function planPointLabels(
-  ctx: SKRSContext2D,
-  requests: { marker: PlacedMarker; text: string }[],
-  regionW: number,
-  regionH: number,
-  hardRects: Rect[],
-  mode: "place" | "choose" = "place",
-): PlannedLabel[] {
-  const planned: PlannedLabel[] = [];
-  const blocked: Rect[] = [...hardRects];
-  for (const req of requests) {
-    ctx.font = `15px "${FONT_FAMILY}", sans-serif`;
-    const w = Math.ceil(ctx.measureText(req.text).width) + 14;
-    const h = 24;
-    const gap = req.marker.point.radius + 6;
-    let rect: Rect | null = null;
-    let leader = false;
-    if (mode === "choose") {
-      rect = chooseLabelRect(req.marker, w, h, regionW, regionH, blocked);
-    } else {
-      const near: Rect[] = [];
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        near.push({
-          x: req.marker.x + Math.cos(ang) * gap - w / 2,
-          y: req.marker.y + Math.sin(ang) * gap - h / 2,
-          w,
-          h,
-        });
-      }
-      rect = near.find((c) => insideRect(c, regionW, regionH) && !blocked.some((b) => rectsIntersect(c, b))) ?? null;
-      if (!rect) {
-        for (const dist of [52, 80, 112, 152]) {
-          const far: Rect[] = [];
-          for (let i = 0; i < 8; i++) {
-            const ang = (i / 8) * Math.PI * 2;
-            far.push({
-              x: req.marker.x + Math.cos(ang) * dist - w / 2,
-              y: req.marker.y + Math.sin(ang) * dist - h / 2,
-              w,
-              h,
-            });
-          }
-          const hit = far.find(
-            (c) => insideRect(c, regionW, regionH) && !blocked.some((b) => rectsIntersect(c, b)),
-          );
-          if (hit) {
-            rect = hit;
-            const centerDist = Math.hypot(hit.x + w / 2 - req.marker.x, hit.y + h / 2 - req.marker.y);
-            leader = centerDist > gap + 28;
-            break;
-          }
-        }
-      }
-    }
-    if (!rect) continue;
-    planned.push({ marker: req.marker, text: req.text, rect, leader });
-    blocked.push(rect);
+  const inRegion = (x: number, y: number, margin: number): boolean =>
+    x >= -margin && y >= -margin && x <= region.w + margin && y <= region.h + margin;
+  const items: { point: MapPoint; x: number; y: number }[] = [];
+  for (const p of region.points) {
+    const pos = projectInView(region.view, p.lat, p.lon);
+    if (inRegion(pos.x, pos.y, p.radius)) items.push({ point: p, x: pos.x, y: pos.y });
   }
-  return planned;
-}
-
-// ------------------------------------------
-// 📋 右パネルの項目
-// ------------------------------------------
-export type PanelItem =
-  | { kind: "big"; label: string; value: string; color?: string }
-  | { kind: "date"; label: string; value: string }
-  | { kind: "epicenter"; label: string; value: string; note?: string }
-  | { kind: "grade"; label: string; value: string; color: string }
-  | { kind: "value"; label: string; value: string; note?: string };
-
-// 📌 パネル項目ごとの占有高さ（津波マップのパネル位置計算で使う）
-export const PANEL_ITEM_HEIGHTS: Record<PanelItem["kind"], number> = {
-  grade: 96,
-  date: 80,
-  value: 68,
-  epicenter: 100,
-  big: 116,
-};
-
-// 📌 パネル項目の開始 Y 座標列を計算する
-export function panelYsFor(items: PanelItem[], startY = 24): number[] {
-  const ys: number[] = [];
-  let y = startY;
-  for (const item of items) {
-    ys.push(y);
-    y += PANEL_ITEM_HEIGHTS[item.kind];
-  }
-  return ys;
-}
-
-const PANEL_SUB_COLOR = "#9fb4c8";
-const PANEL_TEXT_COLOR = "#ffffff";
-
-// 📝 パネル内に文字列を折り返して描く（最大2行）。描いた行数を返す
-function drawWrappedText(
-  ctx: SKRSContext2D,
-  text: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  lineHeight: number,
-  maxLines = 2,
-): number {
-  let line = "";
-  let lines = 0;
-  for (const ch of text) {
-    if (ctx.measureText(line + ch).width > maxWidth && line) {
-      ctx.fillText(line, x, y + lines * lineHeight);
-      lines++;
-      if (lines >= maxLines) return lines;
-      line = ch;
-    } else {
-      line += ch;
+  const placed = separateMarkers(items);
+  for (const m of [...placed].sort((a, b) => a.point.rank - b.point.rank)) {
+    const cx = region.x + m.x;
+    const cy = region.y + m.y;
+    ctx.beginPath();
+    ctx.arc(cx, cy, m.point.radius, 0, Math.PI * 2);
+    ctx.fillStyle = m.point.color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    if (m.point.markerLabel) {
+      ctx.font = `bold ${m.point.radius >= 15 ? 15 : 12}px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = m.point.darkLabel ? "#212121" : "#ffffff";
+      ctx.fillText(m.point.markerLabel, cx, cy + 1);
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
     }
   }
-  if (line) {
-    ctx.fillText(line, x, y + lines * lineHeight);
-    lines++;
-  }
-  return lines;
-}
-
-// ------------------------------------------
-// 📋 右パネルを描く
-// ------------------------------------------
-export function drawPanel(ctx: SKRSContext2D, items: PanelItem[], ys: number[]): void {
-  ctx.fillStyle = PANEL_BG;
-  ctx.fillRect(PANEL_X, 0, PANEL_W, REPORT_H);
-  ctx.fillStyle = ACCENT;
-  ctx.fillRect(PANEL_X, 0, 4, REPORT_H);
-  const x = PANEL_X + 20;
-  const maxW = PANEL_W - 40;
-  items.forEach((item, i) => {
-    const y = ys[i] ?? 24;
-    ctx.fillStyle = PANEL_SUB_COLOR;
-    ctx.font = `15px "${FONT_FAMILY}", sans-serif`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(item.label, x, y + 16);
-    switch (item.kind) {
-      case "big": {
-        ctx.fillStyle = item.color ?? PANEL_TEXT_COLOR;
-        ctx.font = `bold 62px "${FONT_FAMILY}", sans-serif`;
-        ctx.fillText(item.value, x, y + 16 + 62);
-        break;
-      }
-      case "grade": {
-        ctx.fillStyle = item.color;
-        const gw = Math.min(maxW, 220);
+  // 📍 震源の × 印（白の下地＋赤の本線）
+  let hypoPos: { x: number; y: number } | null = null;
+  if (region.hypo) {
+    const pos = projectInView(region.view, region.hypo.lat, region.hypo.lon);
+    if (inRegion(pos.x, pos.y, 20)) {
+      hypoPos = pos;
+      const cx = region.x + pos.x;
+      const cy = region.y + pos.y;
+      const s = 13;
+      for (const [color, width] of [
+        ["#ffffff", 6],
+        ["#d32f2f", 3.5],
+      ] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
         ctx.beginPath();
-        ctx.roundRect(x, y + 26, gw, 46);
-        ctx.fill();
-        ctx.fillStyle = "#0b0f14";
-        ctx.font = `bold 26px "${FONT_FAMILY}", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.fillText(item.value, x + gw / 2, y + 26 + 33);
-        ctx.textAlign = "left";
-        break;
-      }
-      case "date": {
-        ctx.fillStyle = PANEL_TEXT_COLOR;
-        ctx.font = `24px "${FONT_FAMILY}", sans-serif`;
-        ctx.fillText(item.value, x, y + 16 + 32);
-        break;
-      }
-      case "epicenter": {
-        ctx.fillStyle = PANEL_TEXT_COLOR;
-        ctx.font = `bold 23px "${FONT_FAMILY}", sans-serif`;
-        const lines = drawWrappedText(ctx, item.value, x, y + 16 + 30, maxW, 29);
-        if (item.note) {
-          ctx.fillStyle = PANEL_SUB_COLOR;
-          ctx.font = `14px "${FONT_FAMILY}", sans-serif`;
-          ctx.fillText(item.note, x, y + 16 + 30 + lines * 29 + 6);
-        }
-        break;
-      }
-      case "value": {
-        ctx.fillStyle = PANEL_TEXT_COLOR;
-        ctx.font = `bold 29px "${FONT_FAMILY}", sans-serif`;
-        ctx.fillText(item.value, x, y + 16 + 34);
-        if (item.note) {
-          ctx.fillStyle = PANEL_SUB_COLOR;
-          ctx.font = `14px "${FONT_FAMILY}", sans-serif`;
-          ctx.fillText(item.note, x, y + 16 + 34 + 22);
-        }
-        break;
+        ctx.moveTo(cx - s, cy - s);
+        ctx.lineTo(cx + s, cy + s);
+        ctx.moveTo(cx + s, cy - s);
+        ctx.lineTo(cx - s, cy + s);
+        ctx.stroke();
       }
     }
-  });
+  }
+  // 📝 ラベル（最上位の点と震源）
+  const jobs: PointLabelJob[] = [];
+  const top = [...placed].sort((a, b) => b.point.rank - a.point.rank)[0];
+  if (top) jobs.push({ x: top.x, y: top.y, r: top.point.radius, text: top.point.name });
+  if (hypoPos) jobs.push({ x: hypoPos.x, y: hypoPos.y, r: 10, text: "震源", isHypo: true });
+  if (jobs.length > 0) {
+    const hardRects: LabelRect[] = placed.map((m) => ({
+      x: m.x - m.point.radius,
+      y: m.y - m.point.radius,
+      w: m.point.radius * 2,
+      h: m.point.radius * 2,
+    }));
+    const labels = planPointLabels(ctx, jobs, region.w, region.h, hardRects, opts.labelMode);
+    for (const label of labels) drawLabelRect(ctx, label, region.x, region.y);
+  }
+  ctx.restore();
+  if (region.label) {
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(region.x, region.y, region.w, region.h);
+    ctx.font = `14px ${FONT}`;
+    const tw = Math.ceil(ctx.measureText(region.label).width) + 12;
+    ctx.fillStyle = "rgba(4,10,16,0.78)";
+    ctx.fillRect(region.x, region.y, tw, 22);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(region.label, region.x + 6, region.y + 16);
+  }
 }
 
-// ------------------------------------------
 // 🗾 全国概観図を描く
-// ------------------------------------------
-async function drawOverview(ctx: SKRSContext2D, points: PlottedPoint[]): Promise<void> {
-  const view = new MapView(
-    { lat: (JAPAN_EXTENT.minLat + JAPAN_EXTENT.maxLat) / 2, lon: (JAPAN_EXTENT.minLon + JAPAN_EXTENT.maxLon) / 2 },
-    4,
-    OVERVIEW_W,
-    OVERVIEW_H,
-  );
+async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<void> {
+  const center = {
+    lat: (JAPAN_EXTENT.latMin + JAPAN_EXTENT.latMax) / 2,
+    lon: (JAPAN_EXTENT.lonMin + JAPAN_EXTENT.lonMax) / 2,
+  };
+  const view: MapView = {
+    zoom: OVERVIEW_ZOOM,
+    left: lonToWorldX(center.lon, OVERVIEW_ZOOM) - OVERVIEW_W / 2,
+    top: latToWorldY(center.lat, OVERVIEW_ZOOM) - OVERVIEW_H / 2,
+  };
   ctx.save();
   ctx.beginPath();
   ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.clip();
-  await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y);
+  await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   for (const p of points) {
-    const { x, y } = view.project(p);
-    if (x < 0 || y < 0 || x > OVERVIEW_W || y > OVERVIEW_H) continue;
+    const pos = projectInView(view, p.lat, p.lon);
+    if (pos.x < 0 || pos.y < 0 || pos.x > OVERVIEW_W || pos.y > OVERVIEW_H) continue;
     ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.arc(OVERVIEW_X + x, OVERVIEW_Y + y, 3, 0, Math.PI * 2);
+    ctx.arc(OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 3, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -722,193 +799,132 @@ async function drawOverview(ctx: SKRSContext2D, points: PlottedPoint[]): Promise
   ctx.lineWidth = 1;
   ctx.strokeRect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.fillStyle = "#dfe9f5";
-  ctx.font = `11px "${FONT_FAMILY}", sans-serif`;
+  ctx.font = `11px ${FONT}`;
   ctx.textAlign = "right";
   ctx.fillText("出典：国土地理院", OVERVIEW_X + OVERVIEW_W - 6, OVERVIEW_Y + OVERVIEW_H - 6);
   ctx.textAlign = "left";
 }
 
 // ------------------------------------------
-// 🗾 レポート形式マップの描画（メイン入口）
+// 🗾 レポート形式マップの組み立て（メイン入口）
 // ------------------------------------------
-export interface ReportMapOptions {
+export interface AssembleReportMapOptions {
+  // 📝 タイトル（日本語）
+  titleMain: string;
+  // 📝 タイトル（英語サブ）
+  titleSub: string;
+  // 📌 タイトルの想定幅（サブタイトルの配置用）
+  titleWidth: number;
+  // 🕐 発行時刻の表記
+  issueTime: string;
   // 📍 描く点群
-  points: PlottedPoint[];
+  points: MapPoint[];
   // 📍 震源（×印）。無ければ null
-  hypocenter?: LatLon | null;
-  // 📝 右下のクレジット表記
-  credit: string;
+  hypo: { lat: number; lon: number } | null;
   // 📋 パネルの項目
-  panelItems: PanelItem[];
+  panelItems: ReportPanelItem[];
   // 📋 パネル項目の開始 Y 座標列
   panelYs: number[];
-  // 📝 地図左上のタイトル
-  title: string;
-  // 📌 タイトルの想定幅（レイアウト記録用）
-  titleWidth: number;
-  // 🕐 発行時刻の表記（任意）
-  issueTime?: string;
+  // 📝 地図右下のクレジット表記
+  credit: string;
+  // 📝 ラベルの配置モード
+  labelMode: "plan" | "choose";
   // 📝 地図左下の凡例（任意）
   legend?: string;
   // 📍 南西諸島インセットのラベル上書き（任意）
   southwestLabel?: string;
-  // 📝 ラベルの配置モード
-  labelMode?: "place" | "choose";
-  // 🗾 下地の上に重ねる描画（海岸線など。地域ごとに呼ばれる）
-  underlay?: (ctx: SKRSContext2D, region: RegionPlan) => void;
-  // 🗾 概観図に描く点群（省略時は points と同じ）
-  overviewPoints?: PlottedPoint[];
+  // 🗾 下地の上に重ねる描画の工場（任意。地域ごとに呼ばれる）
+  underlayFor?: () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
+  // 🕐 現在時刻（任意。テスト用）
+  now?: Date;
 }
 
-export async function renderReportMap(opts: ReportMapOptions): Promise<Buffer> {
-  const canvas: Canvas = createCanvas(REPORT_W, REPORT_H);
+export async function assembleReportMap(opts: AssembleReportMapOptions): Promise<Buffer> {
+  const canvas: Canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = FALLBACK_BG;
-  ctx.fillRect(0, 0, REPORT_W, REPORT_H);
+  ctx.fillRect(0, 0, W, H);
 
-  const viewPoints: LatLon[] = [...opts.points];
-  if (opts.hypocenter) viewPoints.push(opts.hypocenter);
-  const regions = planRegions(viewPoints, MAP_W, MAP_H, { southwestLabel: opts.southwestLabel });
+  const allCoords: { lat: number; lon: number }[] = [...opts.points];
+  if (opts.hypo) allCoords.push(opts.hypo);
+  const split = splitRemotePoints(allCoords);
+  const hasRemote = (split.southwest.length > 0 || split.ogasawara.length > 0) && split.main.length > 0;
 
-  for (const region of regions) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(region.x, region.y, region.w, region.h);
-    ctx.clip();
-    await drawBase(ctx, region.view, region.x, region.y);
-    opts.underlay?.(ctx, region);
-
-    // 📍 この地域に収まる点を射影する
-    const inRegion = (x: number, y: number, margin: number): boolean =>
-      x >= -margin && y >= -margin && x <= region.w + margin && y <= region.h + margin;
-    const items: { point: PlottedPoint; x: number; y: number }[] = [];
-    for (const p of opts.points) {
-      const pos = region.view.project(p);
-      if (inRegion(pos.x, pos.y, p.radius)) items.push({ point: p, x: pos.x, y: pos.y });
+  const regions: MapRegion[] = [];
+  if (!hasRemote) {
+    regions.push({
+      x: MAP_X,
+      y: MAP_Y,
+      w: MAP_W,
+      h: MAP_H,
+      view: computeMapView(allCoords, MAP_W, MAP_H),
+      points: opts.points,
+      hypo: opts.hypo,
+    });
+  } else {
+    const pointsOf = (list: { lat: number; lon: number }[]): MapPoint[] =>
+      opts.points.filter((p) => list.some((c) => c.lat === p.lat && c.lon === p.lon));
+    const hypoIn = (list: { lat: number; lon: number }[]): { lat: number; lon: number } | null =>
+      opts.hypo && list.some((c) => c.lat === opts.hypo!.lat && c.lon === opts.hypo!.lon) ? opts.hypo : null;
+    regions.push({
+      x: MAP_X,
+      y: MAP_Y,
+      w: MAP_W,
+      h: MAP_H,
+      view: computeMapView(split.main, MAP_W, MAP_H),
+      points: pointsOf(split.main),
+      hypo: hypoIn(split.main),
+    });
+    let insetY = MAP_H - INSET_MARGIN - INSET_H;
+    if (split.southwest.length > 0) {
+      regions.push({
+        x: INSET_MARGIN,
+        y: insetY,
+        w: INSET_W,
+        h: INSET_H,
+        view: computeMapView(split.southwest, INSET_W, INSET_H, INSET_SNAP),
+        label: opts.southwestLabel ?? INSET_LABEL,
+        points: pointsOf(split.southwest),
+        hypo: hypoIn(split.southwest),
+      });
+      insetY -= INSET_H + INSET_MARGIN;
     }
-    const placed = separateMarkers(items);
-
-    // 📍 マーカー本体
-    for (const m of [...placed].sort((a, b) => a.point.rank - b.point.rank)) {
-      const cx = region.x + m.x;
-      const cy = region.y + m.y;
-      ctx.beginPath();
-      ctx.arc(cx, cy, m.point.radius, 0, Math.PI * 2);
-      ctx.fillStyle = m.point.color;
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#ffffff";
-      ctx.stroke();
-      if (m.point.markerText) {
-        ctx.font = `bold ${m.point.radius >= 15 ? 15 : 12}px "${FONT_FAMILY}", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = isLightColor(m.point.color) ? "#212121" : "#ffffff";
-        ctx.fillText(m.point.markerText, cx, cy + 1);
-        ctx.textBaseline = "alphabetic";
-        ctx.textAlign = "left";
-      }
-    }
-
-    // 📍 震源の × 印（白の下地＋赤の本線）
-    let hypoPos: { x: number; y: number } | null = null;
-    if (opts.hypocenter) {
-      const pos = region.view.project(opts.hypocenter);
-      if (inRegion(pos.x, pos.y, 20)) {
-        hypoPos = pos;
-        const cx = region.x + pos.x;
-        const cy = region.y + pos.y;
-        const s = 13;
-        for (const [color, width] of [
-          ["#ffffff", 6],
-          ["#d32f2f", 3.5],
-        ] as const) {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = width;
-          ctx.beginPath();
-          ctx.moveTo(cx - s, cy - s);
-          ctx.lineTo(cx + s, cy + s);
-          ctx.moveTo(cx + s, cy - s);
-          ctx.lineTo(cx - s, cy + s);
-          ctx.stroke();
-        }
-      }
-    }
-
-    // 📝 ラベル（最上位の点と震源）
-    const requests: { marker: PlacedMarker; text: string }[] = [];
-    const top = [...placed].sort((a, b) => b.point.rank - a.point.rank)[0];
-    if (top?.point.textLabel) requests.push({ marker: top, text: top.point.textLabel });
-    if (hypoPos) {
-      requests.push({
-        marker: { point: { ...topOrDummy(top), name: "震源" }, x: hypoPos.x, y: hypoPos.y },
-        text: "震源",
+    if (split.ogasawara.length > 0) {
+      regions.push({
+        x: INSET_MARGIN,
+        y: insetY,
+        w: INSET_W,
+        h: INSET_H,
+        view: computeMapView(split.ogasawara, INSET_W, INSET_H, INSET_SNAP),
+        label: INSET_LABEL_OGASAWARA,
+        points: pointsOf(split.ogasawara),
+        hypo: hypoIn(split.ogasawara),
       });
     }
-    if (requests.length > 0) {
-      const hardRects: Rect[] = placed.map((m) => ({
-        x: m.x - m.point.radius,
-        y: m.y - m.point.radius,
-        w: m.point.radius * 2,
-        h: m.point.radius * 2,
-      }));
-      const labels = planPointLabels(ctx, requests, region.w, region.h, hardRects, opts.labelMode ?? "place");
-      for (const label of labels) {
-        const isHypo = label.text === "震源";
-        if (label.leader) {
-          ctx.strokeStyle = "rgba(255,255,255,0.7)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(region.x + label.marker.x, region.y + label.marker.y);
-          ctx.lineTo(region.x + label.rect.x + label.rect.w / 2, region.y + label.rect.y + label.rect.h / 2);
-          ctx.stroke();
-        }
-        ctx.fillStyle = "rgba(4,10,16,0.78)";
-        ctx.beginPath();
-        ctx.roundRect(region.x + label.rect.x, region.y + label.rect.y, label.rect.w, label.rect.h);
-        ctx.fill();
-        ctx.fillStyle = isHypo ? "#ff8a80" : "#ffffff";
-        ctx.font = `15px "${FONT_FAMILY}", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(label.text, region.x + label.rect.x + label.rect.w / 2, region.y + label.rect.y + label.rect.h / 2 + 1);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "alphabetic";
-      }
-    }
-    ctx.restore();
+  }
 
-    // 📌 差し込み図の枠とラベル
-    if (region.kind !== "main") {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(region.x, region.y, region.w, region.h);
-      if (region.label) {
-        ctx.font = `14px "${FONT_FAMILY}", sans-serif`;
-        const tw = Math.ceil(ctx.measureText(region.label).width) + 12;
-        ctx.fillStyle = "rgba(4,10,16,0.78)";
-        ctx.fillRect(region.x, region.y, tw, 22);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(region.label, region.x + 6, region.y + 16);
-      }
-    }
+  const underlay = opts.underlayFor?.();
+  for (const region of regions) {
+    await drawRegion(ctx, region, { labelMode: opts.labelMode, underlay });
   }
 
   // 📝 タイトルと発行時刻（地図左上）
   ctx.shadowColor = "rgba(0,0,0,0.55)";
   ctx.shadowBlur = 4;
   ctx.fillStyle = "#ffffff";
-  ctx.font = `bold 28px "${FONT_FAMILY}", sans-serif`;
-  ctx.fillText(opts.title, 24, 42, Math.max(opts.titleWidth, 200));
-  if (opts.issueTime) {
-    ctx.font = `17px "${FONT_FAMILY}", sans-serif`;
-    ctx.fillText(opts.issueTime, 24, 70);
-  }
+  ctx.font = `bold 28px ${FONT}`;
+  ctx.fillText(opts.titleMain, 24, 42);
+  ctx.font = `15px ${FONT}`;
+  ctx.fillStyle = "#cfe3f5";
+  ctx.fillText(opts.titleSub, 24 + opts.titleWidth + 12, 42);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `16px ${FONT}`;
+  ctx.fillText(opts.issueTime, 24, 68);
   ctx.shadowBlur = 0;
 
   // 📝 凡例（地図左下）とクレジット（地図右下）
   if (opts.legend) {
-    ctx.font = `14px "${FONT_FAMILY}", sans-serif`;
+    ctx.font = `14px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(opts.legend).width) + 16;
     ctx.fillStyle = "rgba(4,10,16,0.72)";
     ctx.fillRect(16, MAP_H - 40, lw, 26);
@@ -916,7 +932,7 @@ export async function renderReportMap(opts: ReportMapOptions): Promise<Buffer> {
     ctx.fillText(opts.legend, 24, MAP_H - 22);
   }
   ctx.fillStyle = "#dfe9f5";
-  ctx.font = `13px "${FONT_FAMILY}", sans-serif`;
+  ctx.font = `13px ${FONT}`;
   ctx.textAlign = "right";
   ctx.shadowColor = "rgba(0,0,0,0.55)";
   ctx.shadowBlur = 3;
@@ -926,24 +942,7 @@ export async function renderReportMap(opts: ReportMapOptions): Promise<Buffer> {
 
   // 📋 パネルと概観図
   drawPanel(ctx, opts.panelItems, opts.panelYs);
-  await drawOverview(ctx, opts.overviewPoints ?? opts.points);
+  await drawOverview(ctx, opts.points);
 
   return canvas.toBuffer("image/png");
-}
-
-// 📌 明るい色かどうか（マーカー内文字の色の判定）
-function isLightColor(hex: string): boolean {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 0xff;
-  const g = (n >> 8) & 0xff;
-  const b = n & 0xff;
-  return 0.299 * r + 0.587 * g + 0.114 * b > 170;
-}
-
-// 📍 震源ラベル用のダミー点（最上位点が無い場合）
-function topOrDummy(top: PlacedMarker | undefined): PlottedPoint {
-  if (top) return top.point;
-  return { lat: 0, lon: 0, name: "", color: "#d32f2f", radius: 10, rank: 0 };
 }
