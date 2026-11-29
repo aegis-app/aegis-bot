@@ -2,12 +2,12 @@
 // 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
 import type { EmbedBuilder } from "discord.js";
-import type { A2sEventBase, EewEvent, NotifiableEvent } from "./types.js";
+import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent } from "./types.js";
 import { isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore } from "./store.js";
 import { EventStateTracker, type TrackDecision } from "./state.js";
-import { buildQuakeEmbed } from "./embeds/quake.js";
+import { buildQuakeEmbed, isQuakeDetailStage } from "./embeds/quake.js";
 import { buildEewEmbed } from "./embeds/eew.js";
 import { buildTsunamiEmbed } from "./embeds/tsunami.js";
 import { buildWarningEmbed, buildWarningAllReleasedEmbed } from "./embeds/warning.js";
@@ -127,6 +127,19 @@ export class Notifier {
   // 記録を破棄する。メモリ上のみの保持で、Bot 再起動を跨ぐと
   // その系列の次の報は新規投稿になる（DESIGN.md §8 の判断記録）
   private readonly eewMessages = new Map<string, { messageId: string; at: number }>();
+  // ✏️ 地震の系列ごとに「詳細報で差し替えるべき投稿済みメッセージ」を
+  // 覚える表。震度速報の段階で投稿したメッセージは震源・規模・深さが
+  // 無く情報が薄いため、詳細報が届いたら新規投稿ではなくその投稿を
+  // 編集して内容を差し替える（Issue #17）。キーは
+  // `${channelId}\n${系列キー}`、値は投稿済みメッセージ ID と、その
+  // 投稿時点で表示していた最大震度（詳細報が「震度上昇」かどうかを
+  // チャンネル単位で判定するため）と最終更新時刻。系列キーはイベント
+  // キーの「|」より前（例 `551:<発生時刻>`）: ハブ側では詳細報で座標が
+  // 判明するとキーの接尾辞が震源名（未判明時は「不明」）から座標へ
+  // 移行するため、キー全体では同一系列を追えない。詳細報を編集（また
+  // は投稿）したら記録を破棄して系列を終える。メモリ上のみの保持で、
+  // EEW と同じく再起動を跨ぐと次の更新は新規投稿になる
+  private readonly quakeMessages = new Map<string, { messageId: string; maxScale: number; at: number }>();
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -201,6 +214,8 @@ export class Notifier {
     for (const sub of targets) {
       if (event.kind === "eew") {
         await this.deliverEew(sub.channelId, event, { embed, attachment });
+      } else if (event.kind === "quake") {
+        await this.deliverQuake(sub.channelId, event, { embed, attachment });
       } else {
         await this.trySend(sub.channelId, { embed, attachment });
       }
@@ -267,4 +282,77 @@ export class Notifier {
       if (entry.at < cutoff) this.eewMessages.delete(key);
     }
   }
+
+  // ✏️ 地震の1件分を届ける。震度速報の段階で投稿したメッセージが
+  // ある系列に詳細報が届いたら、そのメッセージを編集して内容を
+  // 差し替える（Issue #17）。ただし最大震度が上がった場合は従来
+  // どおり新規投稿する（編集では新しい投稿として目立たないため）。
+  // 編集に失敗したら新規投稿にフォールバックする（Issue #18 と同じ）
+  private async deliverQuake(channelId: string, event: QuakeEvent, message: OutgoingMessage): Promise<void> {
+    this.sweepQuakeMessages();
+    // 🌍 国外地震は最初から震源・規模が揃って届くため、差し替えの
+    // 対象にしない（従来どおり常に新規投稿）
+    if (event.foreign) {
+      await this.trySend(channelId, message);
+      return;
+    }
+    const key = `${channelId}\n${quakeSeriesKey(event)}`;
+    const existing = this.quakeMessages.get(key);
+    // 📌 詳細報が「そのチャンネルで表示中の最大震度」を上回らない
+    // 場合だけ編集する。上回る場合は下の新規投稿に進み、その投稿が
+    // 詳細報の内容そのものになるため系列はそこで終える
+    if (existing && isQuakeDetailStage(event) && event.maxScale <= existing.maxScale) {
+      try {
+        await this.sender.edit(channelId, existing.messageId, message);
+        // 📌 詳細報を適用したら系列は確定する。以後の非上昇の更新は
+        // 従来の通知判定（新鮮な地震は主指標不変でも通知する）に従う
+        this.quakeMessages.delete(key);
+        return;
+      } catch (err) {
+        this.log(
+          `地震のメッセージ編集に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)} — 新規投稿に切り替えます`,
+        );
+        // 📌 このまま新規投稿にフォールバックする
+      }
+    }
+    let messageId: string | null = null;
+    let delivered = false;
+    try {
+      messageId = await this.sender.send(channelId, message);
+      delivered = true;
+    } catch (err) {
+      this.log(
+        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の更新で編集を再試行する
+    if (isQuakeDetailStage(event) || messageId === null) {
+      // 📌 詳細報の投稿で系列は確定する。メッセージ ID を得られず
+      // 追跡できない場合も記録を残さない（次は従来どおり新規投稿）
+      this.quakeMessages.delete(key);
+    } else {
+      // 📌 まだ詳細報が来ていない投稿は差し替え対象として記録する。
+      // 震度上昇などで新規投稿が続いた場合は、記録は最新の投稿へ
+      // 移る（後の詳細報の編集は最新の投稿を差し替える）
+      this.quakeMessages.set(key, { messageId, maxScale: event.maxScale, at: this.now() });
+    }
+  }
+
+  // 🧹 詳細報が届かなかった系列の記録が溜まり続けないよう、最終
+  // 更新から3時間を超えたものを地震配信のついでに間引く（EEW と同じ）
+  private sweepQuakeMessages(): void {
+    const cutoff = this.now() - 3 * 60 * 60 * 1000;
+    for (const [key, entry] of this.quakeMessages) {
+      if (entry.at < cutoff) this.quakeMessages.delete(key);
+    }
+  }
+}
+
+// 📌 地震イベントの系列キー。ハブのキーは `551:<発生時刻>|<接尾辞>`
+// の形で、接尾辞は詳細報で座標が判明すると震源名（未判明時は
+// 「不明」）から `@<緯度,経度>` へ移行する。系列の同一性は移行しない
+// 前半部分で取る（「|」が無いキーはキー全体を系列キーとする）
+export function quakeSeriesKey(event: Pick<QuakeEvent, "key">): string {
+  const i = event.key.lastIndexOf("|");
+  return i > 0 ? event.key.slice(0, i) : event.key;
 }
