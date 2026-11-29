@@ -20,6 +20,7 @@ import {
   type ReportPanelItem,
 } from "./core.js";
 import { dateValues } from "./core.js";
+import { pointInPolygon, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
 
 // 📍 震度観測点の座標索引（addr → 座標）
 export type StationCoordIndex = ReadonlyMap<string, { lat: number; lon: number }>;
@@ -83,6 +84,42 @@ export function quakeMapPoints(e: QuakeEvent, index: StationCoordIndex): QuakeMa
     });
   }
   return { points, hypo: quakeHypo(e), unresolved };
+}
+
+/**
+ * 🗺️ 区域ごとの最大震度を求める（区域塗り用）。
+ * バッジ用の都道府県代表点ではなく、座標を解決できた全観測点が
+ * 対象。観測点の座標が区域ポリゴン内にあるかを点内判定し、区域
+ * ごとに最大の震度を残す。どの区域にも入らない観測点は塗りに
+ * 影響しない。
+ */
+export function quakeRegionScales(
+  e: QuakeEvent,
+  index: StationCoordIndex,
+  regions: RegionPolygons,
+): Map<string, number> {
+  const entries = Object.entries(regions ?? {}).flatMap(([name, entry]) => {
+    if (!entry || !Array.isArray(entry.polygons)) return [];
+    const bbox = regionPolygonsBbox(entry.polygons);
+    return bbox ? [{ name, polygons: entry.polygons, bbox }] : [];
+  });
+  const result = new Map<string, number>();
+  if (entries.length === 0) return result;
+  for (const p of e.points ?? []) {
+    if (!p || !(p.scale > 0)) continue;
+    const coord = index.get(p.name);
+    if (!coord) continue;
+    for (const entry of entries) {
+      const b = entry.bbox;
+      if (coord.lon < b.lonMin || coord.lon > b.lonMax || coord.lat < b.latMin || coord.lat > b.latMax) {
+        continue;
+      }
+      if (!pointInPolygon(coord.lon, coord.lat, entry.polygons)) continue;
+      const prev = result.get(entry.name);
+      if (prev === undefined || p.scale > prev) result.set(entry.name, p.scale);
+    }
+  }
+  return result;
 }
 
 // 📝 津波の文言（パネル用。無ければ null）
@@ -151,9 +188,12 @@ export async function buildQuakeMapPng(
   e: QuakeEvent,
   index: StationCoordIndex,
   opts: { now?: Date } = {},
+  regions: RegionPolygons | null = null,
 ): Promise<Buffer | null> {
   const { points, hypo } = quakeMapPoints(e, index);
   if (points.length === 0 && !hypo) return null;
+  // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
+  const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
   return assembleReportMap({
     titleMain: "各地域の震度情報",
     titleSub: "Seismic Intensity Area Report",
@@ -165,6 +205,7 @@ export async function buildQuakeMapPng(
     panelYs: PANEL_YS,
     credit: "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
     labelMode: "plan",
+    regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
     now: opts.now,
   });
 }
