@@ -15,8 +15,8 @@ import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import { uptimeLabel } from "../src/commands.js";
 import { computeMapView, projectInView, splitRemotePoints } from "../src/maps/core.js";
-import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints } from "../src/maps/eew-area-coords.js";
-import { eewPanelItems } from "../src/maps/eew-map.js";
+import { buildPrefStationIndex, resolveEewAreaCoord, resolveEewAreaPoints, resolveEewHypocenterPoint } from "../src/maps/eew-area-coords.js";
+import { eewAreaCount, eewMapPoints, eewPanelItems } from "../src/maps/eew-map.js";
 import { buildQuakeMapPng, quakeMapPoints, quakePanelItems } from "../src/maps/quake-map.js";
 import { buildTsunamiMapPng, tsunamiPanelItems } from "../src/maps/tsunami-map.js";
 import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
@@ -331,6 +331,72 @@ test("EEW 地域座標: resolveEewAreaPoints は同名を最大震度にまと�
   assert.equal(points[0].scale, 50);
   assert.equal(points[1].openEnded, true);
   assert.deepEqual(unresolved, ["群馬県未知の地域"]);
+});
+
+// 📍 熊本県の観測点フィクスチャ（天草・芦北のキーワード照合用）
+const KUMAMOTO_STATIONS = [
+  { addr: "天草市本渡町", lat: 32.46, lon: 130.19 },
+  { addr: "天草市牛深町", lat: 32.19, lon: 130.03 },
+  { addr: "上天草市大矢野町", lat: 32.59, lon: 130.43 },
+  { addr: "芦北町芦北", lat: 32.3, lon: 130.49 },
+  { addr: "水俣市初野", lat: 32.21, lon: 130.41 },
+  { addr: "熊本市中央区", lat: 32.8, lon: 130.71 },
+];
+const KUMAMOTO_PREFS: Record<string, string> = Object.fromEntries(KUMAMOTO_STATIONS.map((s) => [s.addr, "熊本県"]));
+
+// 📍 2026-11-29 17:51 熊本県天草・芦北地方 M3.0 の再現（予報級で areaScales が空）
+function eewForecast(over: Partial<EewEvent> = {}): EewEvent {
+  return {
+    ...BASE, kind: "eew", key: "eew-1", baseKey: "eew-1", time: "2026/11/29 17:51:14",
+    originTime: "2026/11/29 17:51:00", cancel: false, isWarn: false, isFinal: false,
+    serial: 1, eventId: null, isAssumption: false, hypocenter: "熊本県天草・芦北地方",
+    estScale: 30, estMagnitude: 3.0, prefs: [], lat: 32.3, lon: 130.5, depthKm: 10,
+    areaArrivals: [], areaScales: [],
+    ...over,
+  } as EewEvent;
+}
+
+test("EEW 地図の点: areaScales が空なら震源地域を推定最大震度で1点だけ補う", () => {
+  const index = buildPrefStationIndex(KUMAMOTO_STATIONS, KUMAMOTO_PREFS);
+  const e = eewForecast();
+  const points = eewMapPoints(index, e);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].name, "熊本県天草・芦北地方");
+  assert.equal(points[0].pref, "熊本県");
+  assert.equal(points[0].scale, 30);
+  assert.equal(points[0].scaleTo, null);
+  assert.equal(points[0].openEnded, false);
+  // 📌 天草・芦北にキーワード照合した4観測点の重心
+  assert.ok(Math.abs(points[0].lat - 32.385) < 0.001, `lat=${points[0].lat}`);
+  assert.ok(Math.abs(points[0].lon - 130.285) < 0.001, `lon=${points[0].lon}`);
+  // 📌 件数表記は areaScales 由来のまま（補完しても地域数を主張しない）
+  assert.equal(eewAreaCount(e), null);
+});
+
+test("EEW 地図の点: areaScales が解決できれば補完せず、全滅なら補完する", () => {
+  const index = buildPrefStationIndex(KUMAMOTO_STATIONS, KUMAMOTO_PREFS);
+  const withAreas = eewForecast({
+    areaScales: [{ pref: "熊本県", name: "熊本県天草・芦北", scale: 25, scaleTo: null }],
+  });
+  const points = eewMapPoints(index, withAreas);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].name, "熊本県天草・芦北");
+  assert.equal(points[0].scale, 25);
+  const allUnresolved = eewForecast({
+    areaScales: [{ pref: "熊本県", name: "熊本県未知の地域", scale: 30, scaleTo: null }],
+  });
+  const fallback = eewMapPoints(index, allUnresolved);
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].name, "熊本県天草・芦北地方");
+  assert.equal(fallback[0].scale, 30);
+});
+
+test("EEW 地図の点: 震源地が解決できない・取消・震度不明では補完しない", () => {
+  const index = buildPrefStationIndex(KUMAMOTO_STATIONS, KUMAMOTO_PREFS);
+  assert.deepEqual(eewMapPoints(index, eewForecast({ hypocenter: "紀伊水道" })), []);
+  assert.deepEqual(eewMapPoints(index, eewForecast({ cancel: true })), []);
+  assert.deepEqual(eewMapPoints(index, eewForecast({ estScale: -1 })), []);
+  assert.equal(resolveEewHypocenterPoint(index, { hypocenter: "", estScale: 30 }), null);
 });
 
 const TSUNAMI_ZONES = {
