@@ -10,6 +10,13 @@ to Discord channels.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/aegis-app/aegis-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/aegis-app/aegis-bot/actions/workflows/ci.yml)
 
+| Item | Detail |
+|---|---|
+| Version | v1.0.0 |
+| Status | Live (recreated v1.0.0, cut over to production on 2026-11-29) |
+| Hosting | Server 2 (mabu) |
+| Implementation | TypeScript / discord.js v14 / Node.js 20 or later |
+
 ## Overview
 
 A.E.G.I.S subscribes to the normalized event stream of an A.A.S hub and

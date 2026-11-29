@@ -2,7 +2,7 @@
 name: Bug report
 about: バグ報告の Issue
 title: ""
-labels: []
+labels: bug
 assignees: []
 ---
 
