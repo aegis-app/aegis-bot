@@ -1,10 +1,12 @@
 // ==========================================
-// 🧪 地震の詳細報による差し替え（Issue #17）のテスト
+// 🧪 地震の詳細報による差し替え（Issue #17）と詳細適用後の抑制（Issue #22）のテスト
 // ==========================================
 // ✏️ 震度速報の段階で投稿したメッセージは、詳細報（震源・震度情報）
 // が届いたら新規投稿ではなく編集で差し替える。最大震度が上がった
-// 場合は従来どおり新規投稿し、記録は最新の投稿へ移る。古さガード
-// （発生から60分以上の初回検知は通知しない）はそのまま効く。
+// 場合は従来どおり新規投稿し、記録は最新の投稿へ移る。詳細が適用
+// 済みの系列では、最大震度が上がらない後続更新は段階を問わず投稿も
+// 編集もしない（Issue #22）。古さガード（発生から60分以上の初回
+// 検知は通知しない）はそのまま効く。
 // 時計は固定する（NOW = 2026-11-29 21:52 JST）。
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -131,18 +133,115 @@ test("震度速報→詳細報: キーが移行しなくても（同一キー）
   }
 });
 
-test("詳細報の編集後は記録を破棄する（以後の更新は従来どおり新規投稿）", async () => {
+test("詳細報の編集後は「詳細適用済み」として記録を残し、以後の同程度更新は段階を問わず抑える", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 1);
+
+    // 📌 詳細段階の同程度更新は、投稿も編集もしない（Issue #22）
+    await notifier.handleEvent(detailQuake({ updatedAt: "2026-11-29T12:55:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 1, "詳細適用後の同程度更新は新規投稿しない");
+    assert.equal(sender.edits.length, 1, "詳細適用後の同程度更新は再編集もしない");
+
+    // 📌 速報段階の同程度更新も同様に抑える（段階を問わない）
+    await notifier.handleEvent(promptQuake({ updatedAt: "2026-11-29T12:56:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("詳細適用後に最大震度が上がったら新規投稿し、その後の同程度更新は再び抑える", async () => {
   const { notifier, sender, cleanup } = makeNotifier();
   try {
     await notifier.handleEvent(promptQuake(), { replay: false });
     await notifier.handleEvent(detailQuake(), { replay: false });
     assert.equal(sender.edits.length, 1);
 
-    // 📌 系列は確定済みのため、続く同震度の詳細更新は編集ではなく
-    // 従来の通知判定どおり新規投稿になる
-    await notifier.handleEvent(detailQuake({ updatedAt: "2026-11-29T12:55:00.000Z" }), { replay: false });
+    // 📌 上昇は従来どおり新規投稿し、その投稿が新しい基準になる
+    await notifier.handleEvent(detailQuake({ maxScale: 40, updatedAt: "2026-11-29T12:54:00.000Z" }), {
+      replay: false,
+    });
+    assert.equal(sender.sends.length, 2, "詳細適用後の震度上昇は新規投稿する");
+    assert.equal(sender.edits.length, 1);
+
+    // 📌 上がった震度での同程度更新は再び抑える
+    await notifier.handleEvent(detailQuake({ maxScale: 40, updatedAt: "2026-11-29T12:55:00.000Z" }), {
+      replay: false,
+    });
     assert.equal(sender.sends.length, 2);
     assert.equal(sender.edits.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("初見が詳細報の地震は投稿し、その後の同程度更新は抑える", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    // 📌 震度速報を経ずに詳細報から始まった系列でも、投稿自体が
+    // 詳細の配信になるため適用済みとして記録する
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 0);
+
+    await notifier.handleEvent(detailQuake({ updatedAt: "2026-11-29T12:55:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 1, "詳細で始まった系列の同程度更新も抑える");
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("詳細が届く前の速報段階の更新は、従来どおり新規投稿する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    // 📌 抑制が効くのは詳細適用後だけ。同程度でも速報段階の続報は
+    // 従来どおり投稿する（共通仕様 §4）
+    await notifier.handleEvent(promptQuake({ updatedAt: "2026-11-29T12:51:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("詳細適用後に速報段階で震度が上がったら新規投稿し、記録は未適用に戻って後続の詳細報で差し替える", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.edits.length, 1);
+    const firstId = sender.sends[0].messageId;
+
+    // 📌 詳細適用済みの系列へ、詳細を含まない速報段階の上昇が届いた
+    // 場合は新規投稿し、その投稿は詳細未適用として記録し直す
+    await notifier.handleEvent(promptQuake({ maxScale: 40, updatedAt: "2026-11-29T12:54:00.000Z" }), {
+      replay: false,
+    });
+    assert.equal(sender.sends.length, 2);
+    const secondId = sender.sends[1].messageId;
+    assert.notEqual(secondId, firstId);
+
+    // 📌 上がった震度の詳細報は、最新の投稿（速報の上昇分）を編集する
+    await notifier.handleEvent(detailQuake({ maxScale: 40, updatedAt: "2026-11-29T12:55:00.000Z" }), {
+      replay: false,
+    });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 2);
+    assert.equal(sender.edits[1].messageId, secondId);
+
+    // 📌 再び詳細が適用されたため、同程度更新は抑える
+    await notifier.handleEvent(detailQuake({ maxScale: 40, updatedAt: "2026-11-29T12:56:00.000Z" }), {
+      replay: false,
+    });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 2);
   } finally {
     cleanup();
   }
@@ -195,6 +294,25 @@ test("編集に失敗したら新規投稿にフォールバックする", async
     await notifier.handleEvent(detailQuake(), { replay: false });
     assert.equal(sender.edits.length, 0, "失敗した編集は記録されない");
     assert.equal(sender.sends.length, 2, "編集失敗時は新規投稿で詳細報を届ける");
+  } finally {
+    cleanup();
+  }
+});
+
+test("編集失敗でフォールバック投稿した詳細報も「詳細適用済み」になり、以後の同程度更新は抑える", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(promptQuake(), { replay: false });
+    sender.failEdit = true;
+    await notifier.handleEvent(detailQuake(), { replay: false });
+    assert.equal(sender.sends.length, 2, "フォールバックで詳細報を新規投稿する");
+
+    // 📌 フォールバックの投稿自体が詳細の配信なので、系列は適用済みに
+    // なる。編集が使えるようになっても同程度更新は届けない
+    sender.failEdit = false;
+    await notifier.handleEvent(detailQuake({ updatedAt: "2026-11-29T12:55:00.000Z" }), { replay: false });
+    assert.equal(sender.sends.length, 2);
+    assert.equal(sender.edits.length, 0);
   } finally {
     cleanup();
   }
