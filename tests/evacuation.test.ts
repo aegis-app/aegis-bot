@@ -18,7 +18,7 @@ import {
 import { EVACUATION_FOOTER } from "../src/embeds/common.js";
 import { Notifier, type ChannelSender, type OutgoingMessage } from "../src/notify.js";
 import { SubscriptionStore, kindEnabled, type Subscription } from "../src/store.js";
-import { KIND_LABELS, subscribableKinds } from "../src/commands.js";
+import { KIND_LABELS, SOURCE_LABELS, subscribableKinds } from "../src/commands.js";
 import type { EvacuationDistrict, EvacuationEvent } from "../src/types.js";
 
 const BASE = {
@@ -164,6 +164,29 @@ test("evacuation Embed: 非公式ソースは Embed 内で明示する", () => {
   assert.equal(field(official, "⚠️ 非公式ソース"), undefined);
 });
 
+test("evacuation Embed: 出典ラベルは由来に合わせる（Issue #26）", () => {
+  // 📌 公式ポータル由来は「<都道府県>防災ポータル」
+  const official = buildEvacuationEmbed(evacuation({ official: true }));
+  assert.equal(
+    field(official, "出典")?.value,
+    "[千葉県防災ポータル](https://www.bousai.pref.chiba.lg.jp/PUB_VF_Detail_Hinan?pid=xxx)",
+  );
+  // 📌 Yahoo 由来（official: false）は媒体名「Yahoo!天気・災害」にし、
+  // リンク先も Yahoo の県ページにする
+  const yahoo = buildEvacuationEmbed(
+    evacuation({
+      official: false,
+      source: "evac-yahoo",
+      sources: ["evac-yahoo"],
+      sourceUrl: "https://crisis.yahoo.co.jp/evacuation/12/",
+    }),
+  );
+  assert.equal(
+    field(yahoo, "出典")?.value,
+    "[Yahoo!天気・災害](https://crisis.yahoo.co.jp/evacuation/12/)",
+  );
+});
+
 // ------------------------------------------
 // 📡 Notifier の配信
 // ------------------------------------------
@@ -267,4 +290,9 @@ test("種別登録: subscribe の選択肢とラベルに避難情報がある",
   assert.ok(subscribableKinds().includes("evacuation"));
   assert.equal(subscribableKinds().length, 15);
   assert.equal(KIND_LABELS["evacuation"], "避難情報");
+});
+
+test("取り込み経路ラベル: 避難情報の両経路にラベルがある（Issue #26）", () => {
+  assert.equal(SOURCE_LABELS["evac-portal"], "自治体防災ポータル");
+  assert.equal(SOURCE_LABELS["evac-yahoo"], "Yahoo!天気・災害");
 });
