@@ -15,6 +15,7 @@
 
 import { createCanvas, loadImage, type Canvas, type Image, type SKRSContext2D } from "@napi-rs/canvas";
 import { FONT_FAMILY } from "../fonts.js";
+import { drawRegionFill, type RegionPolygons } from "./region-fill.js";
 
 // ------------------------------------------
 // 🗾 寸法とレイアウト
@@ -643,6 +644,16 @@ interface MapRegion {
 export interface DrawRegionOptions {
   labelMode: "plan" | "choose";
   underlay?: (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
+  // 🗺️ 細分区域の塗り（任意。下地の上、マーカーの下に描く）
+  regionFill?: RegionFillSpec | null;
+}
+
+// 🗺️ 細分区域の塗りの指定（区域ポリゴンと区域名→震度の対応）
+export interface RegionFillSpec {
+  // 📦 区域名 → 区域ポリゴン
+  regions: RegionPolygons;
+  // 📌 塗る区域名 → 震度
+  scaleByName: ReadonlyMap<string, number>;
 }
 
 // 📍 マーカーの重なり回避（描画位置のみをずらす）
@@ -674,7 +685,9 @@ function separateMarkers(items: { point: MapPoint; x: number; y: number }[]): { 
   return placed;
 }
 
-async function drawRegion(ctx: SKRSContext2D, region: MapRegion, opts: DrawRegionOptions): Promise<void> {
+// 📌 戻り値は、この地域で実際に描いた区域塗りの件数（クレジット
+// への区域出典の追記要否に使う）
+async function drawRegion(ctx: SKRSContext2D, region: MapRegion, opts: DrawRegionOptions): Promise<number> {
   ctx.save();
   ctx.beginPath();
   ctx.rect(region.x, region.y, region.w, region.h);
@@ -685,6 +698,20 @@ async function drawRegion(ctx: SKRSContext2D, region: MapRegion, opts: DrawRegio
       const p = projectInView(region.view, lat, lon);
       return { x: region.x + p.x, y: region.y + p.y };
     });
+  }
+  // 🗺️ 区域の塗りは下地の上、マーカーより下に描く
+  let filledCount = 0;
+  if (opts.regionFill && opts.regionFill.scaleByName.size > 0) {
+    filledCount = drawRegionFill(
+      ctx,
+      region.view,
+      region.x,
+      region.y,
+      region.w,
+      region.h,
+      opts.regionFill.regions,
+      opts.regionFill.scaleByName,
+    );
   }
   const inRegion = (x: number, y: number, margin: number): boolean =>
     x >= -margin && y >= -margin && x <= region.w + margin && y <= region.h + margin;
@@ -765,6 +792,7 @@ async function drawRegion(ctx: SKRSContext2D, region: MapRegion, opts: DrawRegio
     ctx.fillStyle = "#ffffff";
     ctx.fillText(region.label, region.x + 6, region.y + 16);
   }
+  return filledCount;
 }
 
 // 🗾 全国概観図を描く
@@ -862,6 +890,9 @@ export interface AssembleReportMapOptions {
   southwestLabel?: string;
   // 🗾 下地の上に重ねる描画の工場（任意。地域ごとに呼ばれる）
   underlayFor?: () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
+  // 🗺️ 細分区域の塗り（任意。実際に塗れた場合だけクレジットへ
+  // 区域データの出典を追記する）
+  regionFill?: RegionFillSpec | null;
   // 🕐 現在時刻（任意。テスト用）
   now?: Date;
 }
@@ -931,9 +962,17 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   }
 
   const underlay = opts.underlayFor?.();
+  let filledRegions = 0;
   for (const region of regions) {
-    await drawRegion(ctx, region, { labelMode: opts.labelMode, underlay });
+    filledRegions += await drawRegion(ctx, region, {
+      labelMode: opts.labelMode,
+      underlay,
+      regionFill: opts.regionFill ?? null,
+    });
   }
+  // 📝 区域を実際に塗った場合だけ、クレジットへ区域データの出典
+  // （CC BY 4.0 の表示義務）を追記する
+  const credit = filledRegions > 0 ? `${opts.credit}／区域：NII Geoshape (CC BY 4.0)` : opts.credit;
 
   // 📝 タイトルと発行時刻（地図左上）。白文字＋薄い影だけでは明るい
   // タイル（海・市街地）の上で洗い出されるため、背後に半透明の濃色
@@ -980,7 +1019,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.textAlign = "right";
   ctx.shadowColor = "rgba(0,0,0,0.55)";
   ctx.shadowBlur = 3;
-  ctx.fillText(opts.credit, MAP_W - 16, MAP_H - 14);
+  ctx.fillText(credit, MAP_W - 16, MAP_H - 14);
   ctx.shadowBlur = 0;
   ctx.textAlign = "left";
 
