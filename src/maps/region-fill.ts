@@ -98,11 +98,41 @@ export function regionPolygonsBbox(
 // 🎨 ビューへの塗りつぶし描画
 // ------------------------------------------
 // 📌 塗りの不透明度。下の地図（地名・道路）が透けて読める範囲で、
-// 震度色が面として認識できる値にした
-export const REGION_FILL_ALPHA = 0.45;
-// 📌 輪郭線の不透明度。隣接する同系色の区域の境界が見えるように
-// 塗りより濃くする
-export const REGION_STROKE_ALPHA = 0.9;
+// 震度色が面として認識できる値にする。輪郭を濃色の実線にした分、
+// 塗り自体は薄くできる。最終的な濃さは描画サンプルの比較で利用者
+// が選定する前提の暫定値（Issue #14）
+export const REGION_FILL_ALPHA = 0.3;
+// 📌 輪郭線の色係数。震度色をこの倍率で暗くした色を、不透明の実線
+// で引く。同色の半透明線（旧仕様）では塗りとの差が付かず、隣接
+// 区域の境界がほぼ見えなかったための変更（Issue #14）
+export const REGION_STROKE_DARKEN = 0.62;
+// 📌 輪郭線の線幅（px）。1px では細くて境界が追いにくい
+export const REGION_STROKE_WIDTH = 1.5;
+
+/**
+ * 🎨 `#rrggbb`（または `#rgb`）の各成分に係数を掛けて暗くした色を
+ * 返す。係数は [0, 1] にクランプする（1 で同色、0 で黒）。解釈
+ * できない文字列はそのまま返す（呼び出し側の色指定を壊さない）。
+ */
+export function darkenColor(hex: string, factor: number): string {
+  const f = Number.isFinite(factor) ? Math.min(1, Math.max(0, factor)) : 1;
+  const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(hex.trim());
+  if (!m) return hex;
+  let digits = m[1];
+  if (digits.length === 3) {
+    digits = digits
+      .split("")
+      .map((c) => c + c)
+      .join("");
+  }
+  const channel = (i: number): string => {
+    const v = Math.round(parseInt(digits.slice(i, i + 2), 16) * f);
+    return Math.min(255, Math.max(0, v))
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `#${channel(0)}${channel(2)}${channel(4)}`;
+}
 
 /**
  * 🎨 1つのビュー（本図・差し込み図）へ区域の塗りを描く。
@@ -146,9 +176,11 @@ export function drawRegionFill(
     ctx.globalAlpha = REGION_FILL_ALPHA;
     ctx.fillStyle = color;
     ctx.fill("evenodd");
-    ctx.globalAlpha = REGION_STROKE_ALPHA;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
+    // 📌 輪郭は震度色を暗くした色の実線（不透明）で引く。同色の
+    // 半透明線では塗りとの差が付かず境界が見えなかったため
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = darkenColor(color, REGION_STROKE_DARKEN);
+    ctx.lineWidth = REGION_STROKE_WIDTH;
     ctx.stroke();
     ctx.restore();
     filled++;
