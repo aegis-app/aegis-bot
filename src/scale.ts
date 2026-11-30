@@ -60,9 +60,29 @@ export function magnitudeLabel(magnitude: number | null): string {
 // イベントの "Unknown" は「情報が無い」の意味（津波情報を
 // 含まないデータセット由来）であり、tsunamiKindTerm /
 // tsunamiKindLabel が foreign 指定時に「情報なし」へ振り替える
+// 📌 網羅の規則: この表は、ハブ（A.A.S）が tsunamiKind として
+// 出しうる全ての値を必ず含むこと。P2P 経路は P2P の
+// domesticTsunami を原文のまま通すため、P2P の語彙
+// （None / Checking / NonEffective / Forecast / Advisory /
+// Warning / Unknown）がそのまま届く。DMDSS 経路は
+// None / Checking / Forecast / Advisory / Warning / Unknown、
+// 国外経路（USGS / EMSC / BMKG / CWA）は None / Warning /
+// Unknown を出す。欠けた値は Embed では原文（英語の列挙値）が
+// そのまま漏れ、パネルでは津波の行自体が消える（2026-11-30
+// アリューシャン列島 M7.5 で "NonEffective" が漏れた）。
+// ハブ側に新しい値が増えたら、この表と回帰テストの列挙も
+// 同時に更新すること
+// 📌 "Watch" と "MajorWarning" は地震の tsunamiKind としては
+// ハブの変換器が出さないが、津波情報（552）のグレード語彙
+// であり、語彙全体をこの表で引けるよう併せて収めてある
 export const TSUNAMI_KIND_TEXTS: Readonly<Record<string, { term: string; embed: string }>> = {
   None: { term: "心配なし", embed: "津波の心配はありません" },
+  NonEffective: {
+    term: "若干の海面変動（心配なし）",
+    embed: "若干の海面変動が予想されますが、津波被害の心配はありません",
+  },
   Forecast: { term: "若干の海面変動", embed: "若干の海面変動の可能性があります" },
+  Watch: { term: "津波予報", embed: "津波予報が発表されています" },
   Advisory: { term: "津波注意報", embed: "津波注意報が発表されています" },
   Warning: { term: "津波警報", embed: "津波警報が発表されています" },
   MajorWarning: { term: "大津波警報", embed: "大津波警報が発表されています" },
