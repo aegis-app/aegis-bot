@@ -1,0 +1,501 @@
+// ==========================================
+// 🧪 台風・河川・ダム・土砂災害・避難情報レポートマップのテスト
+// ==========================================
+// 📌 台風 / 河川観測値 / ダム諸量 / 土砂災害警戒情報 / 避難情報
+// の、純粋部品（市区町村解決・階段表記・パネル項目）と生成の
+// 成否を固定する。フィクスチャは A.A.S の実フィクスチャ
+// （targetTc / 川の防災情報 / VXWW50）と保持イベントの形に
+// 合わせた。
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildDamMapPng, damPanelItems, damStateColor } from "../src/maps/dam-map.js";
+import {
+  buildEvacuationMapPng,
+  evacuationMapCredit,
+  evacuationPanelItems,
+} from "../src/maps/evacuation-map.js";
+import type { RiversMaster } from "../src/maps/flood-map.js";
+import {
+  normalizeMunicipalityCode,
+  prefectureAnchors,
+  resolveMunicipality,
+  type MunicipalitiesMaster,
+} from "../src/maps/municipalities.js";
+import {
+  buildRiverMapPng,
+  riverPanelItems,
+  riverThresholdLadder,
+  riverValueLabel,
+} from "../src/maps/river-map.js";
+import { buildSedimentMapPng, sedimentPanelItems } from "../src/maps/sediment-map.js";
+import {
+  buildTyphoonMapPng,
+  typhoonCoord,
+  typhoonFrameAnchors,
+  typhoonFrameFor,
+  typhoonHeroLabel,
+  typhoonPanelItems,
+  typhoonPositionText,
+} from "../src/maps/typhoon-map.js";
+import { computeMapView, MAP_H, MAP_W, projectInView, TILE_SIZE, VIEW_MARGIN } from "../src/maps/core.js";
+import type {
+  DamEvent,
+  EvacuationEvent,
+  RiverEvent,
+  SedimentEvent,
+  TyphoonEvent,
+} from "../src/types.js";
+
+// 📐 PNG の IHDR から寸法を読む
+function pngSize(png: Buffer): { w: number; h: number } {
+  return { w: png.readUInt32BE(16), h: png.readUInt32BE(20) };
+}
+
+const BASE = {
+  source: "jma-xml",
+  sources: ["jma-xml"],
+  receivedAt: "2026-11-30T00:00:00.000Z",
+  updatedAt: "2026-11-30T00:00:00.000Z",
+};
+
+// 🏙️ テスト用の市区町村マスター（実マスターと同じ形）。
+// 府中市は東京都と広島県に同名がある曖昧ケース用
+const MUNICIPALITIES: MunicipalitiesMaster["municipalities"] = {
+  "15504": { code: "15504", name: "刈羽村", prefCode: "15", prefName: "新潟県", lat: 37.4242, lon: 138.6268 },
+  "15205": { code: "15205", name: "柏崎市", prefCode: "15", prefName: "新潟県", lat: 37.3282, lon: 138.6005 },
+  "11219": { code: "11219", name: "上尾市", prefCode: "11", prefName: "埼玉県", lat: 35.9705, lon: 139.5816 },
+  "12228": { code: "12228", name: "四街道市", prefCode: "12", prefName: "千葉県", lat: 35.6717, lon: 140.1791 },
+  "13206": { code: "13206", name: "府中市", prefCode: "13", prefName: "東京都", lat: 35.6689, lon: 139.4777 },
+  "34208": { code: "34208", name: "府中市", prefCode: "34", prefName: "広島県", lat: 34.5694, lon: 133.2364 },
+};
+
+// 🏞️ テスト用の河川マスター（多摩川下流の形を模した線）
+const RIVERS: RiversMaster["rivers"] = {
+  多摩川: {
+    lines: [
+      [
+        [139.4, 35.6],
+        [139.55, 35.62],
+        [139.68, 35.58],
+        [139.78, 35.53],
+      ],
+    ],
+  },
+};
+
+// ------------------------------------------
+// 🏙️ 市区町村マスターの解決
+// ------------------------------------------
+test("normalizeMunicipalityCode: 気象庁の7桁コードは先頭5桁の JIS コードになる", () => {
+  assert.equal(normalizeMunicipalityCode("1550400"), "15504");
+  assert.equal(normalizeMunicipalityCode("11219"), "11219");
+  assert.equal(normalizeMunicipalityCode(""), null);
+  assert.equal(normalizeMunicipalityCode(null), null);
+  assert.equal(normalizeMunicipalityCode("1520"), null);
+  assert.equal(normalizeMunicipalityCode("abcdef"), null);
+});
+
+test("resolveMunicipality: コード優先、次に都道府県つき名前一致", () => {
+  // 📌 土砂災害の形（7桁コード）
+  const byCode = resolveMunicipality(MUNICIPALITIES, {
+    cityCode: "1550400",
+    prefName: "新潟県",
+    cityName: "刈羽村",
+  });
+  assert.equal(byCode?.code, "15504");
+  // 📌 避難情報の形（コードなし県は名前で引く）
+  const byName = resolveMunicipality(MUNICIPALITIES, {
+    cityCode: "",
+    prefCode: "12",
+    prefName: "千葉県",
+    cityName: "四街道市",
+  });
+  assert.equal(byName?.code, "12228");
+  // 📌 コードがマスターに無ければ名前へ落ちる
+  const fallback = resolveMunicipality(MUNICIPALITIES, {
+    cityCode: "9999999",
+    prefName: "新潟県",
+    cityName: "柏崎市",
+  });
+  assert.equal(fallback?.code, "15205");
+});
+
+test("resolveMunicipality: 同名市区町村は都道府県の手がかりが無ければ採用しない", () => {
+  assert.equal(resolveMunicipality(MUNICIPALITIES, { cityName: "府中市" }), null);
+  const tokyo = resolveMunicipality(MUNICIPALITIES, { prefName: "東京都", cityName: "府中市" });
+  assert.equal(tokyo?.code, "13206");
+  const hiroshima = resolveMunicipality(MUNICIPALITIES, { prefCode: "34", cityName: "府中市" });
+  assert.equal(hiroshima?.code, "34208");
+  // 📌 都道府県が食い違う名前一致は採用しない
+  assert.equal(
+    resolveMunicipality(MUNICIPALITIES, { prefName: "新潟県", cityName: "四街道市" }),
+    null,
+  );
+  assert.equal(resolveMunicipality(MUNICIPALITIES, { prefName: "新潟県", cityName: "存在しない市" }), null);
+  assert.equal(resolveMunicipality(null, { prefName: "新潟県", cityName: "刈羽村" }), null);
+});
+
+test("prefectureAnchors: 都道府県の全市区町村の外接矩形の四隅を返す", () => {
+  const anchors = prefectureAnchors(MUNICIPALITIES, "15");
+  assert.equal(anchors.length, 4);
+  const lats = anchors.map((a) => a.lat);
+  const lons = anchors.map((a) => a.lon);
+  assert.equal(Math.min(...lats), 37.3282);
+  assert.equal(Math.max(...lats), 37.4242);
+  assert.equal(Math.min(...lons), 138.6005);
+  assert.equal(Math.max(...lons), 138.6268);
+  assert.deepEqual(prefectureAnchors(MUNICIPALITIES, "99"), []);
+  assert.deepEqual(prefectureAnchors(null, "15"), []);
+});
+
+// ------------------------------------------
+// 🌀 台風
+// ------------------------------------------
+// 📌 A.A.S の実フィクスチャ（targetTc の台風第10号 SANBA）を
+// ハブが変換した後の形
+function typhoonEvent(patch: Partial<TyphoonEvent> = {}): TyphoonEvent {
+  return {
+    ...BASE,
+    kind: "typhoon",
+    key: "typhoon:10",
+    source: "jma",
+    sources: ["jma"],
+    number: "10",
+    name: "台風第10号",
+    englishName: "SANBA",
+    lat: 20.5,
+    lon: 130.0,
+    pressureHpa: 985,
+    maxWindMs: 35,
+    lines: ["・台風第10号"],
+    fields: {
+      englishName: "SANBA",
+      maxWindSpeed: 35,
+      name: "台風第10号",
+      position: "北緯20.5度 東経130.0度付近",
+      pressure: 985,
+      typhoonNumber: "10",
+    },
+    time: "",
+    ...patch,
+  };
+}
+
+test("typhoonCoord: 有効な座標だけを通し、(0, 0) は欠測として扱う", () => {
+  assert.deepEqual(typhoonCoord(typhoonEvent()), { lat: 20.5, lon: 130.0 });
+  assert.equal(typhoonCoord(typhoonEvent({ lat: null, lon: null })), null);
+  assert.equal(typhoonCoord(typhoonEvent({ lat: 0, lon: 0 })), null);
+  assert.equal(typhoonCoord(typhoonEvent({ lat: undefined, lon: undefined })), null);
+});
+
+test("typhoonHeroLabel: 番号優先、無ければ名称", () => {
+  assert.equal(typhoonHeroLabel(typhoonEvent()), "台風第10号");
+  assert.equal(typhoonHeroLabel(typhoonEvent({ number: null, name: "熱帯低気圧a", englishName: null })), "熱帯低気圧a");
+});
+
+test("typhoonPositionText: fields の position 原文を優先する", () => {
+  const coord = { lat: 20.5, lon: 130.0 };
+  assert.equal(typhoonPositionText(typhoonEvent(), coord), "北緯20.5度 東経130.0度付近");
+  const fromLines = typhoonEvent({ fields: {}, lines: ["・台風第10号 北緯21.0度 東経131.0度付近"] });
+  assert.match(typhoonPositionText(fromLines, coord), /北緯21\.0度/);
+  const bare = typhoonEvent({ fields: {}, lines: ["・台風第10号"] });
+  assert.match(typhoonPositionText(bare, coord), /北緯20\.5度/);
+});
+
+test("typhoonPanelItems: ヒーロー・中心気圧・最大風速・中心位置が並ぶ", () => {
+  const items = typhoonPanelItems(typhoonEvent(), { lat: 20.5, lon: 130.0 });
+  assert.equal(items[0].values[0], "台風第10号");
+  const labels = items.map((i) => i.label);
+  assert.ok(labels.includes("中心気圧"));
+  assert.ok(labels.includes("最大風速"));
+  assert.ok(labels.includes("中心位置"));
+  const pressure = items.find((i) => i.label === "中心気圧");
+  assert.equal(pressure?.values[0], "985 hPa");
+});
+
+test("typhoonFrameFor: 台風と画角の四隅がすべて余白内に収まる枠を選ぶ", () => {
+  // 📌 選ばれた枠では、吸着なしビューで台風と四隅が余白内に収まる
+  for (const coord of [
+    { lat: 20.5, lon: 130.0 },
+    { lat: 25.0, lon: 128.0 },
+    { lat: 30.0, lon: 135.0 },
+    { lat: 15.0, lon: 132.0 },
+    { lat: 12.0, lon: 140.0 },
+  ]) {
+    const frame = typhoonFrameFor(coord);
+    const coords = [coord, ...typhoonFrameAnchors(frame)];
+    const view = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, true);
+    for (const c of coords) {
+      const p = projectInView(view, c.lat, c.lon);
+      assert.ok(p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN, `x out of frame: ${JSON.stringify(coord)}`);
+      assert.ok(p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN, `y out of frame: ${JSON.stringify(coord)}`);
+    }
+  }
+  // 📌 南の台風ほど北端は下がる（北緯20.5度では 42 のまま収まる）
+  assert.equal(typhoonFrameFor({ lat: 20.5, lon: 130.0 }).latMax, 42);
+  assert.ok(typhoonFrameFor({ lat: 12.0, lon: 140.0 }).latMax < 42);
+});
+
+test("buildTyphoonMapPng: 座標があれば PNG、無ければ null", async () => {
+  const png = await buildTyphoonMapPng(typhoonEvent());
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  assert.equal(await buildTyphoonMapPng(typhoonEvent({ lat: null, lon: null })), null);
+});
+
+// ------------------------------------------
+// 🏞️ 河川観測値
+// ------------------------------------------
+// 📌 川の防災情報の実フィクスチャ（多摩川・調布橋）の形を、
+// 状態が進んだケースに寄せたもの
+function riverEvent(patch: Partial<RiverEvent> = {}): RiverEvent {
+  return {
+    ...BASE,
+    kind: "river",
+    key: "river:level:2132000400004",
+    source: "kawabou",
+    sources: ["kawabou"],
+    metric: "level",
+    stationCode: "2132000400004",
+    stationName: "調布橋",
+    riverName: "多摩川",
+    systemName: "多摩川水系",
+    lat: null,
+    lon: null,
+    value: 3.42,
+    rain10m: null,
+    observedAt: "2026/11/26 11:20",
+    time: "2026/11/26 11:20",
+    levelState: "氾濫危険水位超過",
+    stateSeverity: 4,
+    thresholds: { standby: 1, caution: 2, refuge: 3, danger: 4, flood: 5 },
+    ...patch,
+  };
+}
+
+test("riverValueLabel: 水位は m、雨量は mm、欠測はその旨", () => {
+  assert.equal(riverValueLabel(riverEvent()), "3.42m");
+  assert.equal(riverValueLabel(riverEvent({ metric: "rain", value: 12 })), "12mm");
+  assert.equal(riverValueLabel(riverEvent({ value: null })), "欠測");
+});
+
+test("riverThresholdLadder: 基準水位の昇順に現在値を差し込む", () => {
+  assert.equal(
+    riverThresholdLadder(riverEvent()),
+    "待機 1m / 注意 2m / 避難判断 3m / 現在 3.42m / 危険 4m / 発生 5m",
+  );
+  // 📌 現在値が全ての基準水位を超える場合は末尾
+  assert.match(riverThresholdLadder(riverEvent({ value: 6.1 })), /現在 6\.1m$/);
+  // 📌 欠測なら階段だけ
+  assert.equal(
+    riverThresholdLadder(riverEvent({ value: null })),
+    "待機 1m / 注意 2m / 避難判断 3m / 危険 4m / 発生 5m",
+  );
+  // 📌 基準水位が無ければ空
+  assert.equal(
+    riverThresholdLadder(
+      riverEvent({ thresholds: { standby: null, caution: null, refuge: null, danger: null, flood: null } }),
+    ),
+    "",
+  );
+});
+
+test("riverPanelItems: ヒーローは現在値で、基準水位の階段が付く", () => {
+  const items = riverPanelItems(riverEvent());
+  assert.equal(items[0].kind, "big");
+  assert.equal(items[0].values[0], "3.42m");
+  const ladder = items.find((i) => i.label === "基準水位");
+  assert.ok(ladder);
+  assert.match(ladder.values[0], /現在 3\.42m/);
+  // 📌 雨量観測所には階段が付かず、10分雨量が付く
+  const rain = riverPanelItems(
+    riverEvent({ metric: "rain", value: 12, rain10m: 3, levelState: "平常", stateSeverity: 0 }),
+  );
+  assert.equal(rain.find((i) => i.label === "基準水位"), undefined);
+  assert.equal(rain.find((i) => i.label === "10分雨量")?.values[0], "3mm");
+});
+
+test("buildRiverMapPng: 河川が引ければ PNG、引けなければ null", async () => {
+  const png = await buildRiverMapPng(riverEvent(), RIVERS);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  assert.equal(await buildRiverMapPng(riverEvent({ riverName: "存在しない川" }), RIVERS), null);
+  assert.equal(await buildRiverMapPng(riverEvent(), null), null);
+  // 📌 座標つき（将来のマスタ）の場合も PNG になる
+  const withCoord = await buildRiverMapPng(riverEvent({ lat: 35.62, lon: 139.55 }), RIVERS);
+  assert.ok(withCoord);
+});
+
+// ------------------------------------------
+// 🏞️ ダム諸量
+// ------------------------------------------
+// 📌 川の防災情報の実フィクスチャ（多摩川管内ダム）の形
+function damEvent(patch: Partial<DamEvent> = {}): DamEvent {
+  return {
+    ...BASE,
+    kind: "dam",
+    key: "dam:2137700700001",
+    source: "kawabou",
+    sources: ["kawabou"],
+    damCode: "2137700700001",
+    name: "小河内ダム",
+    riverName: "多摩川",
+    systemName: "多摩川水系",
+    lat: null,
+    lon: null,
+    storageLevel: 511.39,
+    storageRate: 68.7,
+    inflow: 4.01,
+    outflow: 4.01,
+    discharging: true,
+    observedAt: "2026/11/26 11:10",
+    time: "2026/11/26 11:10",
+    ...patch,
+  };
+}
+
+test("damPanelItems: ヒーローは放流状態で、貯水率が併記される", () => {
+  const items = damPanelItems(damEvent());
+  assert.equal(items[0].values[0], "放流中");
+  assert.equal(items[0].color, "#ef6c00");
+  assert.equal(items.find((i) => i.label === "貯水率")?.values[0], "68.7%");
+  assert.equal(items.find((i) => i.label === "全放流量")?.values[0], "4.01m³/s");
+  const stopped = damPanelItems(damEvent({ discharging: false }));
+  assert.equal(stopped[0].values[0], "放流なし");
+  assert.equal(damStateColor(damEvent({ discharging: false })), "#42a5f5");
+});
+
+test("buildDamMapPng: 河川が引ければ PNG、引けなければ null", async () => {
+  const png = await buildDamMapPng(damEvent(), RIVERS);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  assert.equal(await buildDamMapPng(damEvent({ riverName: "存在しない川" }), RIVERS), null);
+  assert.equal(await buildDamMapPng(damEvent(), null), null);
+});
+
+// ------------------------------------------
+// 🏔️ 土砂災害警戒情報
+// ------------------------------------------
+// 📌 A.A.S の実フィクスチャ（VXWW50、新潟県刈羽村）の形
+function sedimentEvent(patch: Partial<SedimentEvent> = {}): SedimentEvent {
+  return {
+    ...BASE,
+    kind: "sediment",
+    key: "sediment:新潟県:刈羽村",
+    prefName: "新潟県",
+    cityName: "刈羽村",
+    cityCode: "1550400",
+    reportDatetime: "2026-11-21T19:42:00+09:00",
+    time: "2026/11/21 19:42",
+    headline: "＜レベル４土砂災害危険警報の補足情報＞土砂災害警戒区域等にお住まいの方は、避難指示などの情報に留意してください。",
+    released: false,
+    ...patch,
+  };
+}
+
+test("sedimentPanelItems: ヒーローは種別名、解除は淡色の解除表示", () => {
+  const items = sedimentPanelItems(sedimentEvent());
+  assert.equal(items[0].values[0], "土砂災害警戒情報");
+  assert.equal(items[0].color, "#d32f2f");
+  const released = sedimentPanelItems(sedimentEvent({ released: true }));
+  assert.equal(released[0].values[0], "解除");
+  assert.equal(released[0].color, "#90a4ae");
+});
+
+test("buildSedimentMapPng: コード解決・名前解決で PNG、特定できなければ null", async () => {
+  const png = await buildSedimentMapPng(sedimentEvent(), MUNICIPALITIES);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  // 📌 コードが無い旧形でも名前で解決する
+  const byName = await buildSedimentMapPng(sedimentEvent({ cityCode: undefined }), MUNICIPALITIES);
+  assert.ok(byName);
+  assert.equal(
+    await buildSedimentMapPng(sedimentEvent({ cityName: "存在しない村", cityCode: "9999999" }), MUNICIPALITIES),
+    null,
+  );
+  assert.equal(await buildSedimentMapPng(sedimentEvent(), null), null);
+});
+
+// ------------------------------------------
+// 🏠 避難情報
+// ------------------------------------------
+// 📌 保持中の実イベント（千葉県四街道市、レベル4）の形
+function evacuationEvent(patch: Partial<EvacuationEvent> = {}): EvacuationEvent {
+  return {
+    ...BASE,
+    kind: "evacuation",
+    key: "evacuation:12:四街道市",
+    source: "evac-portal",
+    sources: ["evac-portal"],
+    prefCode: "12",
+    prefName: "千葉県",
+    cityCode: "",
+    cityName: "四街道市",
+    status: "issued",
+    maxLevel: 4,
+    headline: "令和8年台風第25号",
+    announcedAt: "2026/09/21 14:18",
+    time: "2026/09/21 14:18",
+    districts: [
+      {
+        name: "土砂災害警戒区域、土砂災害特別警戒区域",
+        category: "避難指示",
+        level: 4,
+        status: "issued",
+        issuedAt: "2026/09/21 13:57",
+        households: 464,
+        people: 996,
+      },
+    ],
+    totalHouseholds: 464,
+    totalPeople: 996,
+    official: true,
+    sourceUrl: "https://www.bousai.pref.chiba.lg.jp/",
+    ...patch,
+  };
+}
+
+test("evacuationPanelItems: ヒーローは警戒レベルで、地区と世帯数が付く", () => {
+  const items = evacuationPanelItems(evacuationEvent());
+  assert.equal(items[0].values[0], "レベル4 避難指示");
+  assert.equal(items[0].color, "#8e24aa");
+  assert.equal(items.find((i) => i.label === "対象地区")?.values[0], "1地区");
+  assert.equal(items.find((i) => i.label === "対象世帯数・人数")?.values[0], "464世帯 / 996人");
+  // 📌 解除は灰色の解除表示、レベル不明の発令はオレンジの発令中
+  const lifted = evacuationPanelItems(evacuationEvent({ status: "lifted", maxLevel: null }));
+  assert.equal(lifted[0].values[0], "解除");
+  assert.equal(lifted[0].color, "#78909c");
+  const noLevel = evacuationPanelItems(evacuationEvent({ maxLevel: null }));
+  assert.equal(noLevel[0].values[0], "発令中");
+  assert.equal(noLevel[0].color, "#ef6c00");
+});
+
+test("evacuationMapCredit: 出典は由来で出し分ける", () => {
+  assert.match(evacuationMapCredit(evacuationEvent()), /都道府県防災ポータル/);
+  assert.match(evacuationMapCredit(evacuationEvent({ official: false })), /Yahoo!天気・災害/);
+});
+
+test("buildEvacuationMapPng: 名前解決・コード解決で PNG、特定できなければ null", async () => {
+  const png = await buildEvacuationMapPng(evacuationEvent(), MUNICIPALITIES);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  // 📌 埼玉県の形（JIS 5桁コードあり）
+  const saitama = await buildEvacuationMapPng(
+    evacuationEvent({
+      key: "evacuation:11:11219",
+      prefCode: "11",
+      prefName: "埼玉県",
+      cityCode: "11219",
+      cityName: "上尾市",
+      districts: [],
+      maxLevel: null,
+    }),
+    MUNICIPALITIES,
+  );
+  assert.ok(saitama);
+  assert.equal(
+    await buildEvacuationMapPng(evacuationEvent({ cityName: "存在しない市", cityCode: "" }), MUNICIPALITIES),
+    null,
+  );
+  assert.equal(await buildEvacuationMapPng(evacuationEvent(), null), null);
+});
