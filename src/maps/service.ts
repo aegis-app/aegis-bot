@@ -30,6 +30,7 @@ import type {
   VolcanoEvent,
   WarningEvent,
 } from "../types.js";
+import type { PrimaryAreasMaster } from "./area-fill.js";
 import { buildDamMapPng } from "./dam-map.js";
 import { buildPrefStationIndex, type PrefStationIndex } from "./eew-area-coords.js";
 import { buildEewMapPng } from "./eew-map.js";
@@ -104,6 +105,21 @@ export class MapService implements MapProvider {
     return Object.keys(valid).length > 0 ? valid : null;
   }
 
+  // 🗾 一次細分区域ポリゴン（primary-areas）を用意する。形が不正な
+  // 区域は落とし、使える区域が無ければ null（最終段は発火しない）
+  private async primaryAreas(): Promise<PrimaryAreasMaster | null> {
+    const data = (await this.masterCache.get("primary-areas")) as PrimaryAreasMaster | null;
+    const areas = data?.areas;
+    if (!areas || typeof areas !== "object") return null;
+    const valid: PrimaryAreasMaster["areas"] = {};
+    for (const [code, entry] of Object.entries(areas)) {
+      if (entry && Array.isArray(entry.polygons) && entry.polygons.length > 0) {
+        valid[code] = entry;
+      }
+    }
+    return Object.keys(valid).length > 0 ? { areas: valid } : null;
+  }
+
   async generate(event: NotifiableEvent): Promise<OutgoingAttachment | null> {
     try {
       if (event.kind === "quake") {
@@ -145,25 +161,25 @@ export class MapService implements MapProvider {
       if (event.kind === "warning") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildWarningMapPng(event as WarningEvent, regions);
+        const png = await buildWarningMapPng(event as WarningEvent, regions, await this.primaryAreas());
         return png ? { name: "warning-map.png", data: png } : null;
       }
       if (event.kind === "tornado") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildTornadoMapPng(event as TornadoEvent, regions);
+        const png = await buildTornadoMapPng(event as TornadoEvent, regions, await this.primaryAreas());
         return png ? { name: "tornado-map.png", data: png } : null;
       }
       if (event.kind === "record-rain") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildRecordRainMapPng(event as RecordRainEvent, regions);
+        const png = await buildRecordRainMapPng(event as RecordRainEvent, regions, await this.primaryAreas());
         return png ? { name: "record-rain-map.png", data: png } : null;
       }
       if (event.kind === "linear-rain") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildLinearRainMapPng(event as LinearRainEvent, regions);
+        const png = await buildLinearRainMapPng(event as LinearRainEvent, regions, await this.primaryAreas());
         return png ? { name: "linear-rain-map.png", data: png } : null;
       }
       if (event.kind === "heat") {

@@ -3,8 +3,9 @@
 // ==========================================
 // 📌 対象の一次細分区域を EEW 細分区域ポリゴンへ解決し、区域内
 // の最大重要度の色で塗る。区域名の解決は area-fill.ts（2026-11-30
-// の保持イベント 89 件で 87 件解決、残る宮城県「東部」「西部」は
-// EEW 区域に対応する区分が無く原理的に解決不可）。
+// の保持イベント 89 件で 87 件解決）。名前で対応付けできない
+// 宮城県「東部」「西部」は、区域コードで一次細分区域ポリゴン
+// （primary-areas）を引く最終段で塗る。
 // 📌 解決できない場合は塗りなしで都道府県全体のビュー＋パネル
 // 表示へ縮退し、パネルにその旨を注記する。都道府県自体が引け
 // なければ null（Embed のみ）。
@@ -14,7 +15,15 @@
 import { isoToJstLabel } from "../embeds/common.js";
 import { warningLines, warningSeverityLabel } from "../embeds/warning.js";
 import type { WarningEvent } from "../types.js";
-import { fillSpecForRegions, matchSubdivisions, prefRegionNames, regionAnchors } from "./area-fill.js";
+import {
+  fillSpecForRegions,
+  matchSubdivisions,
+  prefRegionNames,
+  primaryFallbackForCode,
+  regionAnchors,
+  PRIMARY_AREA_CREDIT_SUFFIX,
+  type PrimaryAreasMaster,
+} from "./area-fill.js";
 import {
   assembleReportMap,
   dateValues,
@@ -33,7 +42,7 @@ export const WARNING_SEVERITY_COLORS: Record<number, string> = {
 export const WARNING_RELEASED_COLOR = "#90a4ae";
 
 export interface WarningFillPlan {
-  // 🗺️ 塗る EEW 細分区域名
+  // 🗺️ 塗る区域名（EEW 細分区域名、または一次細分区域の表示キー）
   matched: string[];
   // 🎨 塗り色
   color: string;
@@ -41,13 +50,24 @@ export interface WarningFillPlan {
   anchors: { lat: number; lon: number }[];
   // 📌 細分区域を特定できず都道府県表示へ縮退したか
   prefFallback: boolean;
+  // 🗺️ 塗りに使う区域表（一次細分区域を合体させた場合はそちら）
+  fillRegions: RegionPolygons;
+  // 📌 一次細分区域ポリゴン（primary-areas）で塗ったか
+  usedPrimary: boolean;
 }
 
 /**
  * 🗺️ 警報イベントの塗り計画を立てる（純粋関数）。
  * 都道府県自体が引けなければ null。
+ * 📌 解決の順序は 名前解決 → 一次細分区域ポリゴン（区域コード）
+ * → 都道府県表示への縮退。一次細分区域の段は名前解決が空の
+ * 場合にだけ発火し、名前で解決できた結果は変えない。
  */
-export function warningFillPlan(e: WarningEvent, regions: RegionPolygons): WarningFillPlan | null {
+export function warningFillPlan(
+  e: WarningEvent,
+  regions: RegionPolygons,
+  primaryAreas?: PrimaryAreasMaster | null,
+): WarningFillPlan | null {
   if (!regions) return null;
   const matched = matchSubdivisions(regions, e.prefName, e.areaName);
   const released = e.released || e.maxSeverity <= 0;
@@ -55,12 +75,39 @@ export function warningFillPlan(e: WarningEvent, regions: RegionPolygons): Warni
     ? WARNING_RELEASED_COLOR
     : (WARNING_SEVERITY_COLORS[e.maxSeverity] ?? "#757575");
   if (matched.length > 0) {
-    return { matched, color, anchors: regionAnchors(regions, matched), prefFallback: false };
+    return {
+      matched,
+      color,
+      anchors: regionAnchors(regions, matched),
+      prefFallback: false,
+      fillRegions: regions,
+      usedPrimary: false,
+    };
+  }
+  // 📌 最終段: 名前で対応付けできない区域（宮城県東部・西部）は
+  // 区域コードで一次細分区域ポリゴンそのものを引く
+  const primary = primaryFallbackForCode(regions, primaryAreas, e.areaCode);
+  if (primary) {
+    return {
+      matched: [primary.key],
+      color,
+      anchors: regionAnchors(primary.regions, [primary.key]),
+      prefFallback: false,
+      fillRegions: primary.regions,
+      usedPrimary: true,
+    };
   }
   // 📌 縮退: 都道府県全体をビュー範囲にし、塗りはしない
   const prefNames = prefRegionNames(regions, e.prefName);
   if (prefNames.length === 0) return null;
-  return { matched: [], color, anchors: regionAnchors(regions, prefNames), prefFallback: true };
+  return {
+    matched: [],
+    color,
+    anchors: regionAnchors(regions, prefNames),
+    prefFallback: true,
+    fillRegions: regions,
+    usedPrimary: false,
+  };
 }
 
 // 📝 ヒーローに載せる最も強い警報・注意報の名前
@@ -128,10 +175,11 @@ export function warningPanelItems(e: WarningEvent, plan: WarningFillPlan): Repor
 export async function buildWarningMapPng(
   e: WarningEvent,
   regions: RegionPolygons | null,
+  primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   if (!regions) return null;
-  const plan = warningFillPlan(e, regions);
+  const plan = warningFillPlan(e, regions, primaryAreas);
   if (!plan) return null;
   const items = warningPanelItems(e, plan);
   const released = e.released || e.maxSeverity <= 0;
@@ -146,7 +194,12 @@ export async function buildWarningMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 警報・注意報｜A.A.S 編集電文",
     labelMode: "plan",
-    regionFill: fillSpecForRegions(regions, plan.matched, plan.color),
+    regionFill: fillSpecForRegions(
+      plan.fillRegions,
+      plan.matched,
+      plan.color,
+      plan.usedPrimary ? PRIMARY_AREA_CREDIT_SUFFIX : undefined,
+    ),
     now: opts.now,
   });
 }

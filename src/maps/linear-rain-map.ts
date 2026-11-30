@@ -10,7 +10,13 @@
 // 判断記録）。
 import { isoToJstLabel } from "../embeds/common.js";
 import type { LinearRainEvent } from "../types.js";
-import { fillSpecForRegions, regionAnchors, resolveAreasRegions } from "./area-fill.js";
+import {
+  fillCreditSuffix,
+  fillSpecForRegions,
+  regionAnchors,
+  resolveAreasWithPrimaryFallback,
+  type PrimaryAreasMaster,
+} from "./area-fill.js";
 import {
   assembleReportMap,
   dateValues,
@@ -71,10 +77,13 @@ export function linearRainPanelItems(e: LinearRainEvent): ReportPanelItem[] {
 export async function buildLinearRainMapPng(
   e: LinearRainEvent,
   regions: RegionPolygons | null,
+  primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   if (!regions) return null;
-  const matched = resolveAreasRegions(regions, e.areas ?? []);
+  // 📌 名前解決が最終段（一次細分区域ポリゴン）を含む
+  const resolved = resolveAreasWithPrimaryFallback(regions, primaryAreas, e.areas ?? []);
+  const matched = resolved.matched;
   if (matched.length === 0) return null;
   const items = linearRainPanelItems(e);
   return assembleReportMap({
@@ -83,12 +92,17 @@ export async function buildLinearRainMapPng(
     issueTime: isoToJstLabel(e.reportDatetime),
     points: [],
     hypo: null,
-    viewCoords: regionAnchors(regions, matched),
+    viewCoords: regionAnchors(resolved.regions, matched),
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 顕著な大雨に関する気象情報｜A.A.S 編集電文",
     labelMode: "plan",
-    regionFill: fillSpecForRegions(regions, matched, LINEAR_RAIN_FILL_COLOR),
+    regionFill: fillSpecForRegions(
+      resolved.regions,
+      matched,
+      LINEAR_RAIN_FILL_COLOR,
+      fillCreditSuffix(resolved.usedEew, resolved.usedPrimary),
+    ),
     now: opts.now,
   });
 }
