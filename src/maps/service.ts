@@ -133,7 +133,13 @@ export class MapService implements MapProvider {
       }
       if (event.kind === "volcano") {
         const data = (await this.masterCache.get("volcanoes")) as VolcanoesMaster | null;
-        const png = await buildVolcanoMapPng(event as VolcanoEvent, data?.volcanoes ?? null);
+        // 🏙️ 対象市町村の代表点は画角の決定にだけ使う
+        const muni = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
+        const png = await buildVolcanoMapPng(
+          event as VolcanoEvent,
+          data?.volcanoes ?? null,
+          muni?.municipalities ?? null,
+        );
         return png ? { name: "volcano-map.png", data: png } : null;
       }
       if (event.kind === "warning") {
