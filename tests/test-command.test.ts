@@ -24,7 +24,7 @@ import { buildTsunamiMapPng } from "../src/maps/tsunami-map.js";
 import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
 import type { MasterDatasetInfo } from "../src/types.js";
 
-test("masterCountLines: 全9データセットを表示名つきで並べ、件数は桁区切り", () => {
+test("masterCountLines: 全10データセットを表示名つきで並べ、件数は桁区切り", () => {
   const index: MasterDatasetInfo[] = [
     { name: "stations", count: 4321, generatedAt: null, available: true },
     { name: "station-prefs", count: 4321, generatedAt: null, available: true },
@@ -35,11 +35,13 @@ test("masterCountLines: 全9データセットを表示名つきで並べ、件�
     { name: "volcanoes", count: 111, generatedAt: null, available: true },
     { name: "rivers", count: 10000, generatedAt: null, available: true },
     { name: "amedas", count: 1287, generatedAt: null, available: true },
+    { name: "municipalities", count: 1898, generatedAt: null, available: true },
   ];
   const lines = masterCountLines(index);
-  assert.equal(lines.length, 9);
+  assert.equal(lines.length, 10);
   assert.equal(lines[0], "震度観測点: 4,321 件");
   assert.equal(lines[7], "河川: 10,000 件");
+  assert.equal(lines[9], "市区町村: 1,898 件");
 });
 
 test("masterCountLines: count が null のものと索引に無いものは「未取得」", () => {
