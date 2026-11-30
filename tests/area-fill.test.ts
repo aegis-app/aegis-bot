@@ -54,6 +54,12 @@ const REGIONS: RegionPolygons = {
   京都府北部: { code: 20, pref: "京都", polygons: square(135.3, 35.4) },
   福岡県北九州: { code: 21, pref: "福岡県", polygons: square(130.8, 33.8) },
   福岡県福岡: { code: 22, pref: "福岡県", polygons: square(130.3, 33.5) },
+  福岡県筑豊: { code: 44, pref: "福岡県", polygons: square(130.7, 33.6) },
+  福岡県筑後: { code: 45, pref: "福岡県", polygons: square(130.5, 33.2) },
+  熊本県熊本: { code: 46, pref: "熊本県", polygons: square(130.7, 32.8) },
+  熊本県阿蘇: { code: 47, pref: "熊本県", polygons: square(131, 32.9) },
+  熊本県球磨: { code: 48, pref: "熊本県", polygons: square(130.8, 32.3) },
+  熊本県天草・芦北: { code: 49, pref: "熊本県", polygons: square(130.2, 32.5) },
   鹿児島県薩摩: { code: 23, pref: "鹿児島県", polygons: square(130.5, 31.5) },
   鹿児島県大隅: { code: 24, pref: "鹿児島県", polygons: square(131, 31) },
   千葉県東部: { code: 25, pref: "千葉県", polygons: square(140.3, 35.5) },
@@ -155,6 +161,21 @@ test("matchSubdivisions: 一次細分区域の束の対応表（南部・小笠�
   assert.deepEqual(matchSubdivisions(REGIONS, "東京都", "小笠原諸島"), ["小笠原"]);
   // 📌 束の対応はイベントの都道府県の候補だけに限る（上の各
   // deepEqual が、他県の区域が混ざらないことの固定も兼ねる）
+});
+
+test("matchSubdivisions: 県名と同名の一次細分区域は県名接頭辞で膨らまない（福岡地方・熊本地方）", () => {
+  // 📌 「地方」を落とした形（福岡・熊本）が県名（福岡県・熊本県）
+  // の接頭辞でもあるため、前方一致が同県の全区域に当たって塗り
+  // すぎていた。末尾一致（県名を除いた部分の完全一致）で、その
+  // 区域だけに確定することを固定する
+  assert.deepEqual(matchSubdivisions(REGIONS, "福岡県", "福岡地方"), ["福岡県福岡"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "熊本県", "熊本地方"), ["熊本県熊本"]);
+  // 📌 同県の他の一次細分区域は従来どおり個別に引ける
+  assert.deepEqual(matchSubdivisions(REGIONS, "福岡県", "筑豊地方"), ["福岡県筑豊"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "福岡県", "筑後地方"), ["福岡県筑後"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "熊本県", "阿蘇地方"), ["熊本県阿蘇"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "熊本県", "球磨地方"), ["熊本県球磨"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "熊本県", "天草・芦北地方"), ["熊本県天草・芦北"]);
 });
 
 test("matchSubdivisions: EEW 区域が1つだけの県はその区域が粒度（奈良県）", () => {

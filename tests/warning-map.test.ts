@@ -48,6 +48,14 @@ const REGIONS: RegionPolygons = {
   鹿児島県種子島: { code: 9, pref: "鹿児島県", polygons: square(130.9, 30.6, 0.4) },
   鹿児島県屋久島: { code: 10, pref: "鹿児島県", polygons: square(130.5, 30.3, 0.3) },
   奈良県: { code: 11, pref: "奈良県", polygons: square(135.8, 34.3, 0.8) },
+  福岡県福岡: { code: 12, pref: "福岡県", polygons: square(130.3, 33.5) },
+  福岡県北九州: { code: 13, pref: "福岡県", polygons: square(130.8, 33.8) },
+  福岡県筑豊: { code: 14, pref: "福岡県", polygons: square(130.7, 33.6) },
+  福岡県筑後: { code: 15, pref: "福岡県", polygons: square(130.5, 33.2) },
+  熊本県熊本: { code: 16, pref: "熊本県", polygons: square(130.7, 32.8) },
+  熊本県阿蘇: { code: 17, pref: "熊本県", polygons: square(131, 32.9) },
+  熊本県球磨: { code: 18, pref: "熊本県", polygons: square(130.8, 32.3) },
+  熊本県天草・芦北: { code: 19, pref: "熊本県", polygons: square(130.2, 32.5) },
 };
 
 function warningEvent(patch: Partial<WarningEvent> = {}): WarningEvent {
@@ -201,6 +209,52 @@ test("warningFillPlan: 実イベント（奈良県南部の濃霧注意報）は
   assert.ok(plan);
   assert.equal(plan.prefFallback, false);
   assert.deepEqual(plan.matched, ["奈良県"]);
+});
+
+test("warningFillPlan: 実イベント（福岡地方の強風注意報）は福岡県福岡だけへ解決する", () => {
+  // 📌 2026-11-30 の実イベントの形（VPWW53 由来、areaCode 400010）。
+  // 「地方」を落とした「福岡」が県名の接頭辞でもあるため、前方一致
+  // で同県4区域すべてを塗っていた（塗りすぎ）。末尾一致で福岡県
+  // 福岡だけに確定する
+  const e = warningEvent({
+    key: "warning:400000:400010",
+    officeCode: "400000",
+    prefName: "福岡県",
+    areaCode: "400010",
+    areaName: "福岡地方",
+    reportDatetime: "2026-11-30T07:55:00+09:00",
+    time: "2026-11-30T07:55:00+09:00",
+    headline: "福岡、北九州地方では、強風に注意してください。",
+    warnings: [{ code: "15", name: "強風注意報", status: "継続", severity: 2 }],
+    source: "jma-xml",
+    sources: ["jma-xml"],
+  });
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  assert.equal(plan.prefFallback, false);
+  assert.deepEqual(plan.matched, ["福岡県福岡"]);
+});
+
+test("warningFillPlan: 実イベント（熊本地方の濃霧注意報）は熊本県熊本だけへ解決する", () => {
+  // 📌 2026-11-30 の実イベントの形（VPWW53 由来、areaCode 430010）。
+  // 福岡地方と同じ塗りすぎ（同県4区域すべて）が起きていた
+  const e = warningEvent({
+    key: "warning:430000:430010",
+    officeCode: "430000",
+    prefName: "熊本県",
+    areaCode: "430010",
+    areaName: "熊本地方",
+    reportDatetime: "2026-11-30T04:58:00+09:00",
+    time: "2026-11-30T04:58:00+09:00",
+    headline: "熊本県では、濃霧による視程障害に注意してください。",
+    warnings: [{ code: "20", name: "濃霧注意報", status: "継続", severity: 2 }],
+    source: "jma-xml",
+    sources: ["jma-xml"],
+  });
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  assert.equal(plan.prefFallback, false);
+  assert.deepEqual(plan.matched, ["熊本県熊本"]);
 });
 
 test("buildWarningMapPng: 都道府県が引けなければ null", async () => {
