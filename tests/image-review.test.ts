@@ -1,0 +1,143 @@
+// ==========================================
+// 🧪 全種別の画像生成の見直し（2026-11-30）の回帰テスト
+// ==========================================
+// 📌 実イベントのサンプル描画を目視確認して見つけた不具合:
+// - 値（value 種別）が長いとパネル右端を突き抜けてはみ出す
+//   （国外地震の津波「若干の海面変動（心配なし）」）
+// - 折り返し項目（epicenter 種別）が行数上限で無言に切れる
+//   （警報・線状降水帯・土砂災害の見出し、河川の基準水位）
+// - 河川の基準水位の階段が途中で切れ、危険・発生が見えない
+// - 津波の見出しが「津波情報（津波情報）」と重なる
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
+import { FONT_STACK } from "../src/fonts.js";
+import {
+  OVERVIEW_Y,
+  PANEL_W,
+  fitValueFontSize,
+  panelLayout,
+  wrapText,
+} from "../src/maps/core.js";
+import { quakePanelItems } from "../src/maps/quake-map.js";
+import { riverPanelItems, riverThresholdLadder } from "../src/maps/river-map.js";
+import { tsunamiMapTitle } from "../src/maps/tsunami-map.js";
+import type { QuakeEvent, RiverEvent } from "../src/types.js";
+
+const ctx = createCanvas(8, 8).getContext("2d");
+const PANEL_TEXT_W = PANEL_W - 40;
+
+// 📝 折り返し: 収まらない文章は最終行が「…」で終わり、省略が分かる
+test("wrapText truncates with an ellipsis instead of silently dropping text", () => {
+  ctx.font = `bold 23px ${FONT_STACK}`;
+  const headline = "宗谷地方では、強風や急な強い雨、落雷、濃霧による視程障害に注意してください。";
+  const lines = wrapText(ctx, headline, PANEL_TEXT_W, 2);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].endsWith("…"), `expected ellipsis, got: ${lines[1]}`);
+  for (const line of lines) {
+    assert.ok(ctx.measureText(line).width <= PANEL_TEXT_W, `line too wide: ${line}`);
+  }
+});
+
+// 📝 折り返し: 収まる文章には省略記号を付けない
+test("wrapText leaves fitting text untouched", () => {
+  ctx.font = `bold 23px ${FONT_STACK}`;
+  assert.deepEqual(wrapText(ctx, "天草灘", PANEL_TEXT_W, 2), ["天草灘"]);
+  const twoLines = wrapText(ctx, "宜蘭縣政府東南方 3.7 公里 （位於宜蘭縣五結鄉）", PANEL_TEXT_W, 2);
+  assert.ok(!twoLines.join("").includes("…"));
+});
+
+// 📐 値のフォント縮小: 津波の長い文言がパネル幅に収まるサイズになる
+test("fitValueFontSize shrinks long values to fit the panel", () => {
+  const term = "若干の海面変動（心配なし）";
+  const size = fitValueFontSize(ctx, term, PANEL_TEXT_W);
+  assert.ok(size < 29, `expected shrink, got ${size}`);
+  ctx.font = `bold ${size}px ${FONT_STACK}`;
+  assert.ok(ctx.measureText(term).width <= PANEL_TEXT_W);
+  // 📌 短い値は従来どおり 29px
+  assert.equal(fitValueFontSize(ctx, "M7.5", PANEL_TEXT_W), 29);
+});
+
+// 🌋 国外・震度観測なし地震のパネル: 津波項目の値が幅に収まる
+test("foreign no-intensity quake panel tsunami value fits after shrink", () => {
+  const e = {
+    kind: "quake",
+    key: "551:2026/11/30 12:08:00|@51.6,177.0",
+    telegramId: "x",
+    time: "2026/11/30 12:08:00",
+    announcedTime: "2026/11/30 12:54:35",
+    originTime: "2026/11/30 12:08:00",
+    hypocenter: "アリューシャン列島ラット諸島",
+    magnitude: 7.5,
+    depthKm: null,
+    maxScale: -1,
+    tsunamiKind: "NonEffective",
+    tsunamiText: null,
+    foreign: true,
+    issueType: "Foreign",
+    issueCorrect: "None",
+    lat: 51.6,
+    lon: 177.0,
+    topPoint: null,
+    topPointIsArea: false,
+    prefScales: [],
+    points: [],
+    source: "p2p",
+    sources: ["dmdss", "p2p"],
+    receivedAt: "2026-11-30T03:33:58.138Z",
+    updatedAt: "2026-11-30T03:54:50.402Z",
+  } as unknown as QuakeEvent;
+  const items = quakePanelItems(e);
+  const tsunami = items.find((i) => i.label === "津波");
+  assert.ok(tsunami, "tsunami item exists");
+  assert.equal(tsunami.values[0], "若干の海面変動（心配なし）");
+  const size = fitValueFontSize(ctx, tsunami.values[0], PANEL_TEXT_W);
+  ctx.font = `bold ${size}px ${FONT_STACK}`;
+  assert.ok(ctx.measureText(tsunami.values[0]).width <= PANEL_TEXT_W);
+});
+
+const RIVER = {
+  kind: "river",
+  key: "river:level:2132000400004",
+  source: "kawabou",
+  sources: ["kawabou"],
+  metric: "level",
+  stationCode: "2132000400004",
+  stationName: "調布橋",
+  riverName: "多摩川",
+  systemName: "多摩川水系",
+  lat: null,
+  lon: null,
+  value: 3.42,
+  rain10m: null,
+  observedAt: "2026/11/26 11:20",
+  time: "2026/11/26 11:20",
+  levelState: "氾濫危険水位超過",
+  stateSeverity: 4,
+  thresholds: { standby: 1.0, caution: 2.0, refuge: 3.0, danger: 4.0, flood: 5.0 },
+  receivedAt: "2026-11-30T00:00:00.000Z",
+  updatedAt: "2026-11-30T00:00:00.000Z",
+} as unknown as RiverEvent;
+
+// 📏 基準水位の階段: 3行まで許し、危険・発生まで欠かさず収まる
+test("river threshold ladder is fully visible within the panel", () => {
+  const ladder = riverThresholdLadder(RIVER);
+  assert.ok(ladder.includes("危険 4m") && ladder.includes("発生 5m"));
+  const items = riverPanelItems(RIVER);
+  const item = items.find((i) => i.label === "基準水位");
+  assert.ok(item, "ladder item survives the fit check");
+  assert.equal(item.maxLines, 3);
+  ctx.font = `bold 23px ${FONT_STACK}`;
+  const lines = wrapText(ctx, ladder, PANEL_TEXT_W, item.maxLines ?? 2);
+  assert.equal(lines.join(""), ladder, "ladder renders in full without truncation");
+  // 📐 パネル全体が概観図の上端までに収まる
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+});
+
+// 🌊 津波の見出し: 区分名が「津波情報」のときは重ねない
+test("tsunami map title does not duplicate the grade label", () => {
+  assert.equal(tsunamiMapTitle("Unknown"), "津波情報");
+  assert.equal(tsunamiMapTitle("MajorWarning"), "津波情報（大津波警報）");
+  assert.equal(tsunamiMapTitle("Warning"), "津波情報（津波警報）");
+  assert.equal(tsunamiMapTitle("Watch"), "津波情報（津波注意報）");
+});
