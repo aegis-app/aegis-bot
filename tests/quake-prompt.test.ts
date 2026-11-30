@@ -101,9 +101,16 @@ test("quakeKindLabel: 段階と国外で見出しを切り替える", () => {
   );
 });
 
-test("国外地震の Embed: 見出しと震源地名は従来どおり", () => {
+test("国外地震の Embed: 見出しに地域を併記する（Issue #30）", () => {
   const embed = buildQuakeEmbed(
-    detailQuake({ foreign: true, issueType: "Foreign", originTime: "2026/11/29 21:48:00", hypocenter: "インドネシア付近" }),
+    detailQuake({
+      foreign: true,
+      issueType: "Foreign",
+      originTime: "2026/11/29 21:48:00",
+      hypocenter: "インドネシア付近",
+      lat: -5.2,
+      lon: 102.3,
+    }),
   ).toJSON();
-  assert.equal(embed.title, "国外地震情報 インドネシア付近");
+  assert.equal(embed.title, "国外地震情報（インドネシア） インドネシア付近");
 });
