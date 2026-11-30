@@ -148,24 +148,86 @@ export function resolveTsunamiAreaPoints(
 // 電文に無いため、区分で門前払いする（捏造しない）
 const ARRIVAL_LABEL_GRADES: ReadonlySet<string> = new Set(["MajorWarning", "Warning", "Watch", "Advisory"]);
 
+// 📝 ラベル文字列の全角英数字・記号を半角へ寄せる（地図の脇
+// ラベル専用。箱の幅を狭くするため。パネル・凡例・Embed の
+// 本文は電文表記の全角のままにする）
+export function toHalfWidthLabelText(s: string): string {
+  return s.replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+}
+
+// 📊 予想高さの最頻値（既定値として凡例へ寄せるための集計結果）
+export interface TsunamiHeightDefault {
+  // 📝 最頻の予想高さラベル（電文表記のまま）
+  label: string;
+  // 📌 描画対象の全区域がこの高さかどうか
+  allZones: boolean;
+}
+
+/**
+ * 📊 描画対象の区域について、予想高さの最頻値を求める。
+ * 全区域に同じ高さを繰り返し出すのは情報量ゼロのノイズになる
+ * ため、一意な最頻値は区域ラベルから外して凡例の既定に寄せる。
+ * 最頻値が一意に定まり、かつ2件以上で現れる場合だけ返す
+ * （同数で並ぶ場合は既定を決めない。1件だけの高さは「繰り返し」
+ * ではないため既定化しない）。
+ */
+export function modalTsunamiHeight(
+  points: { maxHeightLabel: string | null }[],
+): TsunamiHeightDefault | null {
+  const counts = new Map<string, number>();
+  for (const p of points) {
+    if (p.maxHeightLabel) counts.set(p.maxHeightLabel, (counts.get(p.maxHeightLabel) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  let tied = false;
+  for (const [label, count] of counts) {
+    if (count > bestCount) {
+      best = label;
+      bestCount = count;
+      tied = false;
+    } else if (count === bestCount) {
+      tied = true;
+    }
+  }
+  if (best === null || tied || bestCount < 2) return null;
+  return { label: best, allZones: points.every((p) => p.maxHeightLabel === best) };
+}
+
+// 📝 既定の予想高さを凡例で示す文面（高さは電文表記のまま出す）
+export function tsunamiHeightLegend(d: TsunamiHeightDefault): string {
+  return d.allZones
+    ? `予想高さ：${d.label}（全区域）`
+    : `特記なき区域の予想高さ：${d.label}`;
+}
+
 /**
  * 📝 マーカー脇に添える詳細ラベル（MapPoint.labelText 用）。
  * - 予想高さ: マーカー内に入り切らず区分の1文字へ縮退した場合
  *   は、脇に必ず全文を添える（マーカー内に出ている短い高さは
  *   二重に出さない）。高さの有無にかかわらず「常時見える」状態
- *   を保つための規則
+ *   を保つための規則。ただし既定の高さ（opts.defaultHeightLabel、
+ *   最頻値）と同じ区域は出さない（凡例が既定として示すため）
  * - 第1波到達予想: 警報・注意報級で電文が到達予想を持っている
  *   場合だけ「第1波 HH:MM」を併記する
- * どちらも無ければ null（脇ラベルなし）。
+ * どちらも無ければ null（脇ラベルなし）。文面の英数字・記号は
+ * 半角へ寄せて箱を狭くする（電文表記はパネル・凡例側に残る）。
  */
-export function tsunamiPointLabel(p: {
-  grade: string;
-  maxHeightLabel: string | null;
-  arrivalLabel: string | null;
-}): string | null {
+export function tsunamiPointLabel(
+  p: {
+    grade: string;
+    maxHeightLabel: string | null;
+    arrivalLabel: string | null;
+  },
+  opts: { defaultHeightLabel?: string | null } = {},
+): string | null {
   const parts: string[] = [];
-  if (p.maxHeightLabel && tsunamiMarkerLabel(p) !== p.maxHeightLabel) {
-    parts.push(p.maxHeightLabel);
+  if (
+    p.maxHeightLabel &&
+    p.maxHeightLabel !== (opts.defaultHeightLabel ?? null) &&
+    tsunamiMarkerLabel(p) !== p.maxHeightLabel
+  ) {
+    parts.push(toHalfWidthLabelText(p.maxHeightLabel));
   }
   if (ARRIVAL_LABEL_GRADES.has(p.grade) && p.arrivalLabel) {
     parts.push(`第1波 ${p.arrivalLabel}`);

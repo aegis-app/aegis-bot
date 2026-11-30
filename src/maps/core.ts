@@ -538,6 +538,10 @@ export interface PointLabelJob {
   text: string;
   // 📌 震源ラベルかどうか（色を変える）
   isHypo?: boolean;
+  // 🚫 重ならない候補が無ければ落とす（任意。指定しないジョブは
+  // 従来どおり重なり最小の候補へ置く。重なったまま・欠けたまま
+  // 描くより出さない方が正しい詳細ラベル用。津波のみが使う）
+  dropIfBlocked?: boolean;
 }
 
 export interface PlacedPointLabel {
@@ -562,6 +566,9 @@ export function measureLabel(ctx: SKRSContext2D, text: string): { w: number; h: 
 //   全て塞がっていれば、試した候補の中で重なり面積が最小のものに置く。
 //   72px より遠くには置かない（引き出し線で遠方へ逃がす方式は
 //   Issue #10 で廃止した。線が読みにくく、対応関係も分かりにくいため）。
+//   dropIfBlocked のジョブは最小重なりへの逃がしをせず、中心合わせ
+//   で置けなければ縁合わせ（上下左右）の候補も試し、それでも完全に
+//   空いた候補が無ければ落とす。
 // mode="choose": 上下左右の chooseLabelRect で探す。
 export function planPointLabels(
   ctx: SKRSContext2D,
@@ -608,7 +615,30 @@ export function planPointLabels(
           }
         }
       }
-      rect ??= best;
+      // 📐 落下指定のジョブだけ、中心合わせで置けなければ縁を
+      // 合わせた候補（マーカーの縁＋6px にラベルの縁を寄せる）
+      // も試す。幅の広いラベルは、中心合わせでは最遠の 72px
+      // 候補でも自分のマーカーへ被ってしまうため、この置き方
+      // でなら重ならずに置ける場合がある。それでも完全に空い
+      // た候補が無ければ落とす
+      if (!rect && job.dropIfBlocked) {
+        const edgeCandidates: LabelRect[] = [
+          { x: job.x + gap, y: job.y - h / 2, w, h },
+          { x: job.x - gap - w, y: job.y - h / 2, w, h },
+          { x: job.x - w / 2, y: job.y + gap, w, h },
+          { x: job.x - w / 2, y: job.y - gap - h, w, h },
+        ];
+        for (const c of edgeCandidates) {
+          if (insideRect(c, regionW, regionH) && overlapTotal(c) <= 0) {
+            rect = c;
+            break;
+          }
+        }
+      }
+      // 🚫 落下指定のジョブは、完全に空いた候補が無ければ最小
+      // 重なりの候補へも逃がさず落とす（planPointLabels の呼び
+      // 出し側のうち津波の詳細ラベルだけが指定する）
+      if (!job.dropIfBlocked) rect ??= best;
     }
     if (!rect) continue;
     placed.push({ text: job.text, rect, isHypo: job.isHypo ?? false });
@@ -792,6 +822,9 @@ export interface MapPoint {
   // ラベル配置規則（マーカーを覆わない・座標は動かさない）で
   // 添える。未指定の点は従来どおり最上位の点の名前だけが付く）
   labelText?: string;
+  // 🚫 脇ラベルが重ならずに置けない場合は落とす（任意。津波の
+  // 詳細ラベル用。密集時に重ね描き・欠け描きをしない）
+  labelDropIfBlocked?: boolean;
 }
 
 export interface ReportPanelItem {
@@ -1302,7 +1335,13 @@ async function drawRegion(
     .filter((m) => typeof m.point.labelText === "string" && m.point.labelText !== "")
     .sort((a, b) => b.point.rank - a.point.rank);
   for (const m of detailJobs) {
-    jobs.push({ x: m.x, y: m.y, r: m.point.radius, text: m.point.labelText! });
+    jobs.push({
+      x: m.x,
+      y: m.y,
+      r: m.point.radius,
+      text: m.point.labelText!,
+      dropIfBlocked: m.point.labelDropIfBlocked ?? false,
+    });
   }
   if (jobs.length > 0) {
     const hardRects: LabelRect[] = placed.map((m) => ({
