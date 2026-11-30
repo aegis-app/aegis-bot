@@ -16,31 +16,68 @@ import { coordsLabel } from "../scale.js";
 import type { TyphoonEvent } from "../types.js";
 import {
   assembleReportMap,
+  computeMapView,
   dateValues,
   dropPanelItemsToFit,
   isValidCoord,
+  MAP_H,
+  MAP_W,
   panelYsFor,
+  projectInView,
+  TILE_SIZE,
+  VIEW_MARGIN,
   type ReportPanelItem,
 } from "./core.js";
 
 // 🎨 台風マーカーと Embed の色
 export const TYPHOON_COLOR = "#00838f";
 
-// 🗾 メイン図の画角の目安（本土側）。日本全域（北端まで）と遠方
-// の台風は最小ズームでも同時には収まらないため、メイン図は
-// 台風と本土（北緯42度まで）を収める範囲とし、日本全域との
-// 位置関係は全国概観図（広域ビューへ切り替わる）が担う
-export const TYPHOON_FRAME = { latMin: 24, latMax: 42, lonMin: 124, lonMax: 146.5 };
+// 🗾 メイン図の画角の候補（北端の緯度）。日本全域（北端まで）と
+// 遠方の台風は最小ズームでも同時には収まらないため、メイン図は
+// 台風と本土側を収める範囲とし、日本全域との位置関係は全国概観
+// 図（広域ビューへ切り替わる）が担う。台風が南にあるほど緯度
+// スパンが広がるため、北端を段階的に下げて「台風と四隅がすべて
+// 余白内に収まる」最初の枠を選ぶ
+const TYPHOON_FRAME_LAT_MAX_CANDIDATES = [42, 40, 38, 36, 34, 32];
+const TYPHOON_FRAME_BASE = { latMin: 24, lonMin: 124, lonMax: 146.5 };
 
-// 📍 メイン図の範囲決めに使う画角の四隅（ビュー決定専用）
-export function typhoonViewAnchors(): { lat: number; lon: number }[] {
-  const f = TYPHOON_FRAME;
+export interface TyphoonFrame {
+  latMin: number;
+  latMax: number;
+  lonMin: number;
+  lonMax: number;
+}
+
+// 📍 画角の四隅（ビュー決定専用）
+export function typhoonFrameAnchors(frame: TyphoonFrame): { lat: number; lon: number }[] {
   return [
-    { lat: f.latMin, lon: f.lonMin },
-    { lat: f.latMin, lon: f.lonMax },
-    { lat: f.latMax, lon: f.lonMin },
-    { lat: f.latMax, lon: f.lonMax },
+    { lat: frame.latMin, lon: frame.lonMin },
+    { lat: frame.latMin, lon: frame.lonMax },
+    { lat: frame.latMax, lon: frame.lonMin },
+    { lat: frame.latMax, lon: frame.lonMax },
   ];
+}
+
+// 🖼️ 台風位置に対して収まる画角を選ぶ（純粋関数）。
+// 📌 原点をタイル境界へ吸着させると、スパンに余りが無いケース
+// で吸着のずらし（最大1タイル）が台風を画面外へ押し出すため、
+// 判定は吸着なし（freeOrigin）のビューで行い、描画側もそれに
+// 合わせる。どの候補でも収まらない場合（極端に南・東の台風）は
+// 最も狭い枠を返し、エンジン側の中央寄せに委ねる
+export function typhoonFrameFor(coord: { lat: number; lon: number }): TyphoonFrame {
+  let fallback: TyphoonFrame | null = null;
+  for (const latMax of TYPHOON_FRAME_LAT_MAX_CANDIDATES) {
+    const frame: TyphoonFrame = { ...TYPHOON_FRAME_BASE, latMax };
+    fallback = frame;
+    const coords = [coord, ...typhoonFrameAnchors(frame)];
+    const view = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, true);
+    const fits = coords.every((c) => {
+      const p = projectInView(view, c.lat, c.lon);
+      return p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN && p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN;
+    });
+    if (fits) return frame;
+  }
+  return fallback as TyphoonFrame;
 }
 
 // 📍 台風の中心座標を解決する。（0, 0）は欠測として扱う
@@ -141,7 +178,8 @@ export async function buildTyphoonMapPng(
     hypo: coord,
     hypoMarker: "typhoon",
     hypoLabel: e.englishName ? `${typhoonHeroLabel(e)}（${e.englishName}）` : typhoonHeroLabel(e),
-    viewCoords: typhoonViewAnchors(),
+    viewCoords: typhoonFrameAnchors(typhoonFrameFor(coord)),
+    freeOrigin: true,
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 台風情報｜A.A.S 編集電文",

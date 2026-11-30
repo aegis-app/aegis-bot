@@ -158,7 +158,9 @@ export interface MapView {
 // ラベルの高さまで含めて端の内側に収まる値にする。ビュー原点はタイル
 // 境界（256px）へスナップされ、中心寄せの余白が最大 255px 食われる
 // ため、小さいと判定を通っても描画が端にはりついて見切れる。
-const VIEW_MARGIN = 64;
+// 📐 ビュー端から対象点を離す余白（px）。ビルダーが「この枠なら
+// ビューに収まるか」を事前に判定するときにも使う
+export const VIEW_MARGIN = 64;
 const MIN_LAT_SPAN = 0.8;
 const MIN_LON_SPAN = 1.0;
 
@@ -282,6 +284,7 @@ export function planMainView<T extends { lat: number; lon: number }>(
   vpH: number = MAP_H,
   snap: number = TILE_SIZE,
   anchors: { lat: number; lon: number }[] = [],
+  freeOrigin = false,
 ): MainViewPlan<T> {
   let kept = [...points];
   const overflow: T[] = [];
@@ -289,7 +292,7 @@ export function planMainView<T extends { lat: number; lon: number }>(
     // 📌 anchors はビューの範囲決めにだけ含める（描画も overflow
     // 判定もしない。区域塗りのみの地図で塗り範囲へ寄せるため）
     const coords = [...(hypo ? [...kept, hypo] : kept), ...anchors];
-    const view = computeMapView(coords, vpW, vpH, snap);
+    const view = computeMapView(coords, vpW, vpH, snap, freeOrigin);
     let worst: T | null = null;
     let worstOver = 0;
     for (const p of kept) {
@@ -354,6 +357,10 @@ export interface ReportRegionPlanOptions {
   // 合わせるために使う。メイン図に収まらなくても差し込み図へは
   // 移さない（点ではないため）
   viewCoords?: { lat: number; lon: number }[];
+  // 📍 メインビューの原点をタイル境界に吸着させない（任意）。
+  // 台風のように対象が遠方でスパンの余りが小さく、吸着のずらし
+  // （最大1タイル）で対象が画面外へ押し出される場合に使う
+  freeOrigin?: boolean;
 }
 
 // 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲、
@@ -405,7 +412,15 @@ export function planReportRegions(
 
   // 📍 メイン図に収まらない点は、差し込み図の枠が残っていれば
   // 「離れた地域」として分離する（Issue #29）
-  const plan = planMainView(mainPoints, mainHypo, MAP_W, MAP_H, TILE_SIZE, opts.viewCoords ?? []);
+  const plan = planMainView(
+    mainPoints,
+    mainHypo,
+    MAP_W,
+    MAP_H,
+    TILE_SIZE,
+    opts.viewCoords ?? [],
+    opts.freeOrigin ?? false,
+  );
   let mainView: MapView;
   if (plan.overflow.length > 0 && insets.length < MAX_INSETS) {
     mainView = plan.view;
@@ -416,7 +431,7 @@ export function planReportRegions(
       ...(mainHypo ? [...mainPoints, mainHypo] : mainPoints),
       ...(opts.viewCoords ?? []),
     ];
-    mainView = computeMapView(coords, MAP_W, MAP_H);
+    mainView = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, opts.freeOrigin ?? false);
   }
 
   const regions: MapRegion[] = [
@@ -1514,6 +1529,8 @@ export interface AssembleReportMapOptions {
   // 📍 ビュー決定だけに使う座標（任意。区域塗りのみの地図で
   // 塗り範囲へメイン図を寄せるために使う）
   viewCoords?: { lat: number; lon: number }[];
+  // 📍 メインビューの原点をタイル境界に吸着させない（任意。台風用）
+  freeOrigin?: boolean;
   // 📋 パネルの項目
   panelItems: ReportPanelItem[];
   // 📋 パネル項目の開始 Y 座標列
@@ -1550,6 +1567,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     hypoMarker: opts.hypoMarker,
     hypoLabel: opts.hypoLabel,
     viewCoords: opts.viewCoords,
+    freeOrigin: opts.freeOrigin,
   });
 
   const underlay = opts.underlayFor?.();
