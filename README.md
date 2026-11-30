@@ -39,13 +39,14 @@ inventory and the decision log.
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
   heatstroke alerts, and evacuation information
-- **Report-style map images** (1280×720) for quakes, EEW, tsunamis,
-  volcanoes, weather warnings, tornado advisories, record-breaking
-  short-duration heavy rain, linear rain bands, heatstroke alerts,
-  and flood forecasts — whenever the affected area or coordinates
-  can be determined; rendered with @napi-rs/canvas and bundled
-  fonts; coordinates are never altered, only marker placement is
-  adjusted
+- **Report-style map images** (1280×720) for all 15 kinds — quakes,
+  EEW, tsunamis, volcanoes, weather warnings, tornado advisories,
+  record-breaking short-duration heavy rain, linear rain bands,
+  heatstroke alerts, flood forecasts, typhoons, river observations,
+  dam observations, sediment disaster alerts, and evacuation
+  information — whenever the affected area or coordinates can be
+  determined; rendered with @napi-rs/canvas and bundled fonts;
+  coordinates are never altered, only marker placement is adjusted
 - **Per-channel subscriptions** with per-kind on/off switches and a
   minimum intensity filter for quakes
 - **Stale-quake guard**: quakes first seen 60+ minutes after occurrence
