@@ -1245,14 +1245,15 @@ async function drawOverview(
   ctx.strokeStyle = "rgba(255,255,255,0.5)";
   ctx.lineWidth = 1;
   ctx.strokeRect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
-  ctx.fillStyle = "#dfe9f5";
+  // 📝 クレジットはタイルの上に直接描くと読みにくいため、
+  // 背後にヘッダーと同じ半透明の濃色パネルを敷く（Issue #34）
+  const overviewCredit =
+    source === "osm" ? "出典：© OpenStreetMap contributors" : "出典：国土地理院";
   ctx.font = `11px ${FONT}`;
+  drawOverviewCreditPanel(ctx, ctx.measureText(overviewCredit).width);
+  ctx.fillStyle = "#dfe9f5";
   ctx.textAlign = "right";
-  ctx.fillText(
-    source === "osm" ? "出典：© OpenStreetMap contributors" : "出典：国土地理院",
-    OVERVIEW_X + OVERVIEW_W - 6,
-    OVERVIEW_Y + OVERVIEW_H - 6,
-  );
+  ctx.fillText(overviewCredit, OVERVIEW_X + OVERVIEW_W - 6, OVERVIEW_Y + OVERVIEW_H - 6);
   ctx.textAlign = "left";
 }
 
@@ -1303,6 +1304,76 @@ export function headerPanelRect(
     w: contentW + HEADER_PANEL_PAD_X * 2,
     h: HEADER_PANEL_H,
   };
+}
+
+// ------------------------------------------
+// 📝 クレジットの背景（帯・パネル）
+// ------------------------------------------
+// 📌 クレジットはタイルの上に直接描くと、市街地などの busy な
+// タイル上で読みにくくなる。ヘッダーと同じ半透明の濃色
+// （HEADER_PANEL_BG）を背後に敷いて可読性を確保する
+// （Issue #34、DESIGN.md §8）。クレジットを描く箇所はメイン
+// クレジットと概観図クレジットの2か所だけで、どちらもこの
+// 節のヘルパーを通す。
+
+// 📐 メインクレジットのフォントサイズと、ベースラインから
+// キャンバス下端までの余白（描画側の fillText 位置と揃える）
+const CREDIT_FONT_PX = 13;
+const CREDIT_BASELINE_BOTTOM = 14;
+// 📐 クレジット帯の上余白（文字の上に取る）
+const CREDIT_BAND_PAD_TOP = 7;
+
+/**
+ * 📐 メインクレジット帯の矩形を返す（純粋関数）。
+ * キャンバス下端に全幅で敷き、クレジット行（ベースライン =
+ * canvasH - CREDIT_BASELINE_BOTTOM）を上下の余白つきで覆う。
+ */
+export function creditBandRect(
+  canvasW: number,
+  canvasH: number,
+): { x: number; y: number; w: number; h: number } {
+  const h = CREDIT_BASELINE_BOTTOM + CREDIT_FONT_PX + CREDIT_BAND_PAD_TOP;
+  return { x: 0, y: canvasH - h, w: canvasW, h };
+}
+
+// 📐 概観図クレジットのフォントサイズと、ベースラインから
+// 概観図の下端までの余白（描画側の fillText 位置と揃える）
+const OVERVIEW_CREDIT_FONT_PX = 11;
+const OVERVIEW_CREDIT_BASELINE_BOTTOM = 6;
+// 📐 概観図クレジットパネルの内側の余白
+const OVERVIEW_CREDIT_PAD_X = 6;
+const OVERVIEW_CREDIT_PAD_TOP = 4;
+
+/**
+ * 📐 概観図クレジットのパネル矩形を返す（純粋関数）。
+ * クレジット文字は概観図の右下に右寄せで描かれるため、右端
+ * （right）と概観図の下端（bottom）を基準に、実測幅へ左右の
+ * 余白を足して文字を覆う。
+ */
+export function overviewCreditPanelRect(
+  textW: number,
+  right: number,
+  bottom: number,
+): { x: number; y: number; w: number; h: number } {
+  const h = OVERVIEW_CREDIT_BASELINE_BOTTOM + OVERVIEW_CREDIT_FONT_PX + OVERVIEW_CREDIT_PAD_TOP;
+  const w = Math.ceil(textW) + OVERVIEW_CREDIT_PAD_X * 2;
+  return { x: right - w, y: bottom - h, w, h };
+}
+
+// 🎨 メインクレジットの帯を描く（クレジット文字の前に呼ぶ）
+function drawCreditBand(ctx: SKRSContext2D): void {
+  const band = creditBandRect(W, H);
+  ctx.fillStyle = HEADER_PANEL_BG;
+  ctx.fillRect(band.x, band.y, band.w, band.h);
+}
+
+// 🎨 概観図クレジットのパネルを描く（クレジット文字の前に呼ぶ）
+function drawOverviewCreditPanel(ctx: SKRSContext2D, textW: number): void {
+  const panel = overviewCreditPanelRect(textW, OVERVIEW_X + OVERVIEW_W - 6, OVERVIEW_Y + OVERVIEW_H);
+  ctx.fillStyle = HEADER_PANEL_BG;
+  ctx.beginPath();
+  ctx.roundRect(panel.x, panel.y, panel.w, panel.h, 4);
+  ctx.fill();
 }
 
 export interface AssembleReportMapOptions {
@@ -1402,6 +1473,11 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.fillStyle = "#ffffff";
   ctx.font = `16px ${FONT}`;
   ctx.fillText(opts.issueTime, 24, 68);
+
+  // 📝 クレジットの帯（キャンバス下端・全幅）。クレジット文字と
+  // 凡例より先に敷く。凡例は自前の濃色背景を持つため、帯の上に
+  // 重なっても従来どおり読める（Issue #34）
+  drawCreditBand(ctx);
 
   // 📝 凡例（地図左下）とクレジット（地図右下）
   // 📐 差し込み図がある場合、凡例は差し込み図の上へ逃がす
