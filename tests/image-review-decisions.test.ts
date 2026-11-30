@@ -321,7 +321,14 @@ test("headline items are absent from all map panels", () => {
     maxSeverity: 2,
     released: false,
   } as unknown as WarningEvent;
-  const plan: WarningFillPlan = { matched: [], color: "#f9a825", anchors: [], prefFallback: false };
+  const plan: WarningFillPlan = {
+    matched: [],
+    color: "#f9a825",
+    anchors: [],
+    prefFallback: false,
+    fillRegions: {},
+    usedPrimary: false,
+  };
   assert.deepEqual(
     warningPanelItems(warning, plan).map((i) => i.label),
     ["最大重要度", "発表日時", "対象地域", "発表中の警報・注意報"],
