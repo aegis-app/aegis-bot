@@ -7,9 +7,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  MAP_H,
+  MAP_W,
+  VIEW_MARGIN,
+  planReportRegions,
+  projectInView,
+} from "../src/maps/core.js";
+import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
+import {
   buildVolcanoMapPng,
   resolveVolcanoCoord,
   volcanoPanelItems,
+  volcanoPointFrameAnchors,
+  volcanoViewCoords,
   type VolcanoesMaster,
 } from "../src/maps/volcano-map.js";
 import type { VolcanoEvent } from "../src/types.js";
@@ -97,4 +107,113 @@ test("buildVolcanoMapPng: 実イベント相当で 1280×720 の PNG を返す",
 test("buildVolcanoMapPng: 座標を解決できなければ null", async () => {
   const png = await buildVolcanoMapPng(volcanoEvent({ volcanoName: "存在しない火山" }), VOLCANOES);
   assert.equal(png, null);
+});
+
+// 🏙️ 市区町村マスターの抜粋（代表点は A.A.S 実マスターの値）
+const MUNICIPALITIES: MunicipalitiesMaster["municipalities"] = {
+  "46201": { code: "46201", name: "鹿児島市", prefCode: "46", prefName: "鹿児島県", lat: 31.5778, lon: 130.5063 },
+  "46203": { code: "46203", name: "鹿屋市", prefCode: "46", prefName: "鹿児島県", lat: 31.4267, lon: 130.8674 },
+  "46218": { code: "46218", name: "霧島市", prefCode: "46", prefName: "鹿児島県", lat: 31.8056, lon: 130.7818 },
+  "45201": { code: "45201", name: "宮崎市", prefCode: "45", prefName: "宮崎県", lat: 31.8921, lon: 131.3584 },
+  "45202": { code: "45202", name: "都城市", prefCode: "45", prefName: "宮崎県", lat: 31.8092, lon: 131.079 },
+};
+
+// 🌋 2026-11-30 14:39 桜島の実イベント（観測報）。火口座標つき・
+// 対象市町村なし・レベルなし
+function sakurajimaObservation(): VolcanoEvent {
+  return volcanoEvent({
+    key: "volcano:桜島:観測報:2026-11-30T14:39:00+09:00",
+    volcanoName: "桜島",
+    category: "観測報",
+    level: null,
+    levelName: null,
+    areas: [],
+    lat: 31.5772,
+    lon: 130.6588,
+    reportDatetime: "2026-11-30T14:39:00+09:00",
+    time: "2026-11-30T14:39:00+09:00",
+    title: "火山名　桜島　噴火に関する火山観測報",
+    headline: "火　　山：桜島\n日　　時：2026年11月30日14時26分(300526UTC)\n現　　象：噴火",
+    text: "火口：南岳山頂火口\n噴煙量：中量",
+  });
+}
+
+test("volcanoViewCoords: 対象市町村が無ければ火山中心の枠（四隅）", () => {
+  const e = sakurajimaObservation();
+  const coord = { lat: 31.5772, lon: 130.6588 };
+  assert.deepEqual(volcanoViewCoords(e, coord, MUNICIPALITIES), volcanoPointFrameAnchors(coord));
+  // 📌 マスターが無くても同じ（市町村を使わないため）
+  assert.deepEqual(volcanoViewCoords(e, coord, null), volcanoPointFrameAnchors(coord));
+});
+
+test("volcanoViewCoords: 対象市町村が引ければ火山＋全市町村を範囲にする", () => {
+  const e = volcanoEvent({
+    volcanoName: "桜島",
+    lat: 31.5925,
+    lon: 130.6567,
+    areas: ["宮崎県宮崎市", "宮崎県都城市", "鹿児島県鹿児島市", "鹿児島県存在しない市"],
+  });
+  const coord = { lat: 31.5925, lon: 130.6567 };
+  const coords = volcanoViewCoords(e, coord, MUNICIPALITIES);
+  // 📌 先頭は火山、続いて引けた市町村だけ（存在しない市は範囲に
+  // 入れない）。都道府県をまたいでも名前が引ければ含める
+  assert.deepEqual(coords, [
+    coord,
+    { lat: 31.8921, lon: 131.3584 },
+    { lat: 31.8092, lon: 131.079 },
+    { lat: 31.5778, lon: 130.5063 },
+  ]);
+  // 📌 マスターが無ければ市町村は引けず、火山中心の枠へ戻る
+  assert.deepEqual(volcanoViewCoords(e, coord, null), volcanoPointFrameAnchors(coord));
+});
+
+test("火山の画角: 対象市町村なしでは最大ズームで火山がメイン図の中心に来る", () => {
+  const e = sakurajimaObservation();
+  const coord = resolveVolcanoCoord(e, VOLCANOES);
+  assert.ok(coord);
+  const regions = planReportRegions([], coord, {
+    hypoMarker: "triangle",
+    hypoLabel: e.volcanoName,
+    viewCoords: volcanoViewCoords(e, coord, MUNICIPALITIES),
+    freeOrigin: true,
+  });
+  assert.equal(regions.length, 1);
+  assert.equal(regions[0].view.zoom, 9);
+  const p = projectInView(regions[0].view, coord.lat, coord.lon);
+  // 📌 吸着なしの中心寄せなので、中心（480, 360）から数 px 以内
+  assert.ok(Math.abs(p.x - MAP_W / 2) <= 3, `x=${p.x}`);
+  assert.ok(Math.abs(p.y - MAP_H / 2) <= 3, `y=${p.y}`);
+});
+
+test("火山の画角: 対象市町村がある場合は火山と全市町村が余白の内側に収まる", () => {
+  // 🌋 2026-11-30 14:00 桜島 降灰予報（定時）の実イベント形
+  const e = volcanoEvent({
+    key: "volcano:桜島:降灰予報:2026-11-30T14:00:00+09:00",
+    volcanoName: "桜島",
+    category: "降灰予報",
+    level: 3,
+    levelName: "入山規制",
+    lat: 31.5925,
+    lon: 130.6567,
+    areas: ["宮崎県宮崎市", "宮崎県都城市", "鹿児島県鹿児島市", "鹿児島県鹿屋市", "鹿児島県霧島市"],
+    reportDatetime: "2026-11-30T14:00:00+09:00",
+    time: "2026-11-30T14:00:00+09:00",
+  });
+  const coord = resolveVolcanoCoord(e, VOLCANOES);
+  assert.ok(coord);
+  const anchors = volcanoViewCoords(e, coord, MUNICIPALITIES);
+  const regions = planReportRegions([], coord, {
+    hypoMarker: "triangle",
+    hypoLabel: e.volcanoName,
+    viewCoords: anchors,
+    freeOrigin: true,
+  });
+  const view = regions[0].view;
+  for (const a of anchors) {
+    const p = projectInView(view, a.lat, a.lon);
+    assert.ok(
+      p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN && p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN,
+      `範囲外: ${JSON.stringify(a)} -> (${p.x}, ${p.y}) zoom=${view.zoom}`,
+    );
+  }
 });
