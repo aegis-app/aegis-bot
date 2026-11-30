@@ -66,6 +66,32 @@ const AREA_NAME_ALIASES: Record<string, string[]> = {
   北中部: ["三重県北部", "三重県中部"],
 };
 
+// 📌 警報の一次細分区域が、EEW 細分区域の固定した束に対応する
+// 場合の対応表（警報側の解決専用）。キーは一次細分区域名で、
+// 値は EEW 区域名の列。採用はイベントの都道府県の候補に含まれる
+// ものだけに限るため、複数県の区域を混ぜて書いても他県へは漏れ
+// ない（「南部」は長崎・広島・兵庫でだけ束の対応があり、他の県の
+// 「南部」は通常の名前一致で先に解決する）。
+// - 長崎県「南部」= 南西部＋島原半島（残りの一次細分区域は北部・
+//   壱岐・対馬・五島で、いずれも EEW 区域と同名対応が取れている
+//   ため、消去法でもこの束になる）
+// - 広島県「南部」= 南東部＋南西部（北部は同名対応）
+// - 兵庫県「南部」= 南東部＋南西部＋淡路島（北部は同名対応。
+//   淡路島は警報の一次細分では南部に属する）
+// - 東京都「小笠原諸島」= EEW 区域「小笠原」
+const PRIMARY_AREA_UNIONS: Record<string, string[]> = {
+  南部: [
+    "長崎県南西部",
+    "長崎県島原半島",
+    "広島県南東部",
+    "広島県南西部",
+    "兵庫県南東部",
+    "兵庫県南西部",
+    "兵庫県淡路島",
+  ],
+  小笠原諸島: ["小笠原"],
+};
+
 // 📌 候補区域名の中から、areaName に一致するものを探す。
 // 完全一致 → 前方一致 → 部分一致の順で、最初に当たった段の
 // 結果だけを返す（「地方」を落とした形も試す）
@@ -88,6 +114,13 @@ function matchAmong(candidates: string[], areaName: string): string[] {
  * 📌 警報の一次細分区域名を、同じ都道府県内の EEW 細分区域へ
  * 解決する。解決できなければ空配列（呼び出し側が都道府県表示
  * へ縮退する）。
+ * 📌 解決の段は 名前一致 → 別名表 → 一次細分区域の束の対応表 →
+ * 「・」複合名の分解 → 単一候補 の順。複合名（種子島・屋久島地方、
+ * 壱岐・対馬）は EEW 区域が島ごとに分かれているため、各部を候補
+ * へ照合して束ねる（全部の部が引けた場合だけ採用する）。単一候補
+ * は、都道府県内の EEW 区域が1つしか無い場合（現行マスターでは
+ * 奈良県だけが該当し、EEW の区域粒度自体が都道府県全体）に、その
+ * 区域を当てる。
  */
 export function matchSubdivisions(
   regions: RegionPolygons,
@@ -99,7 +132,33 @@ export function matchSubdivisions(
   const hit = matchAmong(candidates, areaName);
   if (hit.length > 0) return hit;
   const alias = AREA_NAME_ALIASES[areaName];
-  if (alias) return alias.filter((n) => candidates.includes(n) || n in regions);
+  if (alias) {
+    const viaAlias = alias.filter((n) => candidates.includes(n));
+    if (viaAlias.length > 0) return viaAlias;
+  }
+  const union = PRIMARY_AREA_UNIONS[areaName];
+  if (union) {
+    const viaUnion = union.filter((n) => candidates.includes(n));
+    if (viaUnion.length > 0) return viaUnion;
+  }
+  // 📌 「・」複合名: 末尾の「地方」を落としてから各部を解決し、
+  // 全ての部が引けた場合だけ束ねて採用する
+  const base = areaName.endsWith("地方") ? areaName.slice(0, -2) : areaName;
+  if (base.includes("・")) {
+    const out: string[] = [];
+    let allHit = true;
+    for (const part of base.split("・")) {
+      const partHit = matchAmong(candidates, part);
+      if (partHit.length === 0) {
+        allHit = false;
+        break;
+      }
+      out.push(...partHit);
+    }
+    if (allHit && out.length > 0) return [...new Set(out)];
+  }
+  // 📌 都道府県内の EEW 区域が1つだけなら、それが区域粒度そのもの
+  if (candidates.length === 1) return [...candidates];
   return [];
 }
 
