@@ -156,6 +156,51 @@ export function eewRegionScales(
   return result;
 }
 
+// 🕐 到達予想時刻の "HH:MM" を取り出す。areaArrivals の
+// arrivalTime は "2026/11/19 02:22:36" 形式（JST）。時刻として
+// 読めない文字列は使わない
+export function arrivalClock(arrivalTime: string | null | undefined): string | null {
+  if (typeof arrivalTime !== "string") return null;
+  const m = /(\d{2}):(\d{2})(?::\d{2})?\s*$/.exec(arrivalTime.trim());
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+
+/**
+ * 🕐 都道府県ごとの主要動到達予想を、地域点へのラベル付けへ
+ * 変換する（純粋関数）。areaArrivals は全経路（P2P 556 /
+ * Wolfx / DMDSS）の変換でイベントに入っているが、従来 Bot は
+ * 使っていなかった。
+ * - 都道府県ごとに最も早い到達予想を採用する
+ * - ラベルは都道府県ごとに1つだけ、その都道府県で予想震度が
+ *   最も大きい地域点へ「到達 HH:MM」を添える
+ * - 到達予想が無い・座標解決できた地域点が無い都道府県には
+ *   付けない（推測で置かない）。予報級では地域データ自体が
+ *   届かないことが多く、その場合は単にラベルが出ない
+ */
+export function eewArrivalLabels(
+  e: Pick<EewEvent, "areaArrivals">,
+  areaPoints: EewAreaPoint[],
+): Map<string, string> {
+  const earliestByPref = new Map<string, string>();
+  for (const a of e.areaArrivals ?? []) {
+    if (!a || typeof a.pref !== "string" || a.pref === "") continue;
+    const clock = arrivalClock(a.arrivalTime);
+    if (!clock) continue;
+    const prev = earliestByPref.get(a.pref);
+    if (prev === undefined || clock < prev) earliestByPref.set(a.pref, clock);
+  }
+  const labels = new Map<string, string>();
+  for (const [pref, clock] of earliestByPref) {
+    let best: EewAreaPoint | null = null;
+    for (const p of areaPoints) {
+      if (p.pref !== pref) continue;
+      if (!best || p.scale > best.scale) best = p;
+    }
+    if (best) labels.set(best.name, `到達 ${clock}`);
+  }
+  return labels;
+}
+
 /**
  * 🗾 緊急地震速報レポート形式マップの PNG を生成する。
  * 取消報・（地域座標も震源も無い場合）は null。
@@ -170,6 +215,7 @@ export async function buildEewMapPng(
   const hypo = eewHypo(e);
   const areaPoints = eewMapPoints(index, e);
   if (areaPoints.length === 0 && !hypo) return null;
+  const arrivalLabels = eewArrivalLabels(e, areaPoints);
   const points: MapPoint[] = areaPoints.map((p) => ({
     name: p.name,
     lat: p.lat,
@@ -179,8 +225,16 @@ export async function buildEewMapPng(
     color: scaleColor(p.scale),
     markerLabel: eewMarkerLabel(p.scale, p.scaleTo),
     darkLabel: p.scale === 40,
+    // 🕐 主要動の到達予想（都道府県ごとに最も震度の大きい地域
+    // 点へ1つだけ添える）
+    labelText: arrivalLabels.get(p.name),
   }));
   const anyOpenEnded = areaPoints.some((p) => p.openEnded);
+  // 📝 凡例（「程度以上」の注記と到達予想の説明。どちらかだけ
+  // でも出ている分を並べる）
+  const legendParts: string[] = [];
+  if (anyOpenEnded) legendParts.push("↑ … 程度以上（予想の下限のみ判明）");
+  if (arrivalLabels.size > 0) legendParts.push("到達 … 主要動の到達予想時刻");
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? eewRegionScales(e, areaPoints, regions) : null;
   const items = eewPanelItems(e, eewAreaCount(e));
@@ -194,7 +248,7 @@ export async function buildEewMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
     labelMode: "choose",
-    legend: anyOpenEnded ? "↑ … 程度以上（予想の下限のみ判明）" : undefined,
+    legend: legendParts.length > 0 ? legendParts.join("　") : undefined,
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
     now: opts.now,
   });

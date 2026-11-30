@@ -96,6 +96,9 @@ export interface TsunamiAreaPoint {
   grade: string;
   // 📝 予想高さのラベル（無ければ null）
   maxHeightLabel: string | null;
+  // 🕐 第1波到達予想時刻の表記 "HH:MM"（電文に無ければ null。
+  // 津波予報級の区域には到達予想自体が無いのが正しい状態）
+  arrivalLabel: string | null;
   // 📍 代表座標の緯度
   lat: number;
   // 📍 代表座標の経度
@@ -129,6 +132,7 @@ export function resolveTsunamiAreaPoints(
       name: a.name,
       grade: a.grade,
       maxHeightLabel: a.maxHeightLabel ?? null,
+      arrivalLabel: a.arrivalLabel ?? null,
       lat: coord.lat,
       lon: coord.lon,
     });
@@ -137,6 +141,36 @@ export function resolveTsunamiAreaPoints(
     (x, y) => tsunamiGradeRank(y.grade) - tsunamiGradeRank(x.grade) || (x.name < y.name ? -1 : 1),
   );
   return { points, unresolved };
+}
+
+// 📌 第1波到達予想をマーカー脇に添える区分（大津波警報・津波
+// 警報・津波注意報）。津波予報級の区域には到達予想時刻自体が
+// 電文に無いため、区分で門前払いする（捏造しない）
+const ARRIVAL_LABEL_GRADES: ReadonlySet<string> = new Set(["MajorWarning", "Warning", "Watch", "Advisory"]);
+
+/**
+ * 📝 マーカー脇に添える詳細ラベル（MapPoint.labelText 用）。
+ * - 予想高さ: マーカー内に入り切らず区分の1文字へ縮退した場合
+ *   は、脇に必ず全文を添える（マーカー内に出ている短い高さは
+ *   二重に出さない）。高さの有無にかかわらず「常時見える」状態
+ *   を保つための規則
+ * - 第1波到達予想: 警報・注意報級で電文が到達予想を持っている
+ *   場合だけ「第1波 HH:MM」を併記する
+ * どちらも無ければ null（脇ラベルなし）。
+ */
+export function tsunamiPointLabel(p: {
+  grade: string;
+  maxHeightLabel: string | null;
+  arrivalLabel: string | null;
+}): string | null {
+  const parts: string[] = [];
+  if (p.maxHeightLabel && tsunamiMarkerLabel(p) !== p.maxHeightLabel) {
+    parts.push(p.maxHeightLabel);
+  }
+  if (ARRIVAL_LABEL_GRADES.has(p.grade) && p.arrivalLabel) {
+    parts.push(`第1波 ${p.arrivalLabel}`);
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 // 📝 マーカー内に描く文字（予想高さラベルが短ければそれ、無ければ
