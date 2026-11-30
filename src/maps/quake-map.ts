@@ -34,6 +34,20 @@ function quakeHypo(e: QuakeEvent): { lat: number; lon: number } | null {
   return { lat, lon };
 }
 
+// 📍 観測点の座標解決。日本の観測点マスター（名前索引）が第一で、
+// 引けない場合は点自身が持つ座標（国外イベント用。ハブが付与する）
+// を使う。どちらも無ければ null（地域代表点は座標を持たないのが
+// 通常で、その場合は従来どおりマスター解決のみに頼る。Issue #28）
+function resolvePointCoord(
+  p: { name: string; lat?: number; lon?: number },
+  index: StationCoordIndex,
+): { lat: number; lon: number } | null {
+  const coord = index.get(p.name);
+  if (coord) return coord;
+  if (isValidCoord(p.lat, p.lon)) return { lat: p.lat as number, lon: p.lon as number };
+  return null;
+}
+
 export interface QuakeMapPoints {
   // 📍 描く点群
   points: MapPoint[];
@@ -55,7 +69,7 @@ export function quakeMapPoints(e: QuakeEvent, index: StationCoordIndex): QuakeMa
   const byPref = new Map<string, { name: string; lat: number; lon: number; scale: number }[]>();
   for (const p of e.points ?? []) {
     if (!p || p.scale <= 0) continue;
-    const coord = index.get(p.name);
+    const coord = resolvePointCoord(p, index);
     if (!coord) {
       unresolved++;
       continue;
@@ -108,7 +122,7 @@ export function quakeRegionScales(
   if (entries.length === 0) return result;
   for (const p of e.points ?? []) {
     if (!p || !(p.scale > 0)) continue;
-    const coord = index.get(p.name);
+    const coord = resolvePointCoord(p, index);
     if (!coord) continue;
     for (const entry of entries) {
       const b = entry.bbox;
