@@ -3,9 +3,11 @@
 // ==========================================
 // 📌 震源の緯度経度から大まかな地域名を引くための分類。
 // 枠の定義は Global Aegis Bot（global-aegis-bot/src/regions.ts）と
-// 同一で、あちらの分類と食い違わないようコピーして揃えてある
-// （変更する場合は両方を直すこと）。A.A.S が取り込む4地域
-// （カムチャツカ・千島／台湾／フィリピン／インドネシア）を
+// 揃えてある（変更する場合は両方を直すこと）。ただしアメリカ枠の
+// 日付変更線またぎ（アリューシャン列島の正経度側）だけは、
+// 2026-11-30 にこちらへ先行して直したため、あちらの表とは
+// その1点だけ異なる（向こうへの反映は別途）。A.A.S が取り込む
+// 4地域（カムチャツカ・千島／台湾／フィリピン／インドネシア）を
 // 広い大陸の枠より先に判定する。
 // 📌 これは表示用の粗い近似であり、地理的な厳密さは持たない。
 // 国外地震の通知で「どのあたりの地震か」を伝えるためだけに使う
@@ -67,11 +69,19 @@ const BOXES: readonly Box[] = [
   { region: "taiwan", latMin: 20, latMax: 26.5, lonMin: 118, lonMax: 123.5 },
   { region: "philippines", latMin: 4, latMax: 19.5, lonMin: 116, lonMax: 127.5 },
   { region: "indonesia", latMin: -11, latMax: 6, lonMin: 94, lonMax: 141 },
+  // 🌎 アリューシャン列島は日付変更線をまたぐアラスカの列島で、
+  // 西端（ニア諸島・ラット諸島）は正の経度（170〜180）にあり、
+  // 負経度側のアメリカ枠では決して一致しない。その帯域だけを
+  // アジア枠より先にアメリカとして拾う。緯度 62 より北は
+  // チュクチ（アジア）のままにする
+  { region: "americas", latMin: 45, latMax: 62, lonMin: 170, lonMax: 180 },
   { region: "asia", latMin: 0, latMax: 80, lonMin: 60, lonMax: 180 },
   { region: "oceania", latMin: -50, latMax: 0, lonMin: 110, lonMax: 180 },
   // 🌊 太平洋の開けた海域（180°より東の島嶼を含む）
   { region: "pacific", latMin: -60, latMax: 10, lonMin: -180, lonMax: -120 },
-  { region: "americas", latMin: -60, latMax: 75, lonMin: -170, lonMax: -30 },
+  // 🌎 経度の下限は -180（日付変更線）まで: アリューシャン列島の
+  // 東側（アンドレアノフ諸島など -171〜-180）もアメリカに含める
+  { region: "americas", latMin: -60, latMax: 75, lonMin: -180, lonMax: -30 },
   { region: "europe", latMin: 35, latMax: 72, lonMin: -25, lonMax: 60 },
   { region: "africa", latMin: -35, latMax: 35, lonMin: -20, lonMax: 55 },
 ];
