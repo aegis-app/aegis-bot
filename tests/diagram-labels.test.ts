@@ -11,7 +11,9 @@
 //    従来どおり代表点マーカーへ縮退する
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import { evacuationColor } from "../src/embeds/evacuation.js";
+import { planPointLabels, type LabelRect, type PointLabelJob } from "../src/maps/core.js";
 import { MASTER_DATASET_LABELS, MASTER_DATASET_ORDER } from "../src/master.js";
 import { fillSpecForRegions } from "../src/maps/area-fill.js";
 import { buildEewMapPng, arrivalClock, eewArrivalLabels } from "../src/maps/eew-map.js";
@@ -27,7 +29,10 @@ import { colorHex } from "../src/maps/river-map.js";
 import { buildSedimentMapPng, SEDIMENT_COLOR } from "../src/maps/sediment-map.js";
 import { buildTsunamiMapPng } from "../src/maps/tsunami-map.js";
 import {
+  modalTsunamiHeight,
   resolveTsunamiAreaPoints,
+  toHalfWidthLabelText,
+  tsunamiHeightLegend,
   tsunamiPointLabel,
   type TsunamiZonesMaster,
 } from "../src/maps/tsunami-zones.js";
@@ -45,10 +50,11 @@ const BASE = {
 // ------------------------------------------
 test("tsunamiPointLabel: 長い予想高さはマーカー脇に必ず出る（津波予報級）", () => {
   // 📌 実イベント（2026-11-30 津波予報）の区域: 高さラベルが
-  // 6文字でマーカー内は区分の1文字へ縮退していた
+  // 6文字でマーカー内は区分の1文字へ縮退していた。脇ラベルの
+  // 文面は半角へ寄せる（箱を狭くするため。電文表記は残る）
   assert.equal(
     tsunamiPointLabel({ grade: "Forecast", maxHeightLabel: "０．２ｍ未満", arrivalLabel: null }),
-    "０．２ｍ未満",
+    "0.2m未満",
   );
 });
 
@@ -65,10 +71,10 @@ test("tsunamiPointLabel: 警報・注意報級は第1波到達予想を併記す
     tsunamiPointLabel({ grade: "Warning", maxHeightLabel: "3m", arrivalLabel: "07:10" }),
     "第1波 07:10",
   );
-  // 📌 高さが長い場合は高さ＋到達予想
+  // 📌 高さが長い場合は高さ＋到達予想（高さは半角へ寄せる）
   assert.equal(
     tsunamiPointLabel({ grade: "MajorWarning", maxHeightLabel: "１０ｍ以上", arrivalLabel: "07:05" }),
-    "１０ｍ以上 第1波 07:05",
+    "10m以上 第1波 07:05",
   );
   // 📌 注意報級で高さが無くても到達予想だけは添える
   assert.equal(
@@ -82,7 +88,7 @@ test("tsunamiPointLabel: 津波予報級には到達予想を付けない（電�
   // 到達予想は出さない（高さだけは出す）
   assert.equal(
     tsunamiPointLabel({ grade: "Forecast", maxHeightLabel: "０．２ｍ未満", arrivalLabel: "07:10" }),
-    "０．２ｍ未満",
+    "0.2m未満",
   );
   assert.equal(
     tsunamiPointLabel({ grade: "Unknown", maxHeightLabel: null, arrivalLabel: "07:10" }),
@@ -370,4 +376,204 @@ test("MASTER_DATASET_LABELS: municipality-polygons が市区町村境界とし�
     MASTER_DATASET_ORDER.indexOf("municipality-polygons"),
     MASTER_DATASET_ORDER.indexOf("municipalities") + 1,
   );
+});
+
+// ------------------------------------------
+// 4. 津波ラベルの可読性（最頻値の既定化・衝突時の落下・半角化）
+// ------------------------------------------
+// 📌 2026-11-30 13:00 の津波予報（31区域すべて「０．２ｍ未満」）
+// で、同一の大きなラベルが31個並び、密集域では重なり・欠けて
+// 見づらかったことへの対策を固定する。
+test("toHalfWidthLabelText: 全角の英数字・記号だけを半角へ寄せる", () => {
+  assert.equal(toHalfWidthLabelText("０．２ｍ未満"), "0.2m未満");
+  assert.equal(toHalfWidthLabelText("１０ｍ以上"), "10m以上");
+  // 📌 漢字・かなはそのまま（半角化は英数字・記号の範囲だけ）
+  assert.equal(toHalfWidthLabelText("第1波到達"), "第1波到達");
+});
+
+test("modalTsunamiHeight: 全区域が同じ高さなら既定になり、脇ラベルは全て消える", () => {
+  // 📌 実イベントの形状: 31区域すべて「０．２ｍ未満」
+  const points = Array.from({ length: 31 }, () => ({
+    grade: "Forecast",
+    maxHeightLabel: "０．２ｍ未満",
+    arrivalLabel: null,
+  }));
+  const d = modalTsunamiHeight(points);
+  assert.ok(d);
+  assert.equal(d.label, "０．２ｍ未満");
+  assert.equal(d.allZones, true);
+  // 📌 凡例は全区域表記（高さは電文表記のまま）
+  assert.equal(tsunamiHeightLegend(d), "予想高さ：０．２ｍ未満（全区域）");
+  // 📌 既定の区域は脇ラベルを持たない（ゼロ件）
+  for (const p of points) {
+    assert.equal(tsunamiPointLabel(p, { defaultHeightLabel: d.label }), null);
+  }
+});
+
+test("modalTsunamiHeight: 一意な最頻値がある混在では、異なる区域だけがラベルを残す", () => {
+  const modal = { grade: "Forecast", maxHeightLabel: "０．２ｍ未満", arrivalLabel: null };
+  const points = [
+    ...Array.from({ length: 5 }, () => ({ ...modal })),
+    { grade: "Warning", maxHeightLabel: "１０ｍ以上", arrivalLabel: null },
+    { grade: "Warning", maxHeightLabel: "２０ｍ以上", arrivalLabel: null },
+  ];
+  const d = modalTsunamiHeight(points);
+  assert.ok(d);
+  assert.equal(d.label, "０．２ｍ未満");
+  assert.equal(d.allZones, false);
+  // 📌 凡例は「特記なき区域」表記
+  assert.equal(tsunamiHeightLegend(d), "特記なき区域の予想高さ：０．２ｍ未満");
+  // 📌 最頻値の区域はラベルなし、異なる区域だけが半角で残る
+  assert.equal(tsunamiPointLabel(points[0], { defaultHeightLabel: d.label }), null);
+  assert.equal(tsunamiPointLabel(points[5], { defaultHeightLabel: d.label }), "10m以上");
+  assert.equal(tsunamiPointLabel(points[6], { defaultHeightLabel: d.label }), "20m以上");
+});
+
+test("modalTsunamiHeight: 同数で並ぶ場合は既定を決めず、全区域がラベルを残す", () => {
+  const points = [
+    { grade: "Warning", maxHeightLabel: "１０ｍ以上", arrivalLabel: null },
+    { grade: "Warning", maxHeightLabel: "１０ｍ以上", arrivalLabel: null },
+    { grade: "Warning", maxHeightLabel: "２０ｍ以上", arrivalLabel: null },
+    { grade: "Warning", maxHeightLabel: "２０ｍ以上", arrivalLabel: null },
+  ];
+  assert.equal(modalTsunamiHeight(points), null);
+  // 📌 既定が無ければ全区域が従来どおりラベルを持つ
+  for (const p of points) {
+    assert.notEqual(tsunamiPointLabel(p, { defaultHeightLabel: null }), null);
+  }
+  // 📌 1件だけの高さは「繰り返し」ではないため既定化しない
+  assert.equal(modalTsunamiHeight([{ maxHeightLabel: "０．２ｍ未満" }]), null);
+  // 📌 高さが無い区域は集計に数えない
+  assert.equal(modalTsunamiHeight([{ maxHeightLabel: null }, { maxHeightLabel: null }]), null);
+});
+
+test("tsunamiPointLabel: 既定化されても到達予想は残り、予報級には付かない", () => {
+  const d = "０．２ｍ未満";
+  // 📌 警報級: 高さは既定に寄せ、到達予想だけが脇に残る
+  assert.equal(
+    tsunamiPointLabel(
+      { grade: "Warning", maxHeightLabel: d, arrivalLabel: "07:10" },
+      { defaultHeightLabel: d },
+    ),
+    "第1波 07:10",
+  );
+  // 📌 予報級: 高さが既定で消え、到達予想は区分で門前払いのまま
+  assert.equal(
+    tsunamiPointLabel(
+      { grade: "Forecast", maxHeightLabel: d, arrivalLabel: "07:10" },
+      { defaultHeightLabel: d },
+    ),
+    null,
+  );
+  // 📌 異なる高さ＋到達予想は従来どおり併記（高さは半角）
+  assert.equal(
+    tsunamiPointLabel(
+      { grade: "Warning", maxHeightLabel: "１０ｍ以上", arrivalLabel: "07:10" },
+      { defaultHeightLabel: d },
+    ),
+    "10m以上 第1波 07:10",
+  );
+});
+
+// 📐 矩形同士の交差面積（0 なら重なっていない）
+function rectIntersectionArea(a: LabelRect, b: LabelRect): number {
+  const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+test("planPointLabels: 津波の詳細ラベルは密集域で重ねずに落とす（幾何で固定）", () => {
+  const ctx = createCanvas(8, 8).getContext("2d");
+  // 📌 関東〜東海の密集を模した合成クラスタ: 30px 間隔の格子状
+  // マーカー群（半径は津波予報級の 11px）。脇ラベルは実イベン
+  // トと同じ「高さ＋第1波」の長さにする。内側のマーカーは
+  // どの候補も他のマーカーへ被るため、落下が必ず起きる形
+  const jobs: PointLabelJob[] = [];
+  const markers: LabelRect[] = [];
+  for (const x of [180, 210, 240, 270]) {
+    for (const y of [90, 120, 150, 180, 210, 240]) {
+      jobs.push({ x, y, r: 11, text: "0.2m未満 第1波 07:10", dropIfBlocked: true });
+      markers.push({ x: x - 11, y: y - 11, w: 22, h: 22 });
+    }
+  }
+  const placed = planPointLabels(ctx, jobs, 480, 360, markers, "plan");
+  // 📌 置けるものは置き、置けないものは落ちる（全数でも0件でもない）
+  assert.ok(placed.length >= 1, `placed=${placed.length}`);
+  assert.ok(placed.length < jobs.length, `placed=${placed.length}`);
+  // 📌 置かれたラベル同士は重ならない
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      assert.equal(
+        rectIntersectionArea(placed[i].rect, placed[j].rect),
+        0,
+        `${placed[i].text} vs ${placed[j].text}`,
+      );
+    }
+    // 📌 置かれたラベルはどのマーカーにも重ならない
+    for (const m of markers) {
+      assert.equal(rectIntersectionArea(placed[i].rect, m), 0, placed[i].text);
+    }
+  }
+  // 📌 落下指定が無ければ従来どおり全ラベルが配置される
+  // （最小重なりのフォールバックは既定動作として維持する）
+  const fallback = planPointLabels(
+    ctx,
+    jobs.map(({ dropIfBlocked: _drop, ...job }) => job),
+    480,
+    360,
+    markers,
+    "plan",
+  );
+  assert.equal(fallback.length, jobs.length);
+});
+
+test("planPointLabels: 幅の広い詳細ラベルは縁合わせで自分のマーカーを避けて置ける", () => {
+  const ctx = createCanvas(8, 8).getContext("2d");
+  // 📌 警報級マーカー（半径15）の脇に付く「高さ＋第1波」の幅広
+  // ラベル。上下に壁（障害物）を置き、中心合わせの候補が全て
+  // 塞がった形にする: 水平方向はラベルの幅で自分のマーカーへ
+  // 被り、斜め・上下は壁へ被る。縁合わせ（右）だけが空く
+  const job: PointLabelJob = {
+    x: 480,
+    y: 360,
+    r: 15,
+    text: "10m以上 第1波 07:10",
+    dropIfBlocked: true,
+  };
+  const marker: LabelRect = { x: job.x - 15, y: job.y - 15, w: 30, h: 30 };
+  const walls: LabelRect[] = [
+    { x: 390, y: 270, w: 180, h: 70 },
+    { x: 390, y: 390, w: 180, h: 70 },
+  ];
+  const placed = planPointLabels(ctx, [job], 960, 720, [marker, ...walls], "plan");
+  assert.equal(placed.length, 1);
+  // 📌 マーカーとは重ならず、右の縁合わせ（マーカーの縁＋6px）
+  // で置かれている
+  assert.equal(rectIntersectionArea(placed[0].rect, marker), 0);
+  assert.equal(placed[0].rect.x, job.x + job.r + 6);
+  assert.equal(placed[0].rect.y, job.y - placed[0].rect.h / 2);
+});
+
+test("buildTsunamiMapPng: 全区域が同じ高さのイベントでも PNG が生成できる（凡例の経路）", async () => {
+  const zones: TsunamiZonesMaster["zones"] = {
+    "岩手県沿岸": { code: 1, lat: 39.0, lon: 141.9, stations: 5 },
+    "宮城県沿岸": { code: 2, lat: 38.3, lon: 141.0, stations: 6 },
+    "福島県沿岸": { code: 3, lat: 37.0, lon: 140.9, stations: 4 },
+  };
+  const t = {
+    ...BASE,
+    kind: "tsunami",
+    key: "ts",
+    time: "2026/11/30 13:00:00",
+    cancelled: false,
+    grade: "Unknown",
+    areas: [
+      { name: "岩手県沿岸", grade: "Forecast", maxHeightLabel: "０．２ｍ未満", maxHeightValue: 0.2, arrivalLabel: null, firstHeightCondition: null },
+      { name: "宮城県沿岸", grade: "Forecast", maxHeightLabel: "０．２ｍ未満", maxHeightValue: 0.2, arrivalLabel: null, firstHeightCondition: null },
+      { name: "福島県沿岸", grade: "Forecast", maxHeightLabel: "０．２ｍ未満", maxHeightValue: 0.2, arrivalLabel: null, firstHeightCondition: null },
+    ],
+  } as unknown as TsunamiEvent;
+  const png = await buildTsunamiMapPng(t, zones, null);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
 });
