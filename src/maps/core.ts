@@ -788,6 +788,8 @@ export interface ReportPanelItem {
   note?: string;
   // 📌 区分バンドの色（grade のみ）
   color?: string;
+  // 📐 折り返しの最大行数（epicenter のみ。既定 2）
+  maxLines?: number;
 }
 
 // 🕐 日時文字列をパネルの日付項目用に [日付, 時刻] へ分ける
@@ -864,7 +866,7 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
       case "epicenter": {
         ctx.fillStyle = "#ffffff";
         ctx.font = `bold 23px ${FONT}`;
-        const lines = wrapText(ctx, item.values[0] ?? "", maxW, 2);
+        const lines = wrapText(ctx, item.values[0] ?? "", maxW, item.maxLines ?? 2);
         lines.forEach((line, li) => ctx.fillText(line, x, y + 16 + 30 + li * 29));
         if (item.note) {
           ctx.fillStyle = PANEL_SUB_COLOR;
@@ -875,7 +877,10 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
       }
       case "value": {
         ctx.fillStyle = "#ffffff";
-        ctx.font = `bold 29px ${FONT}`;
+        // 📐 長い値はフォントを縮めてパネル幅に収める（基準の
+        // ベースライン位置は変えないため配置モデルと矛盾しない）
+        const size = fitValueFontSize(ctx, item.values[0] ?? "", maxW);
+        ctx.font = `bold ${size}px ${FONT}`;
         ctx.fillText(item.values[0] ?? "", x, y + 16 + 34);
         if (item.note) {
           ctx.fillStyle = PANEL_SUB_COLOR;
@@ -889,20 +894,47 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
 }
 
 // 📝 文字列を最大幅で折り返す（最大 maxLines 行）
-function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+// 📌 行数に収まらない場合は最終行の末尾を「…」に置き換え、
+// 省略されたことが見た目で分かるようにする（従来は残りが
+// 無言で落ち、見出しや基準水位が途中で切れて見えた）
+export function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const lines: string[] = [];
   let line = "";
+  let truncated = false;
   for (const ch of text) {
     if (ctx.measureText(line + ch).width > maxWidth && line) {
       lines.push(line);
-      if (lines.length >= maxLines) return lines;
+      if (lines.length >= maxLines) {
+        truncated = true;
+        break;
+      }
       line = ch;
     } else {
       line += ch;
     }
   }
-  if (line) lines.push(line);
+  if (!truncated && line) lines.push(line);
+  if (truncated && lines.length > 0) {
+    let last = lines[lines.length - 1];
+    while (last.length > 0 && ctx.measureText(`${last}…`).width > maxWidth) {
+      last = last.slice(0, -1);
+    }
+    lines[lines.length - 1] = `${last}…`;
+  }
   return lines;
+}
+
+// 📐 値（value 種別）のフォントサイズを、パネル幅に収まる範囲で
+// 決める（純粋関数）。既定 29px で収まらなければ 1px ずつ下げ、
+// 下限 15px まで試す。従来は幅を見ずに描いていたため、長い値
+// （例: 津波の「若干の海面変動（心配なし）」）がパネルの右端を
+// 突き抜けてキャンバス外へはみ出していた
+export function fitValueFontSize(ctx: SKRSContext2D, text: string, maxWidth: number): number {
+  for (let size = 29; size > 15; size--) {
+    ctx.font = `bold ${size}px ${FONT}`;
+    if (ctx.measureText(text).width <= maxWidth) return size;
+  }
+  return 15;
 }
 
 // ------------------------------------------
@@ -933,7 +965,7 @@ function measureCtx(): SKRSContext2D {
 // 📐 震源地項目の折り返し行数（drawPanel と同じ条件で数える）
 function epicenterLineCount(item: ReportPanelItem, ctx: SKRSContext2D): number {
   ctx.font = `bold 23px ${FONT}`;
-  return Math.max(1, wrapText(ctx, item.values[0] ?? "", PANEL_W - 40, 2).length);
+  return Math.max(1, wrapText(ctx, item.values[0] ?? "", PANEL_W - 40, item.maxLines ?? 2).length);
 }
 
 /**
