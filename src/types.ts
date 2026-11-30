@@ -425,6 +425,55 @@ export interface VolcanoEvent extends A2sEventBase {
   lat?: number | null;
   // 📍 火口座標（経度）
   lon?: number | null;
+  // 🌋 噴煙の構造化詳細（推定噴煙流向報のみ。ハブが付与する。
+  // 地図に流向を図化するための型付きフィールド）
+  plume?: VolcanoPlumeInfo | null;
+  // 🌋 噴火の構造化詳細（噴火時刻・火口名）
+  eruption?: VolcanoEruptionInfo | null;
+  // 🌋 降灰予報の構造化詳細（時間帯別の降灰範囲ポリゴン等）
+  ashfall?: VolcanoAshfallInfo | null;
+}
+
+// 🌋 噴煙の構造化詳細（ハブの VolcanoPlumeInfo と同形）
+export interface VolcanoPlumeInfo {
+  // 🧭 噴煙の流向（16方位の漢字表記）。無ければ null
+  direction: string | null;
+  // 📏 火口上の噴煙高度（m）。無ければ null
+  heightAboveCraterM: number | null;
+}
+
+// 🌋 噴火の構造化詳細（ハブの VolcanoEruptionInfo と同形）
+export interface VolcanoEruptionInfo {
+  // 🕐 噴火時刻（ISO 8601 原表記）。無ければ null
+  time: string | null;
+  // 📍 火口名。無ければ null
+  craterName: string | null;
+}
+
+// 🌋 降灰予報の時間帯ごとの降灰範囲（ハブの VolcanoAshfallWindow と同形）
+export interface VolcanoAshfallWindow {
+  // 🕐 予報の開始時刻（ISO 8601 原表記）
+  startTime: string;
+  // 🕐 予報の終了時刻（ISO 8601 原表記）
+  endTime: string;
+  // 🗾 降灰範囲ポリゴン（頂点列、10進数度）
+  polygon: { lat: number; lon: number }[];
+  // 🧭 降灰の方向。無ければ null
+  direction: string | null;
+  // 📏 降灰の到達距離（km）。無ければ null
+  distanceKm: number | null;
+  // 📍 その時間帯・範囲の対象市町村（都道府県名つき）
+  areas: string[];
+}
+
+// 🌋 降灰予報の構造化詳細（ハブの VolcanoAshfallInfo と同形）
+export interface VolcanoAshfallInfo {
+  // 🗾 時間帯ごとの降灰範囲
+  windows: VolcanoAshfallWindow[];
+  // 📏 小さな噴石の到達距離（km、全時間帯の最大）。無ければ null
+  ejectaDistanceKm: number | null;
+  // 📏 小さな噴石の大きさ（cm）。無ければ null
+  ejectaSizeCm: number | null;
 }
 
 // ------------------------------------------
