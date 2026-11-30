@@ -82,17 +82,15 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
       sub: "Station",
       values: [e.stationName],
       kind: "epicenter",
+      // 📌 河川・水系は観測所の注記に寄せる（パネルの枠に
+      // 基準水位の階段まで収めるため）
+      note: e.riverName
+        ? e.systemName && e.systemName !== e.riverName
+          ? `${e.riverName}（${e.systemName}）`
+          : e.riverName
+        : undefined,
     },
   ];
-  if (e.riverName) {
-    items.push({
-      label: "河川",
-      sub: "River",
-      values: [e.riverName],
-      kind: "epicenter",
-      note: e.systemName && e.systemName !== e.riverName ? `${e.systemName}` : undefined,
-    });
-  }
   if (e.metric === "level") {
     const ladder = riverThresholdLadder(e);
     if (ladder) {
@@ -117,9 +115,9 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
     values: dateValues(e.observedAt),
     kind: "date",
   });
-  // 📐 あふれる場合は基準水位→河川の順に落とす（ヒーロー・状態・
-  // 観測所・観測時刻は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "基準水位" || i.label === "河川");
+  // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・
+  // 観測時刻は落とさない）
+  return dropPanelItemsToFit(items, (i) => i.label === "基準水位");
 }
 
 /**
