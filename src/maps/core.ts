@@ -1581,11 +1581,19 @@ async function drawOverview(
   const overviewCredit =
     source === "osm" ? "出典：© OpenStreetMap contributors" : "出典：国土地理院";
   ctx.font = `11px ${FONT}`;
-  drawOverviewCreditPanel(ctx, ctx.measureText(overviewCredit).width);
+  const creditTextW = ctx.measureText(overviewCredit).width;
+  drawOverviewCreditPanel(ctx, creditTextW);
   ctx.fillStyle = "#dfe9f5";
-  ctx.textAlign = "right";
-  ctx.fillText(overviewCredit, OVERVIEW_X + OVERVIEW_W - 6, OVERVIEW_Y + OVERVIEW_H - 6);
+  // 📐 文字はパネルの左端＋内側余白から左寄せで描く。右寄せで
+  // パネルの右端に揃えると余白が左側へ全て寄り、最後の文字が
+  // パネルの右端（角丸）に重なってはみ出して見えるため
   ctx.textAlign = "left";
+  const creditPos = overviewCreditTextPos(
+    creditTextW,
+    OVERVIEW_X + OVERVIEW_W - 6,
+    OVERVIEW_Y + OVERVIEW_H,
+  );
+  ctx.fillText(overviewCredit, creditPos.x, creditPos.baselineY);
 }
 
 // ------------------------------------------
@@ -1677,9 +1685,10 @@ const OVERVIEW_CREDIT_PAD_TOP = 4;
 
 /**
  * 📐 概観図クレジットのパネル矩形を返す（純粋関数）。
- * クレジット文字は概観図の右下に右寄せで描かれるため、右端
- * （right）と概観図の下端（bottom）を基準に、実測幅へ左右の
- * 余白を足して文字を覆う。
+ * パネルは右端（right）と概観図の下端（bottom）を基準に置き、
+ * 幅は文字の実測幅へ左右の余白を足したものにする。文字は
+ * overviewCreditTextPos の位置（パネルの左端＋余白）から
+ * 左寄せで描くため、左右対称の余白で文字を覆う。
  */
 export function overviewCreditPanelRect(
   textW: number,
@@ -1689,6 +1698,24 @@ export function overviewCreditPanelRect(
   const h = OVERVIEW_CREDIT_BASELINE_BOTTOM + OVERVIEW_CREDIT_FONT_PX + OVERVIEW_CREDIT_PAD_TOP;
   const w = Math.ceil(textW) + OVERVIEW_CREDIT_PAD_X * 2;
   return { x: right - w, y: bottom - h, w, h };
+}
+
+/**
+ * 📐 概観図クレジット文字の描画位置を返す（純粋関数）。
+ * パネルの左端に内側余白（OVERVIEW_CREDIT_PAD_X）を足した
+ * 位置から左寄せで描く。文字の右端は、パネルの右端から
+ * 内側余白以上（実測幅の切り上げ分を含む）内側に収まる。
+ */
+export function overviewCreditTextPos(
+  textW: number,
+  right: number,
+  bottom: number,
+): { x: number; baselineY: number } {
+  const panel = overviewCreditPanelRect(textW, right, bottom);
+  return {
+    x: panel.x + OVERVIEW_CREDIT_PAD_X,
+    baselineY: bottom - OVERVIEW_CREDIT_BASELINE_BOTTOM,
+  };
 }
 
 // 🎨 メインクレジットの帯を描く（クレジット文字の前に呼ぶ）
