@@ -113,6 +113,22 @@ test("地域分類: 狭い枠が広い枠に優先する", () => {
   assert.equal(classifyRegion(50.0, 150.0), "kamchatka-kuril");
 });
 
+test("地域分類: 日付変更線をまたぐアリューシャン列島は両側ともアメリカ", () => {
+  // 📌 2026-11-30 アリューシャン列島ラット諸島 M7.5 の実座標。
+  // 正の経度（177.0）にあるため負経度側のアメリカ枠に一致せず、
+  // アジア枠（経度 60〜180）に拾われて「アジア（その他）」と
+  // 出ていた。列島は日付変更線の両側ともアラスカ（アメリカ）
+  assert.equal(classifyRegion(51.6, 177.0), "americas"); // ラット諸島
+  assert.equal(classifyRegion(52.8, 172.9), "americas"); // アッツ島（列島西端）
+  assert.equal(classifyRegion(52.2, -174.2), "americas"); // アンドレアノフ諸島（線の東側）
+  assert.equal(regionLabel(51.6, 177.0), "アメリカ");
+  // 📌 緯度 62 より北のチュクチはアジアのまま
+  assert.equal(classifyRegion(64.7, 177.5), "asia"); // アナディリ
+  // 📌 カムチャツカ・千島は従来どおり（アメリカの帯域枠に奪われない）
+  assert.equal(classifyRegion(53.0, 158.0), "kamchatka-kuril"); // カムチャツカ半島
+  assert.equal(classifyRegion(50.6, 156.1), "kamchatka-kuril"); // 幌筵島（千島）
+});
+
 test("地域ラベル: 日本語名が返る", () => {
   assert.equal(regionLabel(24.7, 121.79), "台湾");
   assert.equal(regionLabel(53.6, 158.2), "カムチャツカ・千島列島");
@@ -303,6 +319,83 @@ test("津波文言: 国内は従来どおり両面一致、国外の Unknown は
   // 気象庁の語彙なので振り替えない）
   assert.equal(reportTsunamiText("Checking", true), "調査中");
   assert.equal(tsunamiKindLabel("Checking", true), "調査中");
+});
+
+// ------------------------------------------
+// 🌊 ハブが出しうる tsunamiKind の全値（網羅の固定）
+// ------------------------------------------
+// 📌 ハブ（A.A.S）の変換器が出す値の和集合。P2P 経路は P2P の
+// domesticTsunami を原文のまま通す（None / Checking /
+// NonEffective / Forecast / Advisory / Warning / Unknown）、
+// DMDSS 経路は本文判定で None / Checking / Forecast /
+// Advisory / Warning / Unknown、国外経路（USGS / EMSC /
+// BMKG / CWA）は None / Warning / Unknown を出す。ここに
+// 列挙した全値が正規対応表にあり、Embed は原文（英語の列挙値）
+// を漏らさず、パネルにも津波の行が出ることを固定する。
+// ハブに新しい値が増えたら、この列挙と対応表を一緒に直すこと
+const HUB_TSUNAMI_KINDS: readonly { kind: string; term: string; embed: string }[] = [
+  { kind: "None", term: "心配なし", embed: "津波の心配はありません" },
+  {
+    kind: "NonEffective",
+    term: "若干の海面変動（心配なし）",
+    embed: "若干の海面変動が予想されますが、津波被害の心配はありません",
+  },
+  { kind: "Forecast", term: "若干の海面変動", embed: "若干の海面変動の可能性があります" },
+  { kind: "Advisory", term: "津波注意報", embed: "津波注意報が発表されています" },
+  { kind: "Warning", term: "津波警報", embed: "津波警報が発表されています" },
+  { kind: "Unknown", term: "調査中", embed: "調査中" },
+  { kind: "Checking", term: "調査中", embed: "調査中" },
+];
+
+test("津波文言: ハブが出しうる全値が対応表にあり Embed とパネルで一致する", () => {
+  for (const { kind, term, embed } of HUB_TSUNAMI_KINDS) {
+    assert.ok(TSUNAMI_KIND_TEXTS[kind], `対応表に ${kind} がある`);
+    // 📌 Embed は原文の列挙値を漏らさず、対応表の文を出す
+    assert.equal(tsunamiKindLabel(kind), embed, `embed: ${kind}`);
+    assert.notEqual(tsunamiKindLabel(kind), kind, `embed が原文漏れ: ${kind}`);
+    // 📌 パネルにも行が出て（null でない）、同じ行の短い語になる
+    assert.equal(reportTsunamiText(kind), term, `panel: ${kind}`);
+    // 📌 国外でも（Unknown の「情報なし」振替を除き）同じ文言
+    if (kind === "Unknown") {
+      assert.equal(tsunamiKindLabel(kind, true), "情報なし");
+      assert.equal(reportTsunamiText(kind, true), "情報なし");
+    } else {
+      assert.equal(tsunamiKindLabel(kind, true), embed, `foreign embed: ${kind}`);
+      assert.equal(reportTsunamiText(kind, true), term, `foreign panel: ${kind}`);
+    }
+  }
+});
+
+test("回帰: アリューシャン M7.5（NonEffective）は津波が両面に出て地域はアメリカ", () => {
+  // 📌 2026-11-30 12:08 アリューシャン列島ラット諸島 M7.5 の形。
+  // 本番では Embed の津波欄に原文 "NonEffective" が漏れ、地図
+  // パネルには津波の行自体が出ず、地域は「アジア（その他）」
+  // になっていた
+  const e = usgsQuake({
+    key: "551:2026/11/30 12:08:00|@51.6,177.0",
+    telegramId: "6b0ceea671973906912546c4",
+    time: "2026/11/30 12:33:57",
+    announcedTime: "2026/11/30 12:33:57",
+    originTime: "2026/11/30 12:08:00",
+    hypocenter: "アリューシャン列島ラット諸島",
+    magnitude: 7.5,
+    depthKm: null,
+    tsunamiKind: "NonEffective",
+    tsunamiText: "ＰＴＷＣでは３０日１２時１５分に津波情報を発表しています。",
+    lat: 51.6,
+    lon: 177.0,
+    source: "p2p",
+    sources: ["dmdss", "p2p"],
+  });
+  // 📌 Embed: 津波欄は日本語の正規文、地域はアメリカ
+  const embed = buildQuakeEmbed(e);
+  assert.equal(field(embed, "津波"), "若干の海面変動が予想されますが、津波被害の心配はありません");
+  assert.equal(field(embed, "地域"), "アメリカ");
+  // 📌 パネル: 津波の行があり、地域の行もアメリカ
+  const items = quakePanelItems(e);
+  assert.equal(items.find((i) => i.label === "津波")?.values[0], "若干の海面変動（心配なし）");
+  assert.equal(items.find((i) => i.label === "地域")?.values[0], "アメリカ");
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
 });
 
 test("国外地震レポート図: 震度観測なしでも震源のみで PNG が生成できる", async () => {
