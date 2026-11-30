@@ -1308,6 +1308,19 @@ export function drawTyphoonMark(ctx: SKRSContext2D, cx: number, cy: number, s: n
   circle(s * 0.27, "#00838f");
 }
 
+// 🗺️ 全国概観図に描く線群の指定（河川線など）。概観図は通常、
+// 描画点（小さい丸）と震源マーカーしか描かないため、点を持たない
+// 種別（河川・ダム・洪水予報は河川線が地理アンカー）は概観図に
+// 何も出なかった。対象の線を概観図にもなぞり、全国との位置関係
+// の中でも対象が見えるようにするための指定（判断記録: 全種別の
+// 画像生成の見直しの判断反映）
+export interface OverviewLineSpec {
+  // 🗺️ 線群（各線は緯度経度の列）
+  lines: { lat: number; lon: number }[][];
+  // 🎨 線色（メイン図の下地と同じ色）
+  color: string;
+}
+
 export interface OverviewPlan {
   // 🗾 概観図のビュー
   view: MapView;
@@ -1374,12 +1387,15 @@ export function overviewViewFor(hypo: { lat: number; lon: number } | null): Over
 
 // 🗾 全国概観図を描く。震源が枠内ならマーカーも描き、枠外なら
 // 日本と震源の両方が入る広域ビューへ切り替える（Issue #30）。
-// マーカーの形はメイン図と揃える（火山は三角形、台風は ◎）
+// マーカーの形はメイン図と揃える（火山は三角形、台風は ◎）。
+// 線群の指定（overviewLines）があれば、点・マーカーに先立って
+// 対象の線（河川線など）もなぞる
 async function drawOverview(
   ctx: SKRSContext2D,
   points: MapPoint[],
   hypo: { lat: number; lon: number } | null,
   hypoMarker: HypoMarkerKind = "cross",
+  overviewLines: OverviewLineSpec | null = null,
 ): Promise<void> {
   const plan = overviewViewFor(hypo);
   const view = plan.view;
@@ -1388,6 +1404,25 @@ async function drawOverview(
   ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.clip();
   const source = await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
+  // 🗺️ 対象の線（河川線など）は点・マーカーより先に引く。
+  // 枠外へ出る部分はクリップで切り落とされる
+  if (overviewLines && overviewLines.lines.length > 0) {
+    ctx.strokeStyle = overviewLines.color;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (const line of overviewLines.lines) {
+      line.forEach((c, i) => {
+        const pos = projectInView(view, c.lat, c.lon);
+        if (i === 0) ctx.moveTo(OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y);
+        else ctx.lineTo(OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y);
+      });
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   for (const p of points) {
     const pos = projectInView(view, p.lat, p.lon);
     if (pos.x < 0 || pos.y < 0 || pos.x > OVERVIEW_W || pos.y > OVERVIEW_H) continue;
@@ -1579,6 +1614,9 @@ export interface AssembleReportMapOptions {
   overflowLabel?: string;
   // 🗾 下地の上に重ねる描画の工場（任意。地域ごとに呼ばれる）
   underlayFor?: () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
+  // 🗺️ 全国概観図に描く線群（任意。河川線など、点を持たない
+  // 種別が概観図でも対象を示すために使う）
+  overviewLines?: OverviewLineSpec | null;
   // 🗺️ 細分区域の塗り（任意。実際に塗れた場合だけクレジットへ
   // 区域データの出典を追記する）
   regionFill?: RegionFillSpec | null;
@@ -1682,7 +1720,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   // 📋 パネルと概観図
   drawPanel(ctx, opts.panelItems, opts.panelYs);
-  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross");
+  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null);
 
   return canvas.toBuffer("image/png");
 }
