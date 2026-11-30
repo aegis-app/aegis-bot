@@ -18,7 +18,6 @@ import { fillSpecForRegions, matchSubdivisions, prefRegionNames, regionAnchors }
 import {
   assembleReportMap,
   dateValues,
-  dropPanelItemsToFit,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
@@ -115,15 +114,11 @@ export function warningPanelItems(e: WarningEvent, plan: WarningFillPlan): Repor
       kind: "epicenter",
     });
   }
-  if (e.headline) {
-    items.push({
-      label: "見出し",
-      sub: "Headline",
-      values: [e.headline],
-      kind: "epicenter",
-    });
-  }
-  return dropPanelItemsToFit(items, (i) => i.label === "見出し");
+  // 📌 見出し（headline）はパネルに載せない。長い見出しは
+  // パネルの折り返しで切れて意味を失うため、文章は Embed
+  // （テキスト面）に一本化する（判断記録: 全種別の画像生成の
+  // 見直しの判断反映）
+  return items;
 }
 
 /**
