@@ -43,6 +43,11 @@ const REGIONS: RegionPolygons = {
   宮城県北部: { code: 4, pref: "宮城県", polygons: square(141, 39) },
   宮城県中部: { code: 5, pref: "宮城県", polygons: square(141, 38.3) },
   宮城県南部: { code: 6, pref: "宮城県", polygons: square(141, 37.8) },
+  鹿児島県薩摩: { code: 7, pref: "鹿児島県", polygons: square(130.5, 31.5) },
+  鹿児島県大隅: { code: 8, pref: "鹿児島県", polygons: square(131, 31) },
+  鹿児島県種子島: { code: 9, pref: "鹿児島県", polygons: square(130.9, 30.6, 0.4) },
+  鹿児島県屋久島: { code: 10, pref: "鹿児島県", polygons: square(130.5, 30.3, 0.3) },
+  奈良県: { code: 11, pref: "奈良県", polygons: square(135.8, 34.3, 0.8) },
 };
 
 function warningEvent(patch: Partial<WarningEvent> = {}): WarningEvent {
@@ -148,6 +153,54 @@ test("buildWarningMapPng: 通常・縮退のどちらでも PNG を返す", asyn
   const fb = await buildWarningMapPng(warningEvent({ prefName: "宮城県", areaName: "東部" }), REGIONS);
   assert.ok(fb);
   assert.deepEqual(pngSize(fb), { w: 1280, h: 720 });
+});
+
+test("warningFillPlan: 実イベント（種子島・屋久島地方の霜注意報）は2区域へ解決する", () => {
+  // 📌 2026-11-30 14:05 のハブ移行直後に配信された実イベントの形
+  // （VPWW53 由来、areaCode 460030）。移行前（class10 名）でも
+  // areaName は同一で、複合名を分解できず都道府県表示へ縮退していた
+  const e = warningEvent({
+    key: "warning:460100:460030",
+    officeCode: "460100",
+    prefName: "鹿児島県",
+    areaCode: "460030",
+    areaName: "種子島・屋久島地方",
+    reportDatetime: "2026-11-30T04:58:00+09:00",
+    time: "2026-11-30T04:58:00+09:00",
+    headline: "薩摩、大隅、種子島・屋久島地方では、霜に対する農作物の管理に注意してください。",
+    warnings: [{ code: "24", name: "霜注意報", status: "継続", severity: 2 }],
+    source: "jma-xml",
+    sources: ["jma-xml"],
+  });
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  assert.equal(plan.prefFallback, false);
+  assert.deepEqual(plan.matched.sort(), ["鹿児島県屋久島", "鹿児島県種子島"]);
+  const area = warningPanelItems(e, plan).find((i) => i.label === "対象地域");
+  assert.equal(area?.note, undefined);
+});
+
+test("warningFillPlan: 実イベント（奈良県南部の濃霧注意報）は県の単一区域へ解決する", () => {
+  // 📌 2026-11-30 14:05 の実イベントの形（areaCode 290020）。
+  // 奈良県は EEW 区域が都道府県全体の1区域しか無いため、その区域
+  // が区域粒度になる
+  const e = warningEvent({
+    key: "warning:290000:290020",
+    officeCode: "290000",
+    prefName: "奈良県",
+    areaCode: "290020",
+    areaName: "南部",
+    reportDatetime: "2026-11-30T04:58:00+09:00",
+    time: "2026-11-30T04:58:00+09:00",
+    headline: "奈良県では、濃霧による視程障害に注意してください。",
+    warnings: [{ code: "20", name: "濃霧注意報", status: "継続", severity: 2 }],
+    source: "jma-xml",
+    sources: ["jma-xml"],
+  });
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  assert.equal(plan.prefFallback, false);
+  assert.deepEqual(plan.matched, ["奈良県"]);
 });
 
 test("buildWarningMapPng: 都道府県が引けなければ null", async () => {
