@@ -7,7 +7,13 @@
 // 📌 対象地域が1件も解決できなければ null（Embed のみ）。
 import { isoToJstLabel } from "../embeds/common.js";
 import type { TornadoEvent } from "../types.js";
-import { fillSpecForRegions, regionAnchors, resolveAreasRegions } from "./area-fill.js";
+import {
+  fillCreditSuffix,
+  fillSpecForRegions,
+  regionAnchors,
+  resolveAreasWithPrimaryFallback,
+  type PrimaryAreasMaster,
+} from "./area-fill.js";
 import {
   assembleReportMap,
   dateValues,
@@ -86,10 +92,13 @@ export function tornadoPanelItems(e: TornadoEvent): ReportPanelItem[] {
 export async function buildTornadoMapPng(
   e: TornadoEvent,
   regions: RegionPolygons | null,
+  primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   if (!regions) return null;
-  const matched = resolveAreasRegions(regions, e.areas ?? []);
+  // 📌 名前解決が最終段（一次細分区域ポリゴン）を含む
+  const resolved = resolveAreasWithPrimaryFallback(regions, primaryAreas, e.areas ?? []);
+  const matched = resolved.matched;
   if (matched.length === 0) return null;
   const items = tornadoPanelItems(e);
   return assembleReportMap({
@@ -98,12 +107,17 @@ export async function buildTornadoMapPng(
     issueTime: isoToJstLabel(e.reportDatetime),
     points: [],
     hypo: null,
-    viewCoords: regionAnchors(regions, matched),
+    viewCoords: regionAnchors(resolved.regions, matched),
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 竜巻注意情報｜A.A.S 編集電文",
     labelMode: "plan",
-    regionFill: fillSpecForRegions(regions, matched, TORNADO_FILL_COLOR),
+    regionFill: fillSpecForRegions(
+      resolved.regions,
+      matched,
+      TORNADO_FILL_COLOR,
+      fillCreditSuffix(resolved.usedEew, resolved.usedPrimary),
+    ),
     now: opts.now,
   });
 }

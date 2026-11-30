@@ -1102,6 +1102,11 @@ export interface DrawRegionOptions {
   regionFill?: RegionFillSpec | null;
 }
 
+// 📝 区域ポリゴンの出典クレジット（EEW 細分区域ポリゴンの
+// 既定）。CC BY 4.0 の表示義務のため、区域を塗った場合だけ
+// クレジットへ追記する
+export const EEW_REGION_CREDIT_SUFFIX = "／区域：NII Geoshape (CC BY 4.0)";
+
 // 🗺️ 細分区域の塗りの指定（区域ポリゴンと区域名→震度の対応）
 export interface RegionFillSpec {
   // 📦 区域名 → 区域ポリゴン
@@ -1111,6 +1116,10 @@ export interface RegionFillSpec {
   // 🎨 区域名 → 塗り色の上書き（任意。震度以外の深刻度で塗る
   // 種別向け。無い区域は震度色で塗る）
   colorByName?: ReadonlyMap<string, string>;
+  // 📝 区域ポリゴンの出典クレジットの追記分（任意。一次細分区域
+  // ポリゴンなど EEW 細分区域以外の出典で塗る場合に、その出典の
+  // 表記へ差し替える。未指定なら EEW_REGION_CREDIT_SUFFIX）
+  creditSuffix?: string;
 }
 
 // 📍 マーカーの重なり回避（描画位置のみをずらす）
@@ -1655,9 +1664,11 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     if (i === 0) mainSource = drawn.source;
   }
   // 📝 区域を実際に塗った場合だけ、クレジットへ区域データの出典
-  // （CC BY 4.0 の表示義務）を追記する
+  // （表示義務）を追記する。出典は塗りの指定が持つ表記に従う
   const creditWithRegions =
-    filledRegions > 0 ? `${opts.credit}／区域：NII Geoshape (CC BY 4.0)` : opts.credit;
+    filledRegions > 0
+      ? `${opts.credit}${opts.regionFill?.creditSuffix ?? EEW_REGION_CREDIT_SUFFIX}`
+      : opts.credit;
   const credit = mapCreditForSource(creditWithRegions, mainSource);
 
   // 📝 タイトルと発行時刻（地図左上）。白文字＋薄い影だけでは明るい

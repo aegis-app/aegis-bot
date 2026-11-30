@@ -10,7 +10,9 @@
 //   前方一致・部分一致で束ねる必要がある。実イベント 53 件での
 //   実測では完全一致は 4 件のみで、本モジュールの解決では
 //   52 件が解決した（残る宮城県「東部」は EEW 区域に東部が無く
-//   原理的に解決できない。呼び出し側が都道府県表示へ縮退する）
+//   名前では原理的に解決できない。本モジュール末尾の一次細分
+//   区域ポリゴン (primary-areas) による最終段でカバーし、それ
+//   でも引けない場合は呼び出し側が都道府県表示へ縮退する）
 // - 竜巻等の areas は府県予報区名（都道府県名）・複合名
 //   （石狩・空知・後志地方）・細分区域名が混在する
 // ⚠️ 名前解決はあいまいさを避けるため、都道府県をまたぐ一致は
@@ -236,12 +238,14 @@ export function resolveAreasRegions(regions: RegionPolygons, areaNames: string[]
 /**
  * 🎨 区域名の列を単色で塗る指定を作る。震度色の仕組みを流用する
  * ため scaleByName には仮の震度を入れ、実際の色は colorByName で
- * 上書きする。塗る区域が無ければ null。
+ * 上書きする。塗る区域が無ければ null。creditSuffix は区域ポリ
+ * ゴンの出典が EEW 細分区域でない場合に、その表記を渡す。
  */
 export function fillSpecForRegions(
   regions: RegionPolygons,
   names: string[],
   color: string,
+  creditSuffix?: string,
 ): RegionFillSpec | null {
   const valid = (names ?? []).filter((n) => regions && n in regions);
   if (valid.length === 0) return null;
@@ -249,7 +253,129 @@ export function fillSpecForRegions(
     regions,
     scaleByName: new Map(valid.map((n) => [n, 10] as const)),
     colorByName: new Map(valid.map((n) => [n, color] as const)),
+    ...(creditSuffix ? { creditSuffix } : {}),
   };
+}
+
+// ------------------------------------------
+// 🗾 一次細分区域ポリゴン (primary-areas) による最終段の解決
+// ------------------------------------------
+// 📌 宮城県「東部」「西部」のように、一次細分区域と EEW 細分
+// 区域の境界が交差する区域は、名前の規則では原理的に対応付け
+// できない。そこで A2S マスターデータ「primary-areas」(気象庁
+// 「予報区等GISデータ」の一次細分区域ポリゴンそのもの、区域
+// コード6桁がキー) を最終段として使う。
+// ⚠️ この段は名前解決が空だった場合にだけ発火し、名前で解決
+// できた区域の結果は一切変えない (塗りすぎ・塗り足りなさの
+// 全国総点検で、名前解決の 140/142 件が従来どおりであることを
+// 前提とする)。
+
+// 📌 A2S /v1/master/primary-areas の形式
+export interface PrimaryAreaEntry {
+  // 📝 一次細分区域名 (短い形。例: 東部)
+  name: string;
+  // 📝 都道府県名
+  pref: string;
+  // 🗺️ ポリゴン列 (eew-polygons と同じ形式)
+  polygons: [number, number][][][];
+}
+
+export interface PrimaryAreasMaster {
+  // 📦 区域コード (6桁) → 一次細分区域ポリゴン
+  areas: Record<string, PrimaryAreaEntry>;
+}
+
+// 📝 一次細分区域ポリゴンの出典クレジット追記 (公共データ利用
+// 規約 (第1.0版) の出典・加工の明示)
+export const PRIMARY_AREA_CREDIT_SUFFIX =
+  "／区域：気象庁「予報区等GISデータ」を加工（公共データ利用規約（第1.0版））";
+
+// 📝 一次細分区域の表示キー (都道府県名＋区域名。例: 宮城県東部)
+export function primaryAreaKey(entry: PrimaryAreaEntry): string {
+  return `${entry.pref}${entry.name}`;
+}
+
+// 📌 一次細分区域ポリゴンを EEW 区域表へ合体させた表と表示キー
+// を返す。表示キーが既存の EEW 区域名と衝突する場合は合体しな
+// い (null)。既存の区域は一切変更しない
+export function mergePrimaryArea(
+  regions: RegionPolygons,
+  code: string,
+  entry: PrimaryAreaEntry,
+): { regions: RegionPolygons; key: string } | null {
+  if (!entry || !Array.isArray(entry.polygons) || entry.polygons.length === 0) return null;
+  const key = primaryAreaKey(entry);
+  if (key in regions) return null;
+  return {
+    regions: { ...regions, [key]: { code: Number(code) || 0, pref: entry.pref, polygons: entry.polygons } },
+    key,
+  };
+}
+
+// 📌 警報用: 区域コードで一次細分区域ポリゴンを引く (名前解決
+// が空だった場合の最終段としてだけ呼ぶこと)
+export function primaryFallbackForCode(
+  regions: RegionPolygons,
+  master: PrimaryAreasMaster | null | undefined,
+  areaCode: string,
+): { regions: RegionPolygons; key: string } | null {
+  const entry = master?.areas?.[areaCode];
+  if (!entry) return null;
+  return mergePrimaryArea(regions, areaCode, entry);
+}
+
+// 📌 正式名 (都道府県名＋区域名) で一次細分区域を引く
+function primaryByFullName(
+  master: PrimaryAreasMaster | null | undefined,
+  fullName: string,
+): { code: string; entry: PrimaryAreaEntry } | null {
+  if (!master?.areas) return null;
+  for (const [code, entry] of Object.entries(master.areas)) {
+    if (entry && primaryAreaKey(entry) === fullName) return { code, entry };
+  }
+  return null;
+}
+
+/**
+ * 📌 対象地域名の列を解決する (竜巻・記録的短時間大雨・線状
+ * 降水帯用)。名前解決 (resolveAreasRegions) の結果はそのまま
+ * に、名前単位で1件も引けなかった名前だけを、一次細分区域の
+ * 正式名との完全一致で最終段として引く。戻り値の regions は
+ * 一次細分区域を合体させた表 (使わなければ元の表そのもの)。
+ */
+export function resolveAreasWithPrimaryFallback(
+  regions: RegionPolygons,
+  master: PrimaryAreasMaster | null | undefined,
+  areaNames: string[],
+): { regions: RegionPolygons; matched: string[]; usedPrimary: boolean; usedEew: boolean } {
+  const matched = new Set(resolveAreasRegions(regions, areaNames));
+  const usedEew = matched.size > 0;
+  let merged = regions;
+  let usedPrimary = false;
+  for (const raw of areaNames ?? []) {
+    if (typeof raw !== "string") continue;
+    // 📌 その名前が名前解決で既に引けていれば最終段は使わない
+    if (resolveAreaRegions(regions, raw).length > 0) continue;
+    const cleaned = raw.replace(/（[^）]*）$/, "").trim();
+    if (!cleaned) continue;
+    const hit = primaryByFullName(master, cleaned);
+    if (!hit) continue;
+    const m = mergePrimaryArea(merged, hit.code, hit.entry);
+    if (!m) continue;
+    merged = m.regions;
+    matched.add(m.key);
+    usedPrimary = true;
+  }
+  return { regions: merged, matched: [...matched], usedPrimary, usedEew };
+}
+
+// 📝 塗りの出典クレジット追記分を決める。一次細分区域ポリゴン
+// を使わなければ undefined (既定の EEW 表記)、一次細分だけなら
+// その表記、混在なら両方を並べる
+export function fillCreditSuffix(usedEew: boolean, usedPrimary: boolean): string | undefined {
+  if (!usedPrimary) return undefined;
+  if (!usedEew) return PRIMARY_AREA_CREDIT_SUFFIX;
+  return `／区域：NII Geoshape (CC BY 4.0)／気象庁「予報区等GISデータ」を加工（公共データ利用規約（第1.0版））`;
 }
 
 /**
