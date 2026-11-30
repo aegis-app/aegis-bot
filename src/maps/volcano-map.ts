@@ -123,17 +123,12 @@ export function volcanoPanelItems(e: VolcanoEvent): ReportPanelItem[] {
       note: short.join("、") + (rest > 0 ? ` ほか${rest}件` : ""),
     });
   }
-  if (e.headline) {
-    items.push({
-      label: "見出し",
-      sub: "Headline",
-      values: [e.headline],
-      kind: "epicenter",
-    });
-  }
-  // 📐 あふれる場合は見出し→対象市町村の順に落とす（ヒーロー・
-  // 火山名・発表日時は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "見出し" || i.label === "対象市町村");
+  // 📌 見出し（headline）はパネルに載せない。文章は Embed
+  // （テキスト面）に一本化する（判断記録: 全種別の画像生成の
+  // 見直しの判断反映）
+  // 📐 あふれる場合は対象市町村を落とす（ヒーロー・火山名・
+  // 発表日時は落とさない）
+  return dropPanelItemsToFit(items, (i) => i.label === "対象市町村");
 }
 
 /**

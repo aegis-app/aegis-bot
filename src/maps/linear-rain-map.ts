@@ -55,17 +55,13 @@ export function linearRainPanelItems(e: LinearRainEvent): ReportPanelItem[] {
     values: [e.office],
     kind: "value",
   });
-  if (e.headline) {
-    items.push({
-      label: "見出し",
-      sub: "Headline",
-      values: [e.headline],
-      kind: "epicenter",
-    });
-  }
-  // 📐 あふれる場合は末尾の見出しから落とす（dropPanelItemsToFit
-  // は後ろから落とすため、落としやすい項目を後ろに置く）
-  return dropPanelItemsToFit(items, (i) => i.label === "見出し" || i.label === "発表官署");
+  // 📌 見出し（headline）はパネルに載せない。文章は Embed
+  // （テキスト面）に一本化する（判断記録: 全種別の画像生成の
+  // 見直しの判断反映）
+  // 📐 あふれる場合は末尾の発表官署から落とす
+  // （dropPanelItemsToFit は後ろから落とすため、落としやすい
+  // 項目を後ろに置く）
+  return dropPanelItemsToFit(items, (i) => i.label === "発表官署");
 }
 
 /**
