@@ -111,8 +111,12 @@ the release procedure. Design decisions are recorded in
 
 MIT — see [LICENSE](LICENSE).
 
-The bundled fonts in `assets/fonts/` (Noto Sans JP) are licensed under
-the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
+The bundled fonts in `assets/fonts/` (Noto Sans JP, with Noto Sans TC as
+a Traditional-Chinese fallback for foreign place names) are licensed
+under the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
+Map tiles come from the Geospatial Information Authority of Japan
+(pale tiles) for Japan-centred views and from OpenStreetMap
+(© OpenStreetMap contributors) for views centred elsewhere.
 
 Alert contents originate from public sources such as the Japan
 Meteorological Agency; redistributed telegrams are marked as edited
