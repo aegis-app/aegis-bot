@@ -115,7 +115,11 @@ export function tsunamiPanelItems(
       sub: "Expected Height",
       values: [height],
       kind: "value",
-      note: "最も高い区分の地域",
+      // 📝 注記は「この値が何か」をそのまま書く。旧文言
+      // 「最も高い区分の地域」は、値（予想高さ）ではなく地域を
+      // 指す読み方になり分かりにくかった（判断記録: 全種別の
+      // 画像生成の見直しの判断反映）
+      note: "対象区域の中で最も高い予想高さ",
     });
   }
   return items;
