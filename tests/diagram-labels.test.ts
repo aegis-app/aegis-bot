@@ -32,6 +32,7 @@ import {
   modalTsunamiHeight,
   resolveTsunamiAreaPoints,
   toHalfWidthLabelText,
+  tsunamiAreaGradeLabel,
   tsunamiHeightLegend,
   tsunamiPointLabel,
   type TsunamiZonesMaster,
@@ -48,6 +49,18 @@ const BASE = {
 // ------------------------------------------
 // 1. 津波のマーカー脇ラベル
 // ------------------------------------------
+test("tsunamiAreaGradeLabel: ハブの区分語彙5値すべてを Embed と同じ語で読む", () => {
+  // 📌 ハブの閉じた区分語彙（MajorWarning / Warning / Watch /
+  // Forecast / Unknown）を全列挙する。"Unknown" は Embed 側
+  // （tsunamiGradeLabel）と同じく「津波情報」であり、「津波予報」
+  // へ倒れないことを固定する
+  assert.equal(tsunamiAreaGradeLabel("MajorWarning"), "大津波警報");
+  assert.equal(tsunamiAreaGradeLabel("Warning"), "津波警報");
+  assert.equal(tsunamiAreaGradeLabel("Watch"), "津波注意報");
+  assert.equal(tsunamiAreaGradeLabel("Forecast"), "津波予報");
+  assert.equal(tsunamiAreaGradeLabel("Unknown"), "津波情報");
+});
+
 test("tsunamiPointLabel: 長い予想高さはマーカー脇に必ず出る（津波予報級）", () => {
   // 📌 実イベント（2026-11-30 津波予報）の区域: 高さラベルが
   // 6文字でマーカー内は区分の1文字へ縮退していた。脇ラベルの

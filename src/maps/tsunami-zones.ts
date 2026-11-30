@@ -37,6 +37,13 @@ export function tsunamiGradeRank(grade: string): number {
   }
 }
 
+// 📌 区域の区分の表示名。明示する4区分（大津波警報・津波警報・
+// 津波注意報・津波予報）以外の値（ハブの閉じた区分語彙では
+// "Unknown" のみ）は、Embed 側（embeds/tsunami.ts の
+// tsunamiGradeLabel）と同じく「津波情報」とする。従来は
+// 既定枝が「津波予報」を返し、同じ "Unknown" を地図は津波予報・
+// Embed は津波情報と食い違って読んでいた（Aegis 系統一の段階1
+// 監査で Embed 側へ統一）
 export function tsunamiAreaGradeLabel(grade: string): string {
   switch (grade) {
     case "MajorWarning":
@@ -45,8 +52,10 @@ export function tsunamiAreaGradeLabel(grade: string): string {
       return "津波警報";
     case "Watch":
       return "津波注意報";
-    default:
+    case "Forecast":
       return "津波予報";
+    default:
+      return "津波情報";
   }
 }
 
