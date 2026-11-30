@@ -67,9 +67,10 @@ export function magnitudeLabel(magnitude: number | null): string {
 // Warning / Unknown）がそのまま届く。DMDSS 経路は
 // None / Checking / Forecast / Advisory / Warning / Unknown、
 // 国外経路（USGS / EMSC / BMKG / CWA）は None / Warning /
-// Unknown を出す。欠けた値は Embed では原文（英語の列挙値）が
-// そのまま漏れ、パネルでは津波の行自体が消える（2026-11-30
-// アリューシャン列島 M7.5 で "NonEffective" が漏れた）。
+// Unknown を出す。欠けた値は、Embed では "Unknown" の文へ
+// 倒れて意味が落ち、パネルでは津波の行自体が消える（フォール
+// バックが原文を返していた頃は、2026-11-30 アリューシャン
+// 列島 M7.5 で "NonEffective" が Embed にそのまま漏れた）。
 // ハブ側に新しい値が増えたら、この表と回帰テストの列挙も
 // 同時に更新すること
 // 📌 "Watch" と "MajorWarning" は地震の tsunamiKind としては

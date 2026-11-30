@@ -21,9 +21,14 @@ export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集�
 // 📌 国外イベントの "Unknown" は「情報が無い」の意味（津波情報を
 // 含まないデータセット由来）なので「情報なし」とする（Issue #30。
 // 地図パネル側も同じ規則）
+// 📌 表に無い値は原文（英語の列挙値）を出さず、"Unknown" と同じ
+// 文へ倒す（国内は「調査中」、国外は「情報なし」）。ハブの語彙は
+// 閉じているため通常は到達しないが、表自体に原文漏れの経路を
+// 残さない（Aegis 系統一の段階1監査。従来の原文フォールバック
+// ＝番兵は廃し、番兵の役割は語彙列挙の回帰テストが担う）
 export function tsunamiKindLabel(kind: string, foreign = false): string {
-  if (foreign && kind === "Unknown") return "情報なし";
-  return TSUNAMI_KIND_TEXTS[kind]?.embed ?? (kind || "不明");
+  if (foreign && (kind === "Unknown" || !TSUNAMI_KIND_TEXTS[kind])) return "情報なし";
+  return TSUNAMI_KIND_TEXTS[kind]?.embed ?? TSUNAMI_KIND_TEXTS.Unknown.embed;
 }
 
 // 📌 地震 Embed の見出し（発表段階に応じた情報名）。
