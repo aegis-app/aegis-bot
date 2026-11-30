@@ -1,0 +1,151 @@
+// ==========================================
+// 🧪 区域名の解決テスト（警報系の地図用）
+// ==========================================
+// 📌 一次細分区域名・府県予報区名から EEW 細分区域ポリゴンへの
+// 解決規則を固定する。実イベントでの実測（警報 53 件中 52 件
+// 解決・竜巻 49 件全件解決）は DESIGN.md の判断記録に残す。
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  fillSpecForRegions,
+  matchSubdivisions,
+  normalizePrefName,
+  prefRegionNames,
+  regionAnchors,
+  resolveAreaRegions,
+} from "../src/maps/area-fill.js";
+import type { RegionPolygons } from "../src/maps/region-fill.js";
+
+// 🗺️ テスト用の正方形ポリゴン（[経度, 緯度]）
+function square(lon0: number, lat0: number, size = 1): [number, number][][][] {
+  return [
+    [
+      [
+        [lon0, lat0],
+        [lon0 + size, lat0],
+        [lon0 + size, lat0 + size],
+        [lon0, lat0 + size],
+        [lon0, lat0],
+      ],
+    ],
+  ];
+}
+
+const REGIONS: RegionPolygons = {
+  上川地方北部: { code: 1, pref: "北海道", polygons: square(142, 44) },
+  上川地方中部: { code: 2, pref: "北海道", polygons: square(142, 43) },
+  上川地方南部: { code: 3, pref: "北海道", polygons: square(142, 42) },
+  石狩地方北部: { code: 4, pref: "北海道", polygons: square(141, 43) },
+  空知地方: { code: 5, pref: "北海道", polygons: square(141.8, 43.2) },
+  後志地方: { code: 6, pref: "北海道", polygons: square(140.5, 42.8) },
+  石川県能登: { code: 7, pref: "石川県", polygons: square(136, 37) },
+  石川県加賀: { code: 8, pref: "石川県", polygons: square(136, 36) },
+  伊豆大島: { code: 9, pref: "東京都", polygons: square(139.3, 34.7, 0.3) },
+  新島: { code: 10, pref: "東京都", polygons: square(139.2, 34.3, 0.3) },
+  神津島: { code: 11, pref: "東京都", polygons: square(139.1, 34.2, 0.3) },
+  三宅島: { code: 12, pref: "東京都", polygons: square(139.5, 34.1, 0.3) },
+  八丈島: { code: 13, pref: "東京都", polygons: square(139.7, 33.1, 0.3) },
+  三重県北部: { code: 14, pref: "三重県", polygons: square(136.5, 35) },
+  三重県中部: { code: 15, pref: "三重県", polygons: square(136.5, 34.5) },
+  宮城県北部: { code: 16, pref: "宮城県", polygons: square(141, 39) },
+  宮城県中部: { code: 17, pref: "宮城県", polygons: square(141, 38.3) },
+  宮城県南部: { code: 18, pref: "宮城県", polygons: square(141, 37.8) },
+  京都府南部: { code: 19, pref: "京都", polygons: square(135.5, 34.8) },
+  京都府北部: { code: 20, pref: "京都", polygons: square(135.3, 35.4) },
+  福岡県北九州: { code: 21, pref: "福岡県", polygons: square(130.8, 33.8) },
+  福岡県福岡: { code: 22, pref: "福岡県", polygons: square(130.3, 33.5) },
+  鹿児島県薩摩: { code: 23, pref: "鹿児島県", polygons: square(130.5, 31.5) },
+  鹿児島県大隅: { code: 24, pref: "鹿児島県", polygons: square(131, 31) },
+  千葉県東部: { code: 25, pref: "千葉県", polygons: square(140.3, 35.5) },
+  神奈川県東部: { code: 26, pref: "神奈川県", polygons: square(139.6, 35.4) },
+};
+
+test("normalizePrefName: 県/府/都だけを落とし、北海道はそのまま", () => {
+  assert.equal(normalizePrefName("京都府"), "京都");
+  assert.equal(normalizePrefName("東京都"), "東京");
+  assert.equal(normalizePrefName("石川県"), "石川");
+  assert.equal(normalizePrefName("北海道"), "北海道");
+});
+
+test("prefRegionNames: マスター側の接尾辞欠落（京都）でも引ける", () => {
+  assert.deepEqual(prefRegionNames(REGIONS, "京都府").sort(), ["京都府北部", "京都府南部"]);
+  assert.deepEqual(prefRegionNames(REGIONS, "北海道").length, 6);
+  assert.deepEqual(prefRegionNames(REGIONS, "存在しない県"), []);
+});
+
+test("matchSubdivisions: 一次細分区域名を同県内の細分区域へ束ねる", () => {
+  assert.deepEqual(matchSubdivisions(REGIONS, "北海道", "上川地方").sort(), [
+    "上川地方中部",
+    "上川地方北部",
+    "上川地方南部",
+  ]);
+  // 📌 区域キーが「石川県能登」の形でも部分一致で引ける
+  assert.deepEqual(matchSubdivisions(REGIONS, "石川県", "能登"), ["石川県能登"]);
+  // 📌 「地方」を落とした形でも引ける
+  assert.deepEqual(matchSubdivisions(REGIONS, "福岡県", "北九州地方"), ["福岡県北九州"]);
+});
+
+test("matchSubdivisions: 別名表（伊豆諸島・三重県北中部）", () => {
+  assert.deepEqual(matchSubdivisions(REGIONS, "東京都", "伊豆諸島北部").sort(), [
+    "伊豆大島",
+    "新島",
+    "神津島",
+  ]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "東京都", "伊豆諸島南部").sort(), [
+    "三宅島",
+    "八丈島",
+  ]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "三重県", "北中部").sort(), [
+    "三重県中部",
+    "三重県北部",
+  ]);
+});
+
+test("matchSubdivisions: EEW 区域に無い区分（宮城県東部）は空（縮退用）", () => {
+  assert.deepEqual(matchSubdivisions(REGIONS, "宮城県", "東部"), []);
+});
+
+test("resolveAreaRegions: 都道府県名は全区域、注記は落とす", () => {
+  assert.deepEqual(resolveAreaRegions(REGIONS, "石川県").sort(), ["石川県加賀", "石川県能登"]);
+  assert.deepEqual(resolveAreaRegions(REGIONS, "鹿児島県（奄美地方除く）").sort(), [
+    "鹿児島県大隅",
+    "鹿児島県薩摩",
+  ]);
+});
+
+test("resolveAreaRegions: 複合名（石狩・空知・後志地方）を分解して束ねる", () => {
+  const hit = resolveAreaRegions(REGIONS, "石狩・空知・後志地方");
+  assert.ok(hit.includes("石狩地方北部"));
+  assert.ok(hit.includes("空知地方"));
+  assert.ok(hit.includes("後志地方"));
+});
+
+test("resolveAreaRegions: 細分区域名は単一県に収まる場合だけ採用する", () => {
+  assert.deepEqual(resolveAreaRegions(REGIONS, "能登"), ["石川県能登"]);
+  // 📌 「東部」は千葉県・神奈川県の両方にあり県を特定できない
+  // ため採用しない（関係ない県を塗らないための規則）
+  assert.deepEqual(resolveAreaRegions(REGIONS, "東部"), []);
+  assert.deepEqual(resolveAreaRegions(REGIONS, "存在しない地方"), []);
+  assert.deepEqual(resolveAreaRegions(REGIONS, "伊豆諸島南部").sort(), ["三宅島", "八丈島"]);
+});
+
+test("fillSpecForRegions: 単色の塗り指定を作り、空なら null", () => {
+  const spec = fillSpecForRegions(REGIONS, ["石川県能登", "存在しない区域"], "#d32f2f");
+  assert.ok(spec);
+  assert.deepEqual([...spec.scaleByName.keys()], ["石川県能登"]);
+  assert.equal(spec.colorByName?.get("石川県能登"), "#d32f2f");
+  assert.equal(fillSpecForRegions(REGIONS, [], "#d32f2f"), null);
+  assert.equal(fillSpecForRegions(REGIONS, ["存在しない区域"], "#d32f2f"), null);
+});
+
+test("regionAnchors: 区域群の外接矩形の四隅を返す", () => {
+  const anchors = regionAnchors(REGIONS, ["石川県能登", "石川県加賀"]);
+  assert.equal(anchors.length, 4);
+  const lats = anchors.map((a) => a.lat);
+  const lons = anchors.map((a) => a.lon);
+  assert.equal(Math.min(...lats), 36);
+  assert.equal(Math.max(...lats), 38);
+  assert.equal(Math.min(...lons), 136);
+  assert.equal(Math.max(...lons), 137);
+  assert.deepEqual(regionAnchors(REGIONS, []), []);
+});
