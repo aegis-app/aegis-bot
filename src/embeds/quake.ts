@@ -56,9 +56,13 @@ export function quakeColor(maxScale: number): number {
 
 // 📍 都道府県別の最大震度を1行にまとめる（上位10件まで）
 export function prefScaleLine(e: QuakeEvent, limit = 10): string {
-  if (e.prefScales.length === 0) return "";
-  const parts = e.prefScales.slice(0, limit).map((p) => `${p.pref} ${scaleLabel(p.scale)}`);
-  const rest = e.prefScales.length - parts.length;
+  // 📌 「、」で連結された都道府県名（国外イベントで複数県が1件に
+  // 結合されたもの）は1都道府県として表示しない（Issue #28。
+  // ハブ側でも除去済みだが、保存済みデータ向けの表示ガード）
+  const prefs = e.prefScales.filter((p) => !p.pref.includes("、"));
+  if (prefs.length === 0) return "";
+  const parts = prefs.slice(0, limit).map((p) => `${p.pref} ${scaleLabel(p.scale)}`);
+  const rest = prefs.length - parts.length;
   return parts.join(" / ") + (rest > 0 ? ` ほか${rest}都道府県` : "");
 }
 
