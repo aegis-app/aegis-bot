@@ -2,9 +2,13 @@
 // 🏔️ 土砂災害警戒情報レポート形式マップ（1280×720）
 // ==========================================
 // 📌 対象市町村を市区町村マスター（A2S /v1/master/municipalities、
-// 代表点）で引き、都道府県全体の画角に対象市町村のマーカーを
-// 警戒色で置く。市区町村ポリゴンはマスターに無いため、塗りで
-// はなく代表点マーカーで示す（分かったふりをしない）。
+// 代表点）で引き、対象市町村へ寄せた画角にマーカーを警戒色で
+// 置く。市区町村ポリゴンはマスターに無いため、塗りでは
+// なく代表点マーカーで示す（分かったふりをしない）。
+// 📐 画角は当初、都道府県全体へ寄せていたが、対象が小さく
+// 見えるため市区町村へ寄せる形へ改めた（判断記録: 全種別の
+// 画像生成の見直しの判断反映）。都道府県・全国との位置関係は
+// 全国概観図（マーカーの点が出る）が担う。
 // 📍 解決の優先順位は市町村コード（気象庁の7桁コードの先頭
 // 5桁 = JIS コード）→ 都道府県つきの名前一致。どちらも引け
 // なければ null（Embed のみ）。
@@ -15,16 +19,11 @@ import type { SedimentEvent } from "../types.js";
 import {
   assembleReportMap,
   dateValues,
-  dropPanelItemsToFit,
   panelYsFor,
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
-import {
-  prefectureAnchors,
-  resolveMunicipality,
-  type MunicipalitiesMaster,
-} from "./municipalities.js";
+import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
 
 // 🎨 警戒色（Embed の buildSedimentEmbed と同じ）と解除の淡色
 export const SEDIMENT_COLOR = "#d32f2f";
@@ -54,17 +53,10 @@ export function sedimentPanelItems(e: SedimentEvent): ReportPanelItem[] {
     values: dateValues(isoToJstLabel(e.reportDatetime)),
     kind: "date",
   });
-  if (e.headline) {
-    items.push({
-      label: "見出し",
-      sub: "Headline",
-      values: [e.headline],
-      kind: "epicenter",
-    });
-  }
-  // 📐 あふれる場合は見出しを落とす（ヒーロー・対象・日時は
-  // 落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "見出し");
+  // 📌 見出し（headline）はパネルに載せない。文章は Embed
+  // （テキスト面）に一本化する（判断記録: 全種別の画像生成の
+  // 見直しの判断反映）
+  return items;
 }
 
 /**
@@ -102,7 +94,6 @@ export async function buildSedimentMapPng(
     issueTime: isoToJstLabel(e.reportDatetime),
     points,
     hypo: null,
-    viewCoords: prefectureAnchors(master, entry.prefCode),
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 土砂災害警戒情報｜A.A.S 編集電文",

@@ -2,10 +2,14 @@
 // 🏠 避難情報レポート形式マップ（1280×720）
 // ==========================================
 // 📌 対象市区町村を市区町村マスター（A2S /v1/master/
-// municipalities、代表点）で引き、都道府県全体の画角に対象
-// 市区町村のマーカーを最大警戒レベルの色で置く。色は Embed
+// municipalities、代表点）で引き、対象市区町村へ寄せた画角に
+// マーカーを最大警戒レベルの色で置く。色は Embed
 // （evacuationColor）と完全に揃える: L3 赤 / L4 紫 / L5 黒 /
 // レベル不明はオレンジ / 解除は灰色。
+// 📐 画角は当初、都道府県全体へ寄せていたが、対象が小さく
+// 見えるため市区町村へ寄せる形へ改めた（判断記録: 全種別の
+// 画像生成の見直しの判断反映）。都道府県・全国との位置関係は
+// 全国概観図（マーカーの点が出る）が担う。
 // 📍 解決は市区町村コード（埼玉県のみ JIS 5桁を持つ）→
 // 都道府県つきの名前一致の順。どちらも引けなければ null
 // （Embed のみ）。
@@ -22,11 +26,7 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
-import {
-  prefectureAnchors,
-  resolveMunicipality,
-  type MunicipalitiesMaster,
-} from "./municipalities.js";
+import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
 import { colorHex } from "./river-map.js";
 
 // 📝 地図クレジット（由来で出し分ける。Embed の出典ラベルと
@@ -108,17 +108,12 @@ export function evacuationPanelItems(e: EvacuationEvent): ReportPanelItem[] {
       kind: "value",
     });
   }
-  if (e.headline) {
-    items.push({
-      label: "見出し",
-      sub: "Headline",
-      values: [e.headline],
-      kind: "epicenter",
-    });
-  }
-  // 📐 あふれる場合は見出し→対象世帯数・人数の順に落とす
-  // （ヒーロー・対象市区町村・発表は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "見出し" || i.label === "対象世帯数・人数");
+  // 📌 見出し（headline）はパネルに載せない。見出しの全文は
+  // Embed の「発表」項目に載る（判断記録: 全種別の画像生成の
+  // 見直しの判断反映）
+  // 📐 あふれる場合は対象世帯数・人数を落とす（ヒーロー・
+  // 対象市区町村・発表は落とさない）
+  return dropPanelItemsToFit(items, (i) => i.label === "対象世帯数・人数");
 }
 
 /**
@@ -156,7 +151,6 @@ export async function buildEvacuationMapPng(
     issueTime: e.announcedAt ?? e.time ?? "",
     points,
     hypo: null,
-    viewCoords: prefectureAnchors(master, e.prefCode || entry.prefCode),
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: evacuationMapCredit(e),
