@@ -1,0 +1,373 @@
+// ==========================================
+// 🧪 詳細の図化（津波ラベル・EEW 到達ラベル・市区町村ポリゴン塗り）の回帰テスト
+// ==========================================
+// 📌 利用者が承認した「推奨セット」のうち、この Bot が担う3件:
+// 1. 津波: マーカー脇に予想高さを常時表示し、警報・注意報級の
+//    区域には第1波到達予想も併記する
+// 2. EEW: areaArrivals（都道府県ごとの主要動到達予想）を、塗ら
+//    れた都道府県の地域点へ小ラベルで添える
+// 3. 土砂災害・避難情報: 市区町村ポリゴン（municipality-
+//    polygons マスター）が引ければ境界を塗り、引けなければ
+//    従来どおり代表点マーカーへ縮退する
+import assert from "node:assert/strict";
+import test from "node:test";
+import { evacuationColor } from "../src/embeds/evacuation.js";
+import { MASTER_DATASET_LABELS, MASTER_DATASET_ORDER } from "../src/master.js";
+import { fillSpecForRegions } from "../src/maps/area-fill.js";
+import { buildEewMapPng, arrivalClock, eewArrivalLabels } from "../src/maps/eew-map.js";
+import { buildPrefStationIndex, type EewAreaPoint } from "../src/maps/eew-area-coords.js";
+import { buildEvacuationMapPng } from "../src/maps/evacuation-map.js";
+import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
+import {
+  MUNICIPALITY_POLYGON_CREDIT_SUFFIX,
+  resolveMunicipalityFill,
+  type MunicipalityPolygonsMaster,
+} from "../src/maps/municipality-polygons.js";
+import { colorHex } from "../src/maps/river-map.js";
+import { buildSedimentMapPng, SEDIMENT_COLOR } from "../src/maps/sediment-map.js";
+import { buildTsunamiMapPng } from "../src/maps/tsunami-map.js";
+import {
+  resolveTsunamiAreaPoints,
+  tsunamiPointLabel,
+  type TsunamiZonesMaster,
+} from "../src/maps/tsunami-zones.js";
+import type { EewEvent, EvacuationEvent, SedimentEvent, TsunamiEvent } from "../src/types.js";
+
+const BASE = {
+  source: "p2p",
+  sources: ["p2p"],
+  receivedAt: "2026-11-30T00:00:00.000Z",
+  updatedAt: "2026-11-30T00:00:00.000Z",
+};
+
+// ------------------------------------------
+// 1. 津波のマーカー脇ラベル
+// ------------------------------------------
+test("tsunamiPointLabel: 長い予想高さはマーカー脇に必ず出る（津波予報級）", () => {
+  // 📌 実イベント（2026-11-30 津波予報）の区域: 高さラベルが
+  // 6文字でマーカー内は区分の1文字へ縮退していた
+  assert.equal(
+    tsunamiPointLabel({ grade: "Forecast", maxHeightLabel: "０．２ｍ未満", arrivalLabel: null }),
+    "０．２ｍ未満",
+  );
+});
+
+test("tsunamiPointLabel: 短い予想高さはマーカー内に出るため二重に出さない", () => {
+  assert.equal(
+    tsunamiPointLabel({ grade: "Warning", maxHeightLabel: "3m", arrivalLabel: null }),
+    null,
+  );
+});
+
+test("tsunamiPointLabel: 警報・注意報級は第1波到達予想を併記する", () => {
+  // 📌 高さがマーカー内に出ている場合は到達予想だけを添える
+  assert.equal(
+    tsunamiPointLabel({ grade: "Warning", maxHeightLabel: "3m", arrivalLabel: "07:10" }),
+    "第1波 07:10",
+  );
+  // 📌 高さが長い場合は高さ＋到達予想
+  assert.equal(
+    tsunamiPointLabel({ grade: "MajorWarning", maxHeightLabel: "１０ｍ以上", arrivalLabel: "07:05" }),
+    "１０ｍ以上 第1波 07:05",
+  );
+  // 📌 注意報級で高さが無くても到達予想だけは添える
+  assert.equal(
+    tsunamiPointLabel({ grade: "Watch", maxHeightLabel: null, arrivalLabel: "07:20" }),
+    "第1波 07:20",
+  );
+});
+
+test("tsunamiPointLabel: 津波予報級には到達予想を付けない（電文に無いものを捏造しない）", () => {
+  // 📌 区分が予報級なら、たとえ arrivalLabel が紛れていても
+  // 到達予想は出さない（高さだけは出す）
+  assert.equal(
+    tsunamiPointLabel({ grade: "Forecast", maxHeightLabel: "０．２ｍ未満", arrivalLabel: "07:10" }),
+    "０．２ｍ未満",
+  );
+  assert.equal(
+    tsunamiPointLabel({ grade: "Unknown", maxHeightLabel: null, arrivalLabel: "07:10" }),
+    null,
+  );
+  // 📌 何も無ければラベル自体が無い
+  assert.equal(
+    tsunamiPointLabel({ grade: "Warning", maxHeightLabel: null, arrivalLabel: null }),
+    null,
+  );
+});
+
+test("resolveTsunamiAreaPoints: arrivalLabel を点へ運ぶ", () => {
+  const zones: TsunamiZonesMaster["zones"] = {
+    "宮崎県沿岸": { code: 1, lat: 31.7, lon: 131.4, stations: 3 },
+  };
+  const t = {
+    areas: [
+      { name: "宮崎県沿岸", grade: "Watch", maxHeightLabel: "1m", maxHeightValue: 1, arrivalLabel: "07:10", firstHeightCondition: "" },
+    ],
+  } as unknown as Pick<TsunamiEvent, "areas">;
+  const { points, unresolved } = resolveTsunamiAreaPoints(zones, t);
+  assert.equal(unresolved.length, 0);
+  assert.equal(points.length, 1);
+  assert.equal(points[0].arrivalLabel, "07:10");
+});
+
+test("buildTsunamiMapPng: 到達予想つきの区域でも PNG が生成できる", async () => {
+  const zones: TsunamiZonesMaster["zones"] = {
+    "岩手県沿岸": { code: 1, lat: 39.0, lon: 141.9, stations: 5 },
+    "宮城県沿岸": { code: 2, lat: 38.3, lon: 141.0, stations: 6 },
+  };
+  const t = {
+    ...BASE,
+    kind: "tsunami",
+    key: "ts",
+    time: "2026/11/28 07:35:00",
+    cancelled: false,
+    grade: "Warning",
+    areas: [
+      { name: "岩手県", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: "07:52", firstHeightCondition: null },
+      { name: "宮城県", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: "08:05", firstHeightCondition: null },
+    ],
+  } as unknown as TsunamiEvent;
+  const png = await buildTsunamiMapPng(t, zones, null);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
+});
+
+// ------------------------------------------
+// 2. EEW の到達予想ラベル
+// ------------------------------------------
+test("arrivalClock: 日時文字列から HH:MM を取り出す", () => {
+  assert.equal(arrivalClock("2026/11/19 02:22:36"), "02:22");
+  assert.equal(arrivalClock("2026/11/19 02:22"), "02:22");
+  assert.equal(arrivalClock("02:22"), "02:22");
+  assert.equal(arrivalClock("不明"), null);
+  assert.equal(arrivalClock(""), null);
+  assert.equal(arrivalClock(null), null);
+  assert.equal(arrivalClock(undefined), null);
+});
+
+function eewPoint(patch: Partial<EewAreaPoint> = {}): EewAreaPoint {
+  return {
+    pref: "石川県",
+    name: "石川県能登",
+    scale: 40,
+    scaleTo: null,
+    openEnded: false,
+    lat: 37.3,
+    lon: 136.9,
+    ...patch,
+  };
+}
+
+test("eewArrivalLabels: 能登フィクスチャ＋到達予想の追加分でラベルが付く", () => {
+  // 📌 本番保持の能登 EEW フィクスチャ（eew-with-areas）は
+  // areaArrivals が空（予報級では地域データが届かない実態）。
+  // ここでは P2P 556 の実形式（"2026/11/19 02:22:36"）に倣った
+  // 到達予想を1件追加した形で固定する（追加分である旨は明示）
+  const e = { areaArrivals: [{ pref: "石川県", arrivalTime: "2026/11/27 00:11:21" }] } as Pick<EewEvent, "areaArrivals">;
+  const labels = eewArrivalLabels(e, [eewPoint()]);
+  assert.deepEqual([...labels.entries()], [["石川県能登", "到達 00:11"]]);
+});
+
+test("eewArrivalLabels: 都道府県ごとに最も震度の大きい地域点へ1つだけ付く", () => {
+  const e = {
+    areaArrivals: [
+      { pref: "熊本県", arrivalTime: "2026/11/19 02:23:10" },
+      // 📌 同じ都道府県に複数の到達予想があれば最も早い方
+      { pref: "熊本県", arrivalTime: "2026/11/19 02:22:36" },
+    ],
+  } as Pick<EewEvent, "areaArrivals">;
+  const points = [
+    eewPoint({ pref: "熊本県", name: "熊本県熊本地方", scale: 30, lat: 32.8, lon: 130.7 }),
+    eewPoint({ pref: "熊本県", name: "熊本県天草・芦北", scale: 45, lat: 32.3, lon: 130.5 }),
+    eewPoint({ pref: "鹿児島県", name: "鹿児島県薩摩地方", scale: 20, lat: 31.9, lon: 130.7 }),
+  ];
+  const labels = eewArrivalLabels(e, points);
+  // 📌 熊本県は震度最大の天草・芦北へ1つだけ。鹿児島県は到達
+  // 予想が無いため付かない
+  assert.deepEqual([...labels.entries()], [["熊本県天草・芦北", "到達 02:22"]]);
+});
+
+test("eewArrivalLabels: 到達予想が空・点が無い場合は何も付かない", () => {
+  assert.equal(eewArrivalLabels({ areaArrivals: [] }, [eewPoint()]).size, 0);
+  const e = { areaArrivals: [{ pref: "富山県", arrivalTime: "2026/11/27 00:11:40" }] } as Pick<EewEvent, "areaArrivals">;
+  assert.equal(eewArrivalLabels(e, [eewPoint()]).size, 0);
+  // 📌 時刻として読めない到達予想は使わない
+  const bad = { areaArrivals: [{ pref: "石川県", arrivalTime: "到達済み" }] } as Pick<EewEvent, "areaArrivals">;
+  assert.equal(eewArrivalLabels(bad, [eewPoint()]).size, 0);
+});
+
+test("buildEewMapPng: 到達予想ラベルつきでも PNG が生成できる", async () => {
+  const stations = [
+    { addr: "輪島市舳倉島", lat: 37.4, lon: 136.9 },
+    { addr: "珠洲市大谷町", lat: 37.4, lon: 137.3 },
+  ];
+  const index = buildPrefStationIndex(stations, { "輪島市舳倉島": "石川県", "珠洲市大谷町": "石川県" });
+  const e = {
+    ...BASE,
+    kind: "eew",
+    key: "eew-id:20261127001112",
+    baseKey: "eew-id:20261127001112",
+    time: "2026/11/27 00:11:44",
+    originTime: "2026/11/27 00:11:09",
+    cancel: false,
+    isWarn: true,
+    isFinal: false,
+    serial: 1,
+    eventId: "20261127001112",
+    isAssumption: false,
+    hypocenter: "石川県能登地方",
+    estScale: 40,
+    estMagnitude: 4.1,
+    prefs: ["石川県"],
+    lat: 37.5,
+    lon: 137.3,
+    depthKm: 10,
+    // 📌 P2P 556 の実形式に倣った到達予想の追加分（フィクスチャ
+    // 本体は本番保持の能登 EEW）
+    areaArrivals: [{ pref: "石川県", arrivalTime: "2026/11/27 00:11:21" }],
+    areaScales: [{ pref: "石川県", name: "石川県能登", scale: 40, scaleTo: null }],
+  } as unknown as EewEvent;
+  const png = await buildEewMapPng(e, index);
+  assert.ok(png);
+  assert.equal(png[0], 0x89);
+});
+
+// ------------------------------------------
+// 3. 市区町村ポリゴン塗り（土砂災害・避難情報）
+// ------------------------------------------
+// 🗺️ 四街道市のおおよその範囲を覆う矩形ポリゴン（[経度, 緯度]）
+const YOTSUKAIDO_POLYGONS: [number, number][][][] = [
+  [
+    [
+      [140.08, 35.62],
+      [140.28, 35.62],
+      [140.28, 35.74],
+      [140.08, 35.74],
+      [140.08, 35.62],
+    ],
+  ],
+];
+const POLYGON_MASTER: MunicipalityPolygonsMaster["municipalities"] = {
+  "12228": { name: "四街道市", pref: "千葉県", polygons: YOTSUKAIDO_POLYGONS },
+};
+const MUNI_MASTER: MunicipalitiesMaster["municipalities"] = {
+  "12228": { code: "12228", name: "四街道市", prefCode: "12", prefName: "千葉県", lat: 35.6717, lon: 140.1791 },
+};
+
+test("resolveMunicipalityFill: コードで引き、名前キーと外接矩形の四隅を返す", () => {
+  const entry = MUNI_MASTER["12228"];
+  const fill = resolveMunicipalityFill(POLYGON_MASTER, entry);
+  assert.ok(fill);
+  assert.equal(fill.key, "四街道市");
+  assert.equal(fill.regions["四街道市"].polygons, YOTSUKAIDO_POLYGONS);
+  assert.deepEqual(fill.anchors, [
+    { lat: 35.62, lon: 140.08 },
+    { lat: 35.62, lon: 140.28 },
+    { lat: 35.74, lon: 140.08 },
+    { lat: 35.74, lon: 140.28 },
+  ]);
+});
+
+test("resolveMunicipalityFill: 引けなければ null（マーカーへ縮退する側の条件）", () => {
+  const entry = MUNI_MASTER["12228"];
+  assert.equal(resolveMunicipalityFill(null, entry), null);
+  assert.equal(resolveMunicipalityFill({}, entry), null);
+  assert.equal(resolveMunicipalityFill({ "12228": { name: "四街道市", pref: "千葉県", polygons: [] } }, entry), null);
+  assert.equal(resolveMunicipalityFill(POLYGON_MASTER, null), null);
+});
+
+test("市区町村ポリゴンの塗り: 色と出典クレジットが指定どおりに運ばれる", () => {
+  const entry = MUNI_MASTER["12228"];
+  const fill = resolveMunicipalityFill(POLYGON_MASTER, entry);
+  assert.ok(fill);
+  // 📌 土砂災害は警戒色、避難情報は Embed の evacuationColor と
+  // 完全に同じ色で塗る（L4 = 紫）
+  const sedimentSpec = fillSpecForRegions(fill.regions, [fill.key], SEDIMENT_COLOR, MUNICIPALITY_POLYGON_CREDIT_SUFFIX);
+  assert.equal(sedimentSpec?.colorByName?.get("四街道市"), "#d32f2f");
+  assert.equal(sedimentSpec?.creditSuffix, MUNICIPALITY_POLYGON_CREDIT_SUFFIX);
+  const evacEvent = { status: "issued", maxLevel: 4 } as unknown as EvacuationEvent;
+  const evacSpec = fillSpecForRegions(
+    fill.regions,
+    [fill.key],
+    colorHex(evacuationColor(evacEvent)),
+    MUNICIPALITY_POLYGON_CREDIT_SUFFIX,
+  );
+  assert.equal(evacSpec?.colorByName?.get("四街道市"), "#8e24aa");
+  // 📌 クレジットは国土数値情報（N03）の出典を名指しする
+  assert.ok(MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("国土数値情報"));
+  assert.ok(MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("N03-2024"));
+});
+
+function sedimentEvent(patch: Partial<SedimentEvent> = {}): SedimentEvent {
+  return {
+    ...BASE,
+    kind: "sediment",
+    key: "sediment:千葉県:四街道市",
+    prefName: "千葉県",
+    cityName: "四街道市",
+    cityCode: "1222800",
+    reportDatetime: "2026-11-21T19:42:00+09:00",
+    time: "2026/11/21 19:42",
+    headline: "",
+    released: false,
+    ...patch,
+  } as SedimentEvent;
+}
+
+function evacuationEvent(patch: Partial<EvacuationEvent> = {}): EvacuationEvent {
+  return {
+    ...BASE,
+    kind: "evacuation",
+    key: "evacuation:12:四街道市",
+    source: "evac-portal",
+    sources: ["evac-portal"],
+    prefCode: "12",
+    prefName: "千葉県",
+    cityCode: "",
+    cityName: "四街道市",
+    status: "issued",
+    maxLevel: 4,
+    headline: "",
+    announcedAt: "2026/09/21 14:18",
+    time: "2026/09/21 14:18",
+    districts: [],
+    totalHouseholds: 464,
+    totalPeople: 996,
+    official: true,
+    sourceUrl: "https://www.bousai.pref.chiba.lg.jp/",
+    ...patch,
+  } as unknown as EvacuationEvent;
+}
+
+test("buildSedimentMapPng: ポリゴンがあれば塗り、無ければ従来のマーカー描画と一致する", async () => {
+  const withFill = await buildSedimentMapPng(sedimentEvent(), MUNI_MASTER, POLYGON_MASTER);
+  const markerOnly = await buildSedimentMapPng(sedimentEvent(), MUNI_MASTER, null);
+  const missingCode = await buildSedimentMapPng(sedimentEvent(), MUNI_MASTER, {});
+  assert.ok(withFill && markerOnly && missingCode);
+  // 📌 塗りがある分だけ描画が変わる
+  assert.ok(!withFill.equals(markerOnly), "polygon fill must change the render");
+  // 📌 ポリゴンを引けない場合は従来描画と1ピクセルも変わらない
+  assert.ok(missingCode.equals(markerOnly), "missing polygon must fall back to the marker render");
+});
+
+test("buildEvacuationMapPng: ポリゴンがあれば塗り、無ければ従来のマーカー描画と一致する", async () => {
+  const withFill = await buildEvacuationMapPng(evacuationEvent(), MUNI_MASTER, POLYGON_MASTER);
+  const markerOnly = await buildEvacuationMapPng(evacuationEvent(), MUNI_MASTER, null);
+  const missingCode = await buildEvacuationMapPng(evacuationEvent(), MUNI_MASTER, {});
+  assert.ok(withFill && markerOnly && missingCode);
+  assert.ok(!withFill.equals(markerOnly), "polygon fill must change the render");
+  assert.ok(missingCode.equals(markerOnly), "missing polygon must fall back to the marker render");
+});
+
+// ------------------------------------------
+// マスターデータセットの表示名
+// ------------------------------------------
+test("MASTER_DATASET_LABELS: municipality-polygons が市区町村境界として並ぶ", () => {
+  assert.equal(MASTER_DATASET_LABELS["municipality-polygons"], "市区町村境界");
+  assert.equal(MASTER_DATASET_ORDER.length, 12);
+  // 📌 municipalities の直後（代表点と境界は対で並べる）
+  assert.equal(
+    MASTER_DATASET_ORDER.indexOf("municipality-polygons"),
+    MASTER_DATASET_ORDER.indexOf("municipalities") + 1,
+  );
+});
