@@ -361,6 +361,16 @@ export interface ReportRegionPlanOptions {
   // 台風のように対象が遠方でスパンの余りが小さく、吸着のずらし
   // （最大1タイル）で対象が画面外へ押し出される場合に使う
   freeOrigin?: boolean;
+  // 📝 震源ラベルが震源マーカー自体に被らないようにする（任意）。
+  // 火山の ▲ は塗りつぶしマーカーで、ラベルが右隣の第一候補に
+  // 置かれるとマーカーの大部分を覆ってしまうため、火山だけが
+  // 有効化する（震源の × は線画で従来どおり。描画は不変）
+  hypoLabelAvoidsMarker?: boolean;
+  // 🚫 ラベルを置かない範囲（緯度経度の多角形列。任意）。各地域の
+  // ビューへ投影した外接矩形がラベル配置の障害物になる。噴煙の
+  // 流向ウェッジのように「図形の上へラベルを置きたくない」場合
+  // に使う
+  labelAvoidPolygons?: { lat: number; lon: number }[][];
 }
 
 // 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲、
@@ -445,6 +455,8 @@ export function planReportRegions(
       hypo: mainHypo,
       hypoMarker: opts.hypoMarker,
       hypoLabel: opts.hypoLabel,
+      hypoLabelAvoidsMarker: opts.hypoLabelAvoidsMarker,
+      labelAvoidPolygons: opts.labelAvoidPolygons,
     },
   ];
   let insetY = MAP_H - INSET_MARGIN - INSET_H;
@@ -461,6 +473,8 @@ export function planReportRegions(
       hypo: inset.hypo,
       hypoMarker: opts.hypoMarker,
       hypoLabel: opts.hypoLabel,
+      hypoLabelAvoidsMarker: opts.hypoLabelAvoidsMarker,
+      labelAvoidPolygons: opts.labelAvoidPolygons,
     });
     insetY -= INSET_H + INSET_MARGIN;
   }
@@ -1093,6 +1107,10 @@ export interface MapRegion {
   hypoMarker?: HypoMarkerKind;
   // 📝 震源マーカーのラベル（任意。既定は「震源」）
   hypoLabel?: string;
+  // 📝 震源ラベルが震源マーカー自体に被らないようにする（任意）
+  hypoLabelAvoidsMarker?: boolean;
+  // 🚫 ラベルを置かない範囲（緯度経度の多角形列。任意）
+  labelAvoidPolygons?: { lat: number; lon: number }[][];
 }
 
 export interface DrawRegionOptions {
@@ -1149,6 +1167,42 @@ function separateMarkers(items: { point: MapPoint; x: number; y: number }[]): { 
     placed.push({ point: item.point, x, y });
   }
   return placed;
+}
+
+// 🌋 火山マーカー (drawVolcanoMark, s=13) の実描画範囲 (地域内の
+// 相対座標)。白い下地は s*1.3 倍で描かれるため、その外形で取る:
+// 横 ±17px、縦は頂点 -0.9 倍〜底辺 +0.7 倍で -16〜+12px
+export function volcanoMarkRect(x: number, y: number): LabelRect {
+  return { x: x - 17, y: y - 16, w: 34, h: 28 };
+}
+
+// 🚫 ラベル配置で火山マーカーを避けるための障害物矩形。実描画
+// 範囲に 6px の間隔を足したもの。これを障害物に加えると、
+// ラベルはマーカーに触れない候補だけから選ばれる
+export function volcanoMarkBlockRect(x: number, y: number): LabelRect {
+  const r = volcanoMarkRect(x, y);
+  return { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 };
+}
+
+// 🚫 緯度経度の多角形をビューへ投影した外接矩形 (地域内の相対
+// 座標)。頂点が1つも無ければ null
+export function polygonBlockRect(
+  view: MapView,
+  polygon: { lat: number; lon: number }[],
+): LabelRect | null {
+  if (polygon.length === 0) return null;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const p of polygon) {
+    const { x, y } = projectInView(view, p.lat, p.lon);
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
 // 📌 戻り値: filled=この地域で実際に描いた区域塗りの件数
@@ -1243,6 +1297,19 @@ async function drawRegion(
       w: m.point.radius * 2,
       h: m.point.radius * 2,
     }));
+    // 🌋 火山マーカー自体も障害物にする (任意指定)。▲ は塗り
+    // つぶしで、ラベルの第一候補 (右隣) がマーカーの大部分を
+    // 覆ってしまうため (震源の × は線画なので対象外)
+    if (region.hypoLabelAvoidsMarker && hypoPos) {
+      hardRects.push(volcanoMarkBlockRect(hypoPos.x, hypoPos.y));
+    }
+    // 🚫 避ける範囲 (噴煙ウェッジ等) の外接矩形も障害物にする。
+    // 地域の半分を超える大きな矩形はラベル置き場を奪いすぎる
+    // ため加えない
+    for (const polygon of region.labelAvoidPolygons ?? []) {
+      const block = polygonBlockRect(region.view, polygon);
+      if (block && block.w * block.h <= region.w * region.h * 0.5) hardRects.push(block);
+    }
     const labels = planPointLabels(ctx, jobs, region.w, region.h, hardRects, opts.labelMode);
     for (const label of labels) drawLabelRect(ctx, label, region.x, region.y);
   }
@@ -1607,6 +1674,11 @@ export interface AssembleReportMapOptions {
   viewCoords?: { lat: number; lon: number }[];
   // 📍 メインビューの原点をタイル境界に吸着させない（任意。台風用）
   freeOrigin?: boolean;
+  // 📝 震源ラベルが震源マーカー自体に被らないようにする（任意。火山用）
+  hypoLabelAvoidsMarker?: boolean;
+  // 🚫 ラベルを置かない範囲（緯度経度の多角形列。任意。火山の
+  // 噴煙ウェッジ用）
+  labelAvoidPolygons?: { lat: number; lon: number }[][];
   // 📋 パネルの項目
   panelItems: ReportPanelItem[];
   // 📋 パネル項目の開始 Y 座標列
@@ -1647,6 +1719,8 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     hypoLabel: opts.hypoLabel,
     viewCoords: opts.viewCoords,
     freeOrigin: opts.freeOrigin,
+    hypoLabelAvoidsMarker: opts.hypoLabelAvoidsMarker,
+    labelAvoidPolygons: opts.labelAvoidPolygons,
   });
 
   const underlay = opts.underlayFor?.();
