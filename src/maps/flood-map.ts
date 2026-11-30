@@ -94,6 +94,28 @@ export function mainLineCluster(lines: [number, number][][]): [number, number][]
 }
 
 /**
+ * 🏞️ 河川名の列のうち、マスターで引けるものの線を返す。
+ * 線は同名河川の混入を除いた主クラスタに限る。洪水予報のほか、
+ * 河川観測値・ダム諸量の地図（河川名だけが地理アンカー）でも
+ * 同じ解決を使う。
+ */
+export function resolveRiverLinesByNames(
+  names: readonly string[],
+  rivers: RiversMaster["rivers"] | null,
+): { name: string; lines: [number, number][][] }[] {
+  if (!rivers) return [];
+  const unique = [...new Set((names ?? []).filter((n) => typeof n === "string" && n !== ""))];
+  const out: { name: string; lines: [number, number][][] }[] = [];
+  for (const name of unique) {
+    const entry = rivers[name];
+    if (entry && Array.isArray(entry.lines) && entry.lines.length > 0) {
+      out.push({ name, lines: mainLineCluster(entry.lines) });
+    }
+  }
+  return out;
+}
+
+/**
  * 🏞️ イベントの対象河川のうち、マスターで引けるものの線を返す。
  * river 本体 → rivers の順に探し、引けたもの全てを対象にする。
  * 線は同名河川の混入を除いた主クラスタに限る。
@@ -102,16 +124,7 @@ export function resolveRiverLines(
   e: FloodEvent,
   rivers: RiversMaster["rivers"] | null,
 ): { name: string; lines: [number, number][][] }[] {
-  if (!rivers) return [];
-  const names = [...new Set([e.river, ...(e.rivers ?? [])].filter((n) => typeof n === "string" && n !== ""))];
-  const out: { name: string; lines: [number, number][][] }[] = [];
-  for (const name of names) {
-    const entry = rivers[name];
-    if (entry && Array.isArray(entry.lines) && entry.lines.length > 0) {
-      out.push({ name, lines: mainLineCluster(entry.lines) });
-    }
-  }
-  return out;
+  return resolveRiverLinesByNames([e.river, ...(e.rivers ?? [])], rivers);
 }
 
 // 📍 線群の外接矩形の四隅（ビュー決定専用）
@@ -208,8 +221,9 @@ export function floodPanelItems(e: FloodEvent): ReportPanelItem[] {
   return dropPanelItemsToFit(items, (i) => i.label === "発表官署" || i.label === "対象観測所の現況");
 }
 
-// 🏞️ 対象河川の線を重要度色でなぞる下地描画
-function underlayFor(
+// 🏞️ 対象河川の線を指定色でなぞる下地描画。洪水予報（重要度色）
+// のほか、河川観測値・ダム諸量の地図でも同じなぞり方を使う
+export function riverLineUnderlay(
   resolved: { name: string; lines: [number, number][][] }[],
   color: string,
 ): () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void {
@@ -259,7 +273,7 @@ export async function buildFloodMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 指定河川洪水予報｜A.A.S 編集電文",
     labelMode: "plan",
-    underlayFor: underlayFor(resolved, floodSeverityColor(e)),
+    underlayFor: riverLineUnderlay(resolved, floodSeverityColor(e)),
     now: opts.now,
   });
 }

@@ -241,6 +241,15 @@ export interface TyphoonEvent extends A2sEventBase {
   fields: Record<string, string | number>;
   // 🕐 代表時刻（JST 表記）
   time: string;
+  // 📍 中心位置（ハブが位置表記から数値化した場合のみ。旧保持
+  // イベントでは欠ける場合がある。地図生成用）
+  lat?: number | null;
+  // 📍 中心位置（経度）
+  lon?: number | null;
+  // 🌀 中心気圧（hPa）。取れなければ null
+  pressureHpa?: number | null;
+  // 💨 最大風速（m/s）。取れなければ null
+  maxWindMs?: number | null;
 }
 
 // ------------------------------------------
@@ -298,6 +307,9 @@ export interface SedimentEvent extends A2sEventBase {
   prefName: string;
   // 📍 市町村名
   cityName: string;
+  // 📍 市町村コード（気象庁の7桁コード。先頭5桁が JIS 市区町村
+  // コード。ハブが保持しない旧イベントでは欠ける場合がある）
+  cityCode?: string;
   // 🕐 発表日時（ISO 8601 原表記）
   reportDatetime: string;
   // 🕐 代表時刻（JST 表記）
@@ -431,6 +443,11 @@ export interface RiverEvent extends A2sEventBase {
   riverName: string;
   // 🏞️ 水系名
   systemName: string;
+  // 📍 観測所の座標（ハブの観測所マスタが座標を持つ場合のみ。
+  // 現行の川の防災情報 JSON は座標を持たないため常に欠ける）
+  lat?: number | null;
+  // 📍 観測所の座標（経度）
+  lon?: number | null;
   // 🌊 現在値。欠測時は null
   value: number | null;
   // 📌 10分雨量（mm）。雨量観測所のみが持つ
@@ -472,6 +489,11 @@ export interface DamEvent extends A2sEventBase {
   riverName: string;
   // 🏞️ 水系名
   systemName: string;
+  // 📍 ダムの座標（河川観測値と同じく、現行の上流に座標が無い
+  // ため常に欠ける。地図生成用）
+  lat?: number | null;
+  // 📍 ダムの座標（経度）
+  lon?: number | null;
   // 🌊 貯水位（m）。欠測時は null
   storageLevel: number | null;
   // 🌊 貯水率（%）。欠測時は null

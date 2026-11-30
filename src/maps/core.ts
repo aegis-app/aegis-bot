@@ -345,7 +345,7 @@ export interface ReportRegionPlanOptions {
   southwestLabel?: string;
   // 📝 収まらなかった点のインセットのラベル上書き（任意）
   overflowLabel?: string;
-  // 📍 震源マーカーの形（任意。既定は震源の × 印。火山は三角形）
+  // 📍 震源マーカーの形（任意。既定は震源の × 印。火山は三角形、台風は ◎）
   hypoMarker?: HypoMarkerKind;
   // 📝 震源マーカーのラベル（任意。既定は「震源」。火山は火山名）
   hypoLabel?: string;
@@ -356,8 +356,9 @@ export interface ReportRegionPlanOptions {
   viewCoords?: { lat: number; lon: number }[];
 }
 
-// 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲
-export type HypoMarkerKind = "cross" | "triangle";
+// 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲、
+// typhoon=台風の ◎
+export type HypoMarkerKind = "cross" | "triangle" | "typhoon";
 
 /**
  * 🗾 レポート形式マップの地域構成を計画する（純粋関数）。
@@ -1156,7 +1157,7 @@ async function drawRegion(
       ctx.textAlign = "left";
     }
   }
-  // 📍 震源位置のマーカー（既定は × 印。火山は三角形で描き分け、
+  // 📍 震源位置のマーカー（既定は × 印。火山は三角形、台風は ◎ で描き分け、
   // ラベルも「震源」ではなく火山名にする）
   let hypoPos: { x: number; y: number } | null = null;
   if (region.hypo) {
@@ -1165,6 +1166,8 @@ async function drawRegion(
       hypoPos = pos;
       if (region.hypoMarker === "triangle") {
         drawVolcanoMark(ctx, region.x + pos.x, region.y + pos.y, 13);
+      } else if (region.hypoMarker === "typhoon") {
+        drawTyphoonMark(ctx, region.x + pos.x, region.y + pos.y, 13);
       } else {
         drawHypocenterMark(ctx, region.x + pos.x, region.y + pos.y, 13);
       }
@@ -1241,6 +1244,23 @@ export function drawVolcanoMark(ctx: SKRSContext2D, cx: number, cy: number, s: n
   ctx.fill();
 }
 
+// 🌀 台風の ◎ 印を描く（白の縁取り＋青緑の二重円）。震源の × 印・
+// 火山の ▲ と形で区別し、中心位置を示す。s は外円の半径。
+// 概観図では小さい s で呼ばれる
+export function drawTyphoonMark(ctx: SKRSContext2D, cx: number, cy: number, s: number): void {
+  const circle = (r: number, color: string): void => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  // 📌 白の縁取り（下地）→ 青緑の外円 → 白の内円 → 青緑の中心
+  circle(s * 1.3, "#ffffff");
+  circle(s, "#00838f");
+  circle(s * 0.55, "#ffffff");
+  circle(s * 0.27, "#00838f");
+}
+
 export interface OverviewPlan {
   // 🗾 概観図のビュー
   view: MapView;
@@ -1307,7 +1327,7 @@ export function overviewViewFor(hypo: { lat: number; lon: number } | null): Over
 
 // 🗾 全国概観図を描く。震源が枠内ならマーカーも描き、枠外なら
 // 日本と震源の両方が入る広域ビューへ切り替える（Issue #30）。
-// マーカーの形はメイン図と揃える（火山は三角形）
+// マーカーの形はメイン図と揃える（火山は三角形、台風は ◎）
 async function drawOverview(
   ctx: SKRSContext2D,
   points: MapPoint[],
@@ -1334,6 +1354,8 @@ async function drawOverview(
     if (pos.x >= 0 && pos.y >= 0 && pos.x <= OVERVIEW_W && pos.y <= OVERVIEW_H) {
       if (hypoMarker === "triangle") {
         drawVolcanoMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
+      } else if (hypoMarker === "typhoon") {
+        drawTyphoonMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
       } else {
         drawHypocenterMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
       }
@@ -1485,7 +1507,7 @@ export interface AssembleReportMapOptions {
   points: MapPoint[];
   // 📍 震源（×印）。無ければ null
   hypo: { lat: number; lon: number } | null;
-  // 📍 震源マーカーの形（任意。既定は × 印。火山は三角形）
+  // 📍 震源マーカーの形（任意。既定は × 印。火山は三角形、台風は ◎）
   hypoMarker?: HypoMarkerKind;
   // 📝 震源マーカーのラベル（任意。既定は「震源」）
   hypoLabel?: string;
