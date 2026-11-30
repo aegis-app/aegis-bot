@@ -147,6 +147,7 @@ export function drawRegionFill(
   h: number,
   regions: RegionPolygons,
   scaleByName: ReadonlyMap<string, number>,
+  colorByName?: ReadonlyMap<string, string>,
 ): number {
   let filled = 0;
   for (const [name, scale] of scaleByName) {
@@ -157,7 +158,9 @@ export function drawRegionFill(
     const nw = projectInView(view, bbox.latMax, bbox.lonMin);
     const se = projectInView(view, bbox.latMin, bbox.lonMax);
     if (se.x < 0 || nw.x > w || se.y < 0 || nw.y > h) continue;
-    const color = scaleColor(scale);
+    // 📌 colorByName が与えられた区域は震度色ではなくその色で塗る
+    // （警報・熱中症など、震度以外の深刻度で塗る種別向け）
+    const color = colorByName?.get(name) ?? scaleColor(scale);
     ctx.save();
     ctx.beginPath();
     for (const polygon of entry.polygons) {

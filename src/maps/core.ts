@@ -281,11 +281,14 @@ export function planMainView<T extends { lat: number; lon: number }>(
   vpW: number = MAP_W,
   vpH: number = MAP_H,
   snap: number = TILE_SIZE,
+  anchors: { lat: number; lon: number }[] = [],
 ): MainViewPlan<T> {
   let kept = [...points];
   const overflow: T[] = [];
   for (;;) {
-    const coords = hypo ? [...kept, hypo] : kept;
+    // 📌 anchors はビューの範囲決めにだけ含める（描画も overflow
+    // 判定もしない。区域塗りのみの地図で塗り範囲へ寄せるため）
+    const coords = [...(hypo ? [...kept, hypo] : kept), ...anchors];
     const view = computeMapView(coords, vpW, vpH, snap);
     let worst: T | null = null;
     let worstOver = 0;
@@ -342,7 +345,19 @@ export interface ReportRegionPlanOptions {
   southwestLabel?: string;
   // 📝 収まらなかった点のインセットのラベル上書き（任意）
   overflowLabel?: string;
+  // 📍 震源マーカーの形（任意。既定は震源の × 印。火山は三角形）
+  hypoMarker?: HypoMarkerKind;
+  // 📝 震源マーカーのラベル（任意。既定は「震源」。火山は火山名）
+  hypoLabel?: string;
+  // 📍 ビュー決定だけに使う座標（任意。描画はしない）。
+  // 区域塗りのみの地図（警報など）で、塗る区域の範囲にメイン図を
+  // 合わせるために使う。メイン図に収まらなくても差し込み図へは
+  // 移さない（点ではないため）
+  viewCoords?: { lat: number; lon: number }[];
 }
+
+// 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲
+export type HypoMarkerKind = "cross" | "triangle";
 
 /**
  * 🗾 レポート形式マップの地域構成を計画する（純粋関数）。
@@ -389,19 +404,32 @@ export function planReportRegions(
 
   // 📍 メイン図に収まらない点は、差し込み図の枠が残っていれば
   // 「離れた地域」として分離する（Issue #29）
-  const plan = planMainView(mainPoints, mainHypo, MAP_W, MAP_H);
+  const plan = planMainView(mainPoints, mainHypo, MAP_W, MAP_H, TILE_SIZE, opts.viewCoords ?? []);
   let mainView: MapView;
   if (plan.overflow.length > 0 && insets.length < MAX_INSETS) {
     mainView = plan.view;
     mainPoints = plan.kept;
     insets.push({ points: plan.overflow, hypo: null, label: opts.overflowLabel ?? INSET_LABEL_OVERFLOW });
   } else {
-    const coords = mainHypo ? [...mainPoints, mainHypo] : mainPoints;
+    const coords = [
+      ...(mainHypo ? [...mainPoints, mainHypo] : mainPoints),
+      ...(opts.viewCoords ?? []),
+    ];
     mainView = computeMapView(coords, MAP_W, MAP_H);
   }
 
   const regions: MapRegion[] = [
-    { x: MAP_X, y: MAP_Y, w: MAP_W, h: MAP_H, view: mainView, points: mainPoints, hypo: mainHypo },
+    {
+      x: MAP_X,
+      y: MAP_Y,
+      w: MAP_W,
+      h: MAP_H,
+      view: mainView,
+      points: mainPoints,
+      hypo: mainHypo,
+      hypoMarker: opts.hypoMarker,
+      hypoLabel: opts.hypoLabel,
+    },
   ];
   let insetY = MAP_H - INSET_MARGIN - INSET_H;
   for (const inset of insets) {
@@ -415,6 +443,8 @@ export function planReportRegions(
       label: inset.label,
       points: inset.points,
       hypo: inset.hypo,
+      hypoMarker: opts.hypoMarker,
+      hypoLabel: opts.hypoLabel,
     });
     insetY -= INSET_H + INSET_MARGIN;
   }
@@ -973,6 +1003,32 @@ export function panelYsFor(items: ReportPanelItem[], ctx: SKRSContext2D = measur
   return panelLayout(items, ctx).ys;
 }
 
+/**
+ * 📐 パネル項目が全国概観図（OVERVIEW_Y）の上端までに収まるよう、
+ * あふれる場合は「落としてよい」項目を後ろ（情報価値が低い側）
+ * から順に落とす汎用の安全弁。地震の fitPanelItems（quake-map.ts）
+ * は種別固有の優先順位を持つため別に残し、こちらは項目の並び順
+ * （後ろほど落としやすい）だけに依存する種別向け。
+ */
+export function dropPanelItemsToFit(
+  items: ReportPanelItem[],
+  droppable: (item: ReportPanelItem) => boolean,
+): ReportPanelItem[] {
+  let result = items;
+  while (panelLayout(result).bottom > OVERVIEW_Y) {
+    let idx = -1;
+    for (let i = result.length - 1; i >= 0; i--) {
+      if (droppable(result[i])) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return result;
+    result = result.filter((_, i) => i !== idx);
+  }
+  return result;
+}
+
 // ------------------------------------------
 // 🗾 地域ごとの描画
 // ------------------------------------------
@@ -985,6 +1041,10 @@ export interface MapRegion {
   label?: string;
   points: MapPoint[];
   hypo: { lat: number; lon: number } | null;
+  // 📍 震源マーカーの形（任意。既定は × 印）
+  hypoMarker?: HypoMarkerKind;
+  // 📝 震源マーカーのラベル（任意。既定は「震源」）
+  hypoLabel?: string;
 }
 
 export interface DrawRegionOptions {
@@ -1000,6 +1060,9 @@ export interface RegionFillSpec {
   regions: RegionPolygons;
   // 📌 塗る区域名 → 震度
   scaleByName: ReadonlyMap<string, number>;
+  // 🎨 区域名 → 塗り色の上書き（任意。震度以外の深刻度で塗る
+  // 種別向け。無い区域は震度色で塗る）
+  colorByName?: ReadonlyMap<string, string>;
 }
 
 // 📍 マーカーの重なり回避（描画位置のみをずらす）
@@ -1062,6 +1125,7 @@ async function drawRegion(
       region.h,
       opts.regionFill.regions,
       opts.regionFill.scaleByName,
+      opts.regionFill.colorByName,
     );
   }
   const inRegion = (x: number, y: number, margin: number): boolean =>
@@ -1092,20 +1156,27 @@ async function drawRegion(
       ctx.textAlign = "left";
     }
   }
-  // 📍 震源の × 印（白の下地＋赤の本線）
+  // 📍 震源位置のマーカー（既定は × 印。火山は三角形で描き分け、
+  // ラベルも「震源」ではなく火山名にする）
   let hypoPos: { x: number; y: number } | null = null;
   if (region.hypo) {
     const pos = projectInView(region.view, region.hypo.lat, region.hypo.lon);
     if (inRegion(pos.x, pos.y, 20)) {
       hypoPos = pos;
-      drawHypocenterMark(ctx, region.x + pos.x, region.y + pos.y, 13);
+      if (region.hypoMarker === "triangle") {
+        drawVolcanoMark(ctx, region.x + pos.x, region.y + pos.y, 13);
+      } else {
+        drawHypocenterMark(ctx, region.x + pos.x, region.y + pos.y, 13);
+      }
     }
   }
-  // 📝 ラベル（最上位の点と震源）
+  // 📝 ラベル（最上位の点と震源位置）
   const jobs: PointLabelJob[] = [];
   const top = [...placed].sort((a, b) => b.point.rank - a.point.rank)[0];
   if (top) jobs.push({ x: top.x, y: top.y, r: top.point.radius, text: top.point.name });
-  if (hypoPos) jobs.push({ x: hypoPos.x, y: hypoPos.y, r: 10, text: "震源", isHypo: true });
+  if (hypoPos) {
+    jobs.push({ x: hypoPos.x, y: hypoPos.y, r: 10, text: region.hypoLabel ?? "震源", isHypo: true });
+  }
   if (jobs.length > 0) {
     const hardRects: LabelRect[] = placed.map((m) => ({
       x: m.x - m.point.radius,
@@ -1147,6 +1218,27 @@ export function drawHypocenterMark(ctx: SKRSContext2D, cx: number, cy: number, s
     ctx.lineTo(cx - s, cy + s);
     ctx.stroke();
   }
+}
+
+// 🌋 火山の ▲ 印を描く（白の下地＋オレンジ赤の塗り）。
+// 震源の × 印と形で区別し、火口位置を示す。s は三角形の半幅、
+// 高さは 1.6s（頂点が上）。概観図では小さい s で呼ばれる
+export function drawVolcanoMark(ctx: SKRSContext2D, cx: number, cy: number, s: number): void {
+  const triangle = (half: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - half * 0.9);
+    ctx.lineTo(cx + half, cy + half * 0.7);
+    ctx.lineTo(cx - half, cy + half * 0.7);
+    ctx.closePath();
+  };
+  // 📌 白の下地（少し大きく塗って縁取りにする）
+  triangle(s * 1.3);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  // 📌 本体は噴火を思わせるオレンジ赤の塗り
+  triangle(s);
+  ctx.fillStyle = "#e64a19";
+  ctx.fill();
 }
 
 export interface OverviewPlan {
@@ -1213,12 +1305,14 @@ export function overviewViewFor(hypo: { lat: number; lon: number } | null): Over
   return { view: standard, wide: true, hypo: { lat: hypo.lat, lon } };
 }
 
-// 🗾 全国概観図を描く。震源が枠内なら × 印も描き、枠外なら
-// 日本と震源の両方が入る広域ビューへ切り替える（Issue #30）
+// 🗾 全国概観図を描く。震源が枠内ならマーカーも描き、枠外なら
+// 日本と震源の両方が入る広域ビューへ切り替える（Issue #30）。
+// マーカーの形はメイン図と揃える（火山は三角形）
 async function drawOverview(
   ctx: SKRSContext2D,
   points: MapPoint[],
   hypo: { lat: number; lon: number } | null,
+  hypoMarker: HypoMarkerKind = "cross",
 ): Promise<void> {
   const plan = overviewViewFor(hypo);
   const view = plan.view;
@@ -1238,7 +1332,11 @@ async function drawOverview(
   if (plan.hypo) {
     const pos = projectInView(view, plan.hypo.lat, plan.hypo.lon);
     if (pos.x >= 0 && pos.y >= 0 && pos.x <= OVERVIEW_W && pos.y <= OVERVIEW_H) {
-      drawHypocenterMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
+      if (hypoMarker === "triangle") {
+        drawVolcanoMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
+      } else {
+        drawHypocenterMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
+      }
     }
   }
   ctx.restore();
@@ -1387,6 +1485,13 @@ export interface AssembleReportMapOptions {
   points: MapPoint[];
   // 📍 震源（×印）。無ければ null
   hypo: { lat: number; lon: number } | null;
+  // 📍 震源マーカーの形（任意。既定は × 印。火山は三角形）
+  hypoMarker?: HypoMarkerKind;
+  // 📝 震源マーカーのラベル（任意。既定は「震源」）
+  hypoLabel?: string;
+  // 📍 ビュー決定だけに使う座標（任意。区域塗りのみの地図で
+  // 塗り範囲へメイン図を寄せるために使う）
+  viewCoords?: { lat: number; lon: number }[];
   // 📋 パネルの項目
   panelItems: ReportPanelItem[];
   // 📋 パネル項目の開始 Y 座標列
@@ -1420,6 +1525,9 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   const regions = planReportRegions(opts.points, opts.hypo, {
     southwestLabel: opts.southwestLabel,
     overflowLabel: opts.overflowLabel,
+    hypoMarker: opts.hypoMarker,
+    hypoLabel: opts.hypoLabel,
+    viewCoords: opts.viewCoords,
   });
 
   const underlay = opts.underlayFor?.();
@@ -1502,7 +1610,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   // 📋 パネルと概観図
   drawPanel(ctx, opts.panelItems, opts.panelYs);
-  await drawOverview(ctx, opts.points, opts.hypo);
+  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross");
 
   return canvas.toBuffer("image/png");
 }
