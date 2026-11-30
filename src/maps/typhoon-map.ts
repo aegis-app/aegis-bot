@@ -2,9 +2,10 @@
 // 🌀 台風レポート形式マップ（1280×720）
 // ==========================================
 // 📌 台風の中心位置を ◎ 印（震源の ×・火山の ▲ とは別の形）で
-// 示し、日本（本土側）と台風の両方が入る広域ビューで描く。
-// 全国概観図にも同じ印を出し、枠外では日本と台風の両方が収ま
-// る広域ビューへ切り替わる（国外地震と同じ仕組み）。
+// 示し、メイン図は台風位置を中心に寄せた画角で描く。日本
+// 全域との位置関係は全国概観図が担う（同じ印を出し、枠外では
+// 日本と台風の両方が収まる広域ビューへ切り替わる。国外地震と
+// 同じ仕組み）。
 // 📌 進路予報の線は描かない: 上流の targetTc.json は予報点列を
 // 含まず（台風ごとの詳細 JSON 側にしか無い）、ハブも運ばない
 // ため、無いものを推測で足さない（DESIGN.md の判断記録）。
@@ -16,30 +17,25 @@ import { coordsLabel } from "../scale.js";
 import type { TyphoonEvent } from "../types.js";
 import {
   assembleReportMap,
-  computeMapView,
   dateValues,
   dropPanelItemsToFit,
   isValidCoord,
-  MAP_H,
-  MAP_W,
   panelYsFor,
-  projectInView,
-  TILE_SIZE,
-  VIEW_MARGIN,
   type ReportPanelItem,
 } from "./core.js";
 
 // 🎨 台風マーカーと Embed の色
 export const TYPHOON_COLOR = "#00838f";
 
-// 🗾 メイン図の画角の候補（北端の緯度）。日本全域（北端まで）と
-// 遠方の台風は最小ズームでも同時には収まらないため、メイン図は
-// 台風と本土側を収める範囲とし、日本全域との位置関係は全国概観
-// 図（広域ビューへ切り替わる）が担う。台風が南にあるほど緯度
-// スパンが広がるため、北端を段階的に下げて「台風と四隅がすべて
-// 余白内に収まる」最初の枠を選ぶ
-const TYPHOON_FRAME_LAT_MAX_CANDIDATES = [42, 40, 38, 36, 34, 32];
-const TYPHOON_FRAME_BASE = { latMin: 24, lonMin: 124, lonMax: 146.5 };
+// 🗾 メイン図の画角は台風位置を中心に取る。半幅は緯度 3 度・
+// 経度 3.5 度で、中心の周辺（島嶼・海岸線・周辺の陸地）が見える
+// 広さにしつつ、◎ が画面中央に来るようにする。
+// 📌 当初は日本側へ寄せた適応枠（北端を段階的に下げる方式）で、
+// 南の台風ほど ◎ が下端へ寄っていた。日本全域との位置関係は
+// 全国概観図が担うため、メイン図は台風中心に割り切る（判断
+// 記録: 全種別の画像生成の見直しの判断反映）
+const TYPHOON_FRAME_HALF_LAT = 3;
+const TYPHOON_FRAME_HALF_LON = 3.5;
 
 export interface TyphoonFrame {
   latMin: number;
@@ -58,26 +54,19 @@ export function typhoonFrameAnchors(frame: TyphoonFrame): { lat: number; lon: nu
   ];
 }
 
-// 🖼️ 台風位置に対して収まる画角を選ぶ（純粋関数）。
+// 🖼️ 台風位置を中心とする画角を返す（純粋関数）。
 // 📌 原点をタイル境界へ吸着させると、スパンに余りが無いケース
 // で吸着のずらし（最大1タイル）が台風を画面外へ押し出すため、
-// 判定は吸着なし（freeOrigin）のビューで行い、描画側もそれに
-// 合わせる。どの候補でも収まらない場合（極端に南・東の台風）は
-// 最も狭い枠を返し、エンジン側の中央寄せに委ねる
+// 描画側は吸着なし（freeOrigin）でこの枠を使う。枠の四隅と
+// 中心がすべて余白内に収まるズームはエンジン（computeMapView）
+// が選ぶ
 export function typhoonFrameFor(coord: { lat: number; lon: number }): TyphoonFrame {
-  let fallback: TyphoonFrame | null = null;
-  for (const latMax of TYPHOON_FRAME_LAT_MAX_CANDIDATES) {
-    const frame: TyphoonFrame = { ...TYPHOON_FRAME_BASE, latMax };
-    fallback = frame;
-    const coords = [coord, ...typhoonFrameAnchors(frame)];
-    const view = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, true);
-    const fits = coords.every((c) => {
-      const p = projectInView(view, c.lat, c.lon);
-      return p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN && p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN;
-    });
-    if (fits) return frame;
-  }
-  return fallback as TyphoonFrame;
+  return {
+    latMin: Math.max(-85, coord.lat - TYPHOON_FRAME_HALF_LAT),
+    latMax: Math.min(85, coord.lat + TYPHOON_FRAME_HALF_LAT),
+    lonMin: coord.lon - TYPHOON_FRAME_HALF_LON,
+    lonMax: coord.lon + TYPHOON_FRAME_HALF_LON,
+  };
 }
 
 // 📍 台風の中心座標を解決する。（0, 0）は欠測として扱う
