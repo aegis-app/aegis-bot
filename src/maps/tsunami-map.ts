@@ -18,9 +18,11 @@ import {
   type ReportPanelItem,
 } from "./core.js";
 import {
+  modalTsunamiHeight,
   resolveTsunamiAreaPoints,
   tsunamiGradeColor,
   tsunamiGradeRank,
+  tsunamiHeightLegend,
   tsunamiMarkerLabel,
   tsunamiPointLabel,
   type CoastlineMaster,
@@ -188,6 +190,12 @@ export async function buildTsunamiMapPng(
   if (points.length === 0) return null;
   const items = tsunamiPanelItems(t, { plottedCount: points.length });
 
+  // 📊 予想高さの最頻値は区域ごとの脇ラベルから外し、凡例の
+  // 既定として1回だけ示す（同じ文面を全区域に繰り返さない。
+  // 2026-11-30 の津波予報31区域では全区域が「０．２ｍ未満」で、
+  // 同一ラベルが31個並んで密集域で重なり・欠けていた）
+  const heightDefault = modalTsunamiHeight(points);
+
   // 📍 南西諸島インセットのラベル: 島嶼部だけなら既定、九州南部の
   // 沿岸が混ざる場合は広い表記にする
   const swPoints = points.filter((p) => p.lat < 31.5 && p.lon < 132.0);
@@ -210,12 +218,18 @@ export async function buildTsunamiMapPng(
       markerLabel: tsunamiMarkerLabel(p),
       darkLabel: p.grade === "Watch",
       // 📝 予想高さ（マーカー内に入り切らない場合）と、警報・
-      // 注意報級の第1波到達予想をマーカー脇へ添える
-      labelText: tsunamiPointLabel(p) ?? undefined,
+      // 注意報級の第1波到達予想をマーカー脇へ添える。既定の
+      // 高さ（最頻値）の区域は高さを出さず、凡例が担う
+      labelText:
+        tsunamiPointLabel(p, { defaultHeightLabel: heightDefault?.label ?? null }) ?? undefined,
+      // 🚫 密集域で重ならずに置けない脇ラベルは、重ね描き・
+      // 欠け描きせず落とす（情報は凡例・パネル・Embed に残る）
+      labelDropIfBlocked: true,
     })),
     hypo: null,
     panelItems: items,
     panelYs: panelYsFor(items),
+    legend: heightDefault ? tsunamiHeightLegend(heightDefault) : undefined,
     credit: "地図: 国土地理院 / 出典: 気象庁 津波情報｜A.A.S 編集電文",
     labelMode: "plan",
     southwestLabel,
