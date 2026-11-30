@@ -14,7 +14,6 @@ import { riverColor } from "../embeds/river.js";
 import type { RiverEvent } from "../types.js";
 import {
   assembleReportMap,
-  dateValues,
   dropPanelItemsToFit,
   isValidCoord,
   panelYsFor,
@@ -99,6 +98,10 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
         sub: "Thresholds",
         values: [ladder],
         kind: "epicenter",
+        // 📐 階段は安全側の情報（危険・発生の基準水位）まで
+        // 欠かさず見せるため3行まで許す。収まらなければ従来
+        // どおり dropPanelItemsToFit が階段ごと落とす
+        maxLines: 3,
       });
     }
   } else if (e.rain10m !== null && e.rain10m !== undefined) {
@@ -112,7 +115,10 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
   items.push({
     label: "観測時刻",
     sub: "Observed",
-    values: dateValues(e.observedAt),
+    // 📐 日時は1行に寄せる（基準水位の階段を3行まで見せる
+    // ための枠のやりくり。2行に分けると階段が収まらず、
+    // dropPanelItemsToFit に落とされてしまう）
+    values: [e.observedAt],
     kind: "date",
   });
   // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・
