@@ -22,6 +22,7 @@ import {
   tsunamiGradeColor,
   tsunamiGradeRank,
   tsunamiMarkerLabel,
+  tsunamiPointLabel,
   type CoastlineMaster,
   type TsunamiAreaPoint,
   type TsunamiZonesMaster,
@@ -208,6 +209,9 @@ export async function buildTsunamiMapPng(
       color: tsunamiGradeColor(p.grade),
       markerLabel: tsunamiMarkerLabel(p),
       darkLabel: p.grade === "Watch",
+      // 📝 予想高さ（マーカー内に入り切らない場合）と、警報・
+      // 注意報級の第1波到達予想をマーカー脇へ添える
+      labelText: tsunamiPointLabel(p) ?? undefined,
     })),
     hypo: null,
     panelItems: items,

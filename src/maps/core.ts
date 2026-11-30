@@ -787,6 +787,11 @@ export interface MapPoint {
   markerLabel: string;
   // 📌 マーカー内文字を暗色にするか（明るい色のマーカー用）
   darkLabel: boolean;
+  // 📝 マーカーの脇に添えるラベル（任意。予想高さ・到達予想時刻
+  // など、マーカー内に入り切らない詳細を、その点の近くへ通常の
+  // ラベル配置規則（マーカーを覆わない・座標は動かさない）で
+  // 添える。未指定の点は従来どおり最上位の点の名前だけが付く）
+  labelText?: string;
 }
 
 export interface ReportPanelItem {
@@ -1135,8 +1140,9 @@ export interface RegionFillSpec {
   // 種別向け。無い区域は震度色で塗る）
   colorByName?: ReadonlyMap<string, string>;
   // 📝 区域ポリゴンの出典クレジットの追記分（任意。一次細分区域
-  // ポリゴンなど EEW 細分区域以外の出典で塗る場合に、その出典の
-  // 表記へ差し替える。未指定なら EEW_REGION_CREDIT_SUFFIX）
+  // ポリゴン・市区町村ポリゴンなど EEW 細分区域以外の出典で
+  // 塗る場合に、その出典の表記へ差し替える。未指定なら
+  // EEW_REGION_CREDIT_SUFFIX）
   creditSuffix?: string;
 }
 
@@ -1289,6 +1295,14 @@ async function drawRegion(
   if (top) jobs.push({ x: top.x, y: top.y, r: top.point.radius, text: top.point.name });
   if (hypoPos) {
     jobs.push({ x: hypoPos.x, y: hypoPos.y, r: 10, text: region.hypoLabel ?? "震源", isHypo: true });
+  }
+  // 📝 マーカー脇の詳細ラベル（labelText を持つ点。優先度の高い
+  // 点から計画し、名前・震源ラベルと同じ配置規則で置く）
+  const detailJobs = placed
+    .filter((m) => typeof m.point.labelText === "string" && m.point.labelText !== "")
+    .sort((a, b) => b.point.rank - a.point.rank);
+  for (const m of detailJobs) {
+    jobs.push({ x: m.x, y: m.y, r: m.point.radius, text: m.point.labelText! });
   }
   if (jobs.length > 0) {
     const hardRects: LabelRect[] = placed.map((m) => ({
