@@ -6,26 +6,36 @@
 // 全域との位置関係は全国概観図が担う（同じ印を出し、枠外では
 // 日本と台風の両方が収まる広域ビューへ切り替わる。国外地震と
 // 同じ仕組み）。
-// 📌 進路予報の線は描かない: 上流の targetTc.json は予報点列を
-// 含まず（台風ごとの詳細 JSON 側にしか無い）、ハブも運ばない
-// ため、無いものを推測で足さない（DESIGN.md の判断記録）。
+// 📌 進路予報は、ハブが台風ごとの詳細 JSON（specifications.json）
+// を取り込んで予報点列を運ぶようになったため描く: 進路線・
+// 予報円・暴風域/暴風警戒域・強風域はすべて気象庁の発表値
+// そのまま（推測で足さない原則は維持し、詳細が無いイベントは
+// 従来どおり中心のみの画角にする。DESIGN.md の判断記録）。
 // 📍 座標はハブが位置表記（「北緯20.5度 東経130.0度付近」）から
 // 数値化した lat / lon を使う。数値化できなかったイベントは
 // 地理アンカーが無いため null（Embed のみ）。
+import type { SKRSContext2D } from "@napi-rs/canvas";
 import { isoToJstLabel } from "../embeds/common.js";
 import { coordsLabel } from "../scale.js";
-import type { TyphoonEvent } from "../types.js";
+import type { TyphoonEvent, TyphoonWindArea } from "../types.js";
 import {
   assembleReportMap,
   dateValues,
   dropPanelItemsToFit,
   isValidCoord,
   panelYsFor,
+  type OverviewLineSpec,
   type ReportPanelItem,
 } from "./core.js";
 
 // 🎨 台風マーカーと Embed の色
 export const TYPHOON_COLOR = "#00838f";
+// 🎨 暴風域・暴風警戒域の色（危険側。警報色に合わせる）
+export const TYPHOON_STORM_COLOR = "#d32f2f";
+// 🎨 強風域の色
+export const TYPHOON_GALE_COLOR = "#ef6c00";
+// 📝 進路予報を描いた場合の凡例
+export const TYPHOON_TRACK_LEGEND = "線: 進路予報 / 円: 予報円 / 赤: 暴風域・暴風警戒域 / 橙: 強風域";
 
 // 🗾 メイン図の画角は台風位置を中心に取る。半幅は緯度 3 度・
 // 経度 3.5 度で、中心の周辺（島嶼・海岸線・周辺の陸地）が見える
@@ -74,6 +84,235 @@ export function typhoonCoord(e: Pick<TyphoonEvent, "lat" | "lon">): { lat: numbe
   if (!isValidCoord(e.lat, e.lon)) return null;
   if (e.lat === 0 && e.lon === 0) return null;
   return { lat: e.lat as number, lon: e.lon as number };
+}
+
+// ------------------------------------------
+// 🌀 進路予報（詳細 JSON 由来の予報点列）
+// ------------------------------------------
+// 📐 地球半径 (km)。円の描画と距離検証に使う
+export const EARTH_RADIUS_KM = 6371;
+// 📐 緯度1度あたりの距離 (km)。画角アンカーの概算に使う
+const KM_PER_DEG_LAT = 110.574;
+// 📐 経度1度あたりの距離 (km、赤道)。同上
+const KM_PER_DEG_LON = 111.32;
+
+// 🌀 描画用に整えた予報点1件。風域は方位別の発表値を、描画で
+// 使う最大半径へ畳んだ形も持つ (発表値そのものはイベント側に
+// 残る。円は最大範囲で描く: 気象庁自身の forecast.json の
+// galeWarningArea も単一円への近似であり、それに倣う)
+export interface TyphoonTrackPoint {
+  lat: number;
+  lon: number;
+  // 🕐 実況からの経過時間 (時間)。実況は 0
+  advancedHours: number;
+  // ⭕ 予報円の半径 (km)。実況は null
+  circleRadiusKm: number | null;
+  // 💨 暴風域/暴風警戒域の最大半径 (km)。発表が無ければ null
+  stormRadiusKm: number | null;
+  // 💨 強風域の最大半径 (km)。発表が無ければ null
+  galeRadiusKm: number | null;
+}
+
+// 💨 方位別風域から最大半径 (km) を取る。半径が正数でない要素は
+// 無視し、1件も無ければ null
+export function maxWindRangeKm(areas: TyphoonWindArea[] | null | undefined): number | null {
+  if (!Array.isArray(areas)) return null;
+  let max: number | null = null;
+  for (const a of areas) {
+    if (!a || typeof a.rangeKm !== "number" || !Number.isFinite(a.rangeKm) || a.rangeKm <= 0) continue;
+    if (max === null || a.rangeKm > max) max = a.rangeKm;
+  }
+  return max;
+}
+
+// 🌀 イベントの予報点列を描画用に整える。座標が正しくない点は
+// 落とし、対象時刻順に並べる。詳細が無いイベントでは空配列
+export function typhoonTrackPoints(e: TyphoonEvent): TyphoonTrackPoint[] {
+  const fc = e.forecast;
+  if (!Array.isArray(fc)) return [];
+  const out: TyphoonTrackPoint[] = [];
+  for (const p of fc) {
+    if (!p || !isValidCoord(p.lat, p.lon)) continue;
+    if (p.lat === 0 && p.lon === 0) continue;
+    out.push({
+      lat: p.lat as number,
+      lon: p.lon as number,
+      advancedHours:
+        typeof p.advancedHours === "number" && Number.isFinite(p.advancedHours) ? p.advancedHours : 0,
+      circleRadiusKm:
+        typeof p.circleRadiusKm === "number" && Number.isFinite(p.circleRadiusKm) && p.circleRadiusKm > 0
+          ? p.circleRadiusKm
+          : null,
+      stormRadiusKm: maxWindRangeKm(p.stormWarning),
+      galeRadiusKm: maxWindRangeKm(p.galeWarning),
+    });
+  }
+  out.sort((a, b) => a.advancedHours - b.advancedHours);
+  return out;
+}
+
+// 📍 2点間の大円距離 (km)
+export function haversineKm(
+  a: { lat: number; lon: number },
+  b: { lat: number; lon: number },
+): number {
+  const toRad = (d: number): number => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// 📍 中心から方位角 (度、北が 0 で時計回り) へ距離 (km) 進んだ
+// 到達点 (球面近似)。円の輪郭生成に使う
+export function destinationPoint(
+  centre: { lat: number; lon: number },
+  bearingDeg: number,
+  distanceKm: number,
+): { lat: number; lon: number } {
+  const toRad = (d: number): number => (d * Math.PI) / 180;
+  const toDeg = (r: number): number => (r * 180) / Math.PI;
+  const delta = distanceKm / EARTH_RADIUS_KM;
+  const bearing = toRad(bearingDeg);
+  const lat1 = toRad(centre.lat);
+  const lon1 = toRad(centre.lon);
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(delta) + Math.cos(lat1) * Math.sin(delta) * Math.cos(bearing),
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(bearing) * Math.sin(delta) * Math.cos(lat1),
+      Math.cos(delta) - Math.sin(lat1) * Math.sin(lat2),
+    );
+  return { lat: toDeg(lat2), lon: toDeg(lon2) };
+}
+
+// ⭕ 円の輪郭 (方位角を刻んだ点列)。半径は km で受け取り、各点は
+// 中心から測地距離で半径ちょうどの位置に置く (投影の歪みは
+// 描画側の射影が吸収する)
+export function circlePolygon(
+  centre: { lat: number; lon: number },
+  radiusKm: number,
+  steps = 72,
+): { lat: number; lon: number }[] {
+  const out: { lat: number; lon: number }[] = [];
+  for (let i = 0; i < steps; i++) {
+    out.push(destinationPoint(centre, (i / steps) * 360, radiusKm));
+  }
+  return out;
+}
+
+// 📐 予報点列の画角アンカー: 各点そのものと、その点の最大半径
+// (予報円・暴風・強風の最大) を広げた四隅。円まで含めて画角に
+// 収めるため (概算で足りる: 厳密な輪郭は描画側が測地で引く)
+export function typhoonTrackAnchors(points: TyphoonTrackPoint[]): { lat: number; lon: number }[] {
+  const anchors: { lat: number; lon: number }[] = [];
+  for (const p of points) {
+    anchors.push({ lat: p.lat, lon: p.lon });
+    const r = Math.max(p.circleRadiusKm ?? 0, p.stormRadiusKm ?? 0, p.galeRadiusKm ?? 0);
+    if (r <= 0) continue;
+    const dLat = r / KM_PER_DEG_LAT;
+    const cosLat = Math.max(0.2, Math.cos((p.lat * Math.PI) / 180));
+    const dLon = r / (KM_PER_DEG_LON * cosLat);
+    anchors.push(
+      { lat: p.lat - dLat, lon: p.lon - dLon },
+      { lat: p.lat - dLat, lon: p.lon + dLon },
+      { lat: p.lat + dLat, lon: p.lon - dLon },
+      { lat: p.lat + dLat, lon: p.lon + dLon },
+    );
+  }
+  return anchors;
+}
+
+// 🎨 進路予報の下地描画 (下地タイルの上、マーカーの下)。
+// 風域の淡い塗り → 予報円 → 暴風・強風の輪郭 → 進路線 →
+// 予報中心の小点の順に描く
+export function typhoonTrackUnderlay(
+  points: TyphoonTrackPoint[],
+): () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void {
+  return () => (ctx, toPx) => {
+    const trace = (ring: { lat: number; lon: number }[], close: boolean): void => {
+      ring.forEach((c, i) => {
+        const { x, y } = toPx(c.lat, c.lon);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      if (close) ctx.closePath();
+    };
+    // 💨 風域の塗り (重なりは薄く重なる程度に留める)
+    for (const p of points) {
+      if (p.galeRadiusKm !== null) {
+        ctx.beginPath();
+        trace(circlePolygon(p, p.galeRadiusKm), true);
+        ctx.fillStyle = "rgba(239,108,0,0.07)";
+        ctx.fill();
+      }
+      if (p.stormRadiusKm !== null) {
+        ctx.beginPath();
+        trace(circlePolygon(p, p.stormRadiusKm), true);
+        ctx.fillStyle = "rgba(211,47,47,0.07)";
+        ctx.fill();
+      }
+    }
+    // ⭕ 予報円 (中心の不確かさ) は台風色の輪郭
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = TYPHOON_COLOR;
+    ctx.globalAlpha = 0.85;
+    for (const p of points) {
+      if (p.circleRadiusKm === null) continue;
+      ctx.beginPath();
+      trace(circlePolygon(p, p.circleRadiusKm), true);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // 💨 暴風域・暴風警戒域 (赤) と強風域 (橙) の輪郭
+    for (const p of points) {
+      if (p.stormRadiusKm !== null) {
+        ctx.beginPath();
+        trace(circlePolygon(p, p.stormRadiusKm), true);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = TYPHOON_STORM_COLOR;
+        ctx.stroke();
+      }
+      if (p.galeRadiusKm !== null) {
+        ctx.beginPath();
+        trace(circlePolygon(p, p.galeRadiusKm), true);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = TYPHOON_GALE_COLOR;
+        ctx.stroke();
+      }
+    }
+    // 🌀 進路線 (実況→予報点列)
+    if (points.length >= 2) {
+      ctx.beginPath();
+      trace(points, false);
+      ctx.lineWidth = 3;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.strokeStyle = TYPHOON_COLOR;
+      ctx.stroke();
+    }
+    // 📍 予報中心の小点 (実況中心はエンジン側の ◎ が担う)
+    for (const p of points) {
+      if (p.advancedHours <= 0) continue;
+      const { x, y } = toPx(p.lat, p.lon);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = TYPHOON_COLOR;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+    }
+  };
+}
+
+// 🗺️ 全国概観図用の線群指定 (進路線のみ)
+export function typhoonOverviewLines(points: TyphoonTrackPoint[]): OverviewLineSpec | null {
+  if (points.length < 2) return null;
+  return { lines: [points.map((p) => ({ lat: p.lat, lon: p.lon }))], color: TYPHOON_COLOR };
 }
 
 // 📝 ヒーローに載せる台風の呼び名（番号優先。無ければ名称）
@@ -151,14 +390,21 @@ export function typhoonPanelItems(e: TyphoonEvent, coord: { lat: number; lon: nu
 /**
  * 🌀 台風レポート形式マップの PNG を生成する。
  * 中心座標を特定できなければ null。
+ * 📌 中心位置はイベントの lat / lon を優先し、取れない場合は
+ * 予報点列の実況点 (advancedHours 0) で代替する。予報点列が
+ * ある場合は画角を進路と円の範囲に合わせ、進路線・予報円・
+ * 風域を下地に描く。無い場合は従来どおり台風中心の画角。
  */
 export async function buildTyphoonMapPng(
   e: TyphoonEvent,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
-  const coord = typhoonCoord(e);
+  const track = typhoonTrackPoints(e);
+  const analysis = track.find((p) => p.advancedHours <= 0) ?? track[0] ?? null;
+  const coord = typhoonCoord(e) ?? (analysis ? { lat: analysis.lat, lon: analysis.lon } : null);
   if (!coord) return null;
   const items = typhoonPanelItems(e, coord);
+  const hasTrack = track.length > 0;
   return assembleReportMap({
     titleMain: "台風情報",
     titleSub: "Typhoon Information",
@@ -167,12 +413,17 @@ export async function buildTyphoonMapPng(
     hypo: coord,
     hypoMarker: "typhoon",
     hypoLabel: e.englishName ? `${typhoonHeroLabel(e)}（${e.englishName}）` : typhoonHeroLabel(e),
-    viewCoords: typhoonFrameAnchors(typhoonFrameFor(coord)),
+    viewCoords: hasTrack
+      ? [...typhoonTrackAnchors(track), coord]
+      : typhoonFrameAnchors(typhoonFrameFor(coord)),
     freeOrigin: true,
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 台風情報｜A.A.S 編集電文",
     labelMode: "plan",
+    legend: hasTrack ? TYPHOON_TRACK_LEGEND : undefined,
+    underlayFor: hasTrack ? typhoonTrackUnderlay(track) : undefined,
+    overviewLines: typhoonOverviewLines(track),
     now: opts.now,
   });
 }

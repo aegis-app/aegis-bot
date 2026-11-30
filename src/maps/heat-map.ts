@@ -2,9 +2,11 @@
 // 🌡️ 熱中症警戒アラートレポート形式マップ（1280×720）
 // ==========================================
 // 📌 対象都道府県の EEW 細分区域を全て、レベルの色で塗る。
-// 日最高 WBGT の地点が AMeDAS 観測所表（A2S /v1/master/amedas、
-// 気象庁 amedastable.json の原表）で引ければ、その地点に
-// マーカーも置く。
+// 📌 地点別の日最高 WBGT は、ハブが全地点分を運ぶようになった
+// ため、AMeDAS 観測所表で座標解決できた地点を全て、値の帯の
+// 色のドット（ドット内は値）で打つ。解決できない地点名は
+// 推測で置かず落とす。地点別値が無いイベント（旧保持分）は
+// 従来どおり日最高地点1点だけを置く。
 // 📌 都道府県の区域が引けず、地点マーカーも置けない場合は
 // null（Embed のみ）。北海道のように区域名が都道府県より細か
 // い場合は区域名からの解決も試す。
@@ -104,6 +106,76 @@ export function resolveAmedasStation(
   return candidates[0];
 }
 
+// 🎨 WBGT の帯ごとのドット色（環境省の暑さ指数の目安の段階:
+// 31以上=危険 / 28–31=厳重警戒 / 25–28=警戒 / 21–25=注意 /
+// 21未満=ほぼ安全）
+export function wbgtBandColor(wbgt: number): string {
+  if (wbgt >= 31) return "#d32f2f";
+  if (wbgt >= 28) return "#ef6c00";
+  if (wbgt >= 25) return "#fdd835";
+  if (wbgt >= 21) return "#42a5f5";
+  return "#90a4ae";
+}
+
+// 📝 ドット内に出す WBGT 値の表記。ドット径に収まる3文字まで
+// （整数はそのまま、小数は小数1桁）。収まらない場合は空文字
+// （ドット自体は帯色で打ち、値は地点名ラベルとパネルが担う）
+export function wbgtMarkerLabel(wbgt: number): string {
+  const s = Number.isInteger(wbgt) ? String(wbgt) : wbgt.toFixed(1);
+  return s.length <= 3 ? s : "";
+}
+
+// 📍 座標解決できた地点1件
+export interface HeatStationPoint {
+  name: string;
+  lat: number;
+  lon: number;
+  wbgt: number;
+}
+
+/**
+ * 📍 イベントの地点別 WBGT を AMeDAS 観測所表で座標解決する。
+ * 解決規則は日最高地点と同じ（対象区域内を優先、同名の決着は
+ * 既存の仕組みに委ねる）。引けない地点名は落とす（推測で
+ * 置かない）。並びはイベントの保持順（値の降順）を保つ。
+ */
+export function resolveHeatStations(
+  amedas: AmedasMaster | null,
+  e: HeatEvent,
+  regions: RegionPolygons | null,
+  regionNames: string[],
+): HeatStationPoint[] {
+  if (!amedas || !Array.isArray(e.stations)) return [];
+  const out: HeatStationPoint[] = [];
+  for (const s of e.stations) {
+    if (!s || typeof s.name !== "string" || typeof s.wbgt !== "number" || !Number.isFinite(s.wbgt)) continue;
+    const resolved = resolveAmedasStation(amedas, s.name, regions, regionNames);
+    if (!resolved) continue;
+    out.push({ name: s.name, lat: resolved.lat, lon: resolved.lon, wbgt: s.wbgt });
+  }
+  return out;
+}
+
+// 📍 地点ドット群を地図の点にする。最高地点は一回り大きくし、
+// ラベル付けの優先度（rank）は値の順に付ける。地点名ラベルは
+// エンジン側の配置規則（重なり回避・72px 上限）が付けられる
+// 範囲だけに付く
+export function heatStationPoints(stations: HeatStationPoint[]): MapPoint[] {
+  return stations.map((s, i) => {
+    const color = wbgtBandColor(s.wbgt);
+    return {
+      name: s.name,
+      lat: s.lat,
+      lon: s.lon,
+      rank: 1000 - i,
+      radius: i === 0 ? 12 : 10,
+      color,
+      markerLabel: wbgtMarkerLabel(s.wbgt),
+      darkLabel: color === "#fdd835",
+    };
+  });
+}
+
 // 📋 熱中症レポートのパネル項目
 export function heatPanelItems(e: HeatEvent): ReportPanelItem[] {
   const color = e.released || e.level <= 0 ? HEAT_RELEASED_COLOR : (HEAT_LEVEL_COLORS[e.level] ?? "#757575");
@@ -172,24 +244,30 @@ export async function buildHeatMapPng(
   // 📌 塗る区域: 都道府県の全区域 → 引けなければ区域名から解決
   let matched = prefRegionNames(regions, e.prefName);
   if (matched.length === 0) matched = resolveAreaRegions(regions, e.areaName);
-  const station = resolveAmedasStation(amedas, e.maxWbgtStation, regions, matched);
-  if (matched.length === 0 && !station) return null;
+  // 📌 地点ドット: 地点別 WBGT があれば解決できた全地点を打ち、
+  // 無ければ従来どおり日最高地点1点だけを置く
+  const stationPoints = heatStationPoints(resolveHeatStations(amedas, e, regions, matched));
+  const station = stationPoints.length === 0 ? resolveAmedasStation(amedas, e.maxWbgtStation, regions, matched) : null;
+  if (matched.length === 0 && stationPoints.length === 0 && !station) return null;
   const color =
     e.released || e.level <= 0 ? HEAT_RELEASED_COLOR : (HEAT_LEVEL_COLORS[e.level] ?? "#757575");
-  const points: MapPoint[] = station
-    ? [
-        {
-          name: station.name,
-          lat: station.lat,
-          lon: station.lon,
-          rank: 100,
-          radius: 11,
-          color: "#b71c1c",
-          markerLabel: "",
-          darkLabel: false,
-        },
-      ]
-    : [];
+  const points: MapPoint[] =
+    stationPoints.length > 0
+      ? stationPoints
+      : station
+        ? [
+            {
+              name: station.name,
+              lat: station.lat,
+              lon: station.lon,
+              rank: 100,
+              radius: 11,
+              color: "#b71c1c",
+              markerLabel: "",
+              darkLabel: false,
+            },
+          ]
+        : [];
   const items = heatPanelItems(e);
   return assembleReportMap({
     titleMain: e.levelName || "熱中症警戒アラート",
