@@ -10,6 +10,13 @@
 // 📌 火山マスターの名前は「霧島山（新燃岳）」のような火口限定の
 // 表記を含むため、完全一致 → 括弧を落とした山名での一致の順に
 // 試す。
+// 🗾 画角: 従来は震源のみをエンジンへ渡していたため、ビューは
+// 最大ズームでもタイル境界への吸着で火山が中心から最大1タイル
+// ずれた。台風（位置中心の枠＋吸着なし）と同じ作法にし、対象
+// 市町村がある種別（降灰予報・噴火警報・予報など）は市町村の
+// 代表点も範囲決めに含め、火山と対象市町村の全てがメイン図に
+// 収まる画角にする。市町村は範囲決め専用で、マーカーとしては
+// 描かない（対象の列挙はパネルの「対象市町村」が担う）。
 import { isoToJstLabel } from "../embeds/common.js";
 import { volcanoColor } from "../embeds/volcano.js";
 import type { VolcanoEvent } from "../types.js";
@@ -21,6 +28,7 @@ import {
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
 
 // 📦 A2S /v1/master/volcanoes の形式
 export interface VolcanoesMaster {
@@ -62,6 +70,57 @@ export function resolveVolcanoCoord(
     if (byBase) return { lat: byBase.lat, lon: byBase.lon };
   }
   return null;
+}
+
+// 🗾 対象市町村が無い（または引けない）場合の、火山中心の枠の
+// 半幅。台風の枠（緯度 ±3 度・経度 ±3.5 度）よりずっと狭く、
+// エンジンの最大ズーム（9）のビューポート（経度幅 約2.64 度・
+// 緯度幅 約1.7 度）に対して四隅が余白の内側に収まる大きさに
+// してある。この半幅ならエンジンはズーム 9 を選び、吸着なし
+// （freeOrigin）と併せて火山がメイン図の中心に来る
+export const VOLCANO_POINT_FRAME_HALF_LAT = 0.55;
+export const VOLCANO_POINT_FRAME_HALF_LON = 0.65;
+
+// 📍 火山中心の枠の四隅（ビュー決定専用）
+export function volcanoPointFrameAnchors(coord: { lat: number; lon: number }): { lat: number; lon: number }[] {
+  return [
+    { lat: coord.lat - VOLCANO_POINT_FRAME_HALF_LAT, lon: coord.lon - VOLCANO_POINT_FRAME_HALF_LON },
+    { lat: coord.lat - VOLCANO_POINT_FRAME_HALF_LAT, lon: coord.lon + VOLCANO_POINT_FRAME_HALF_LON },
+    { lat: coord.lat + VOLCANO_POINT_FRAME_HALF_LAT, lon: coord.lon - VOLCANO_POINT_FRAME_HALF_LON },
+    { lat: coord.lat + VOLCANO_POINT_FRAME_HALF_LAT, lon: coord.lon + VOLCANO_POINT_FRAME_HALF_LON },
+  ];
+}
+
+// 📝 対象市町村名（「鹿児島県鹿児島市」の形）を都道府県名と
+// 市区町村名へ分ける。分けられなければ null
+function splitPrefixedAreaName(area: string): { prefName: string; cityName: string } | null {
+  const m = /^(.+?[都道府県])(.+)$/.exec(area.trim());
+  if (!m) return null;
+  return { prefName: m[1], cityName: m[2] };
+}
+
+/**
+ * 🗾 火山レポートのビュー決定専用の座標列を返す（純粋関数）。
+ * 対象市町村が1件でも市区町村マスターの代表点へ解決できれば
+ * 「火山＋解決できた全市町村」を収める画角にし、1件も引けない
+ * 場合は火山中心の枠にする。市町村の代表点は描画しない
+ * （範囲決め専用。エンジンの viewCoords と同じ扱い）。
+ */
+export function volcanoViewCoords(
+  e: Pick<VolcanoEvent, "areas">,
+  coord: { lat: number; lon: number },
+  municipalities: MunicipalitiesMaster["municipalities"] | null,
+): { lat: number; lon: number }[] {
+  const areaPoints: { lat: number; lon: number }[] = [];
+  for (const area of e.areas ?? []) {
+    if (typeof area !== "string" || area === "") continue;
+    const split = splitPrefixedAreaName(area);
+    if (!split) continue;
+    const entry = resolveMunicipality(municipalities, split);
+    if (entry) areaPoints.push({ lat: entry.lat, lon: entry.lon });
+  }
+  if (areaPoints.length > 0) return [coord, ...areaPoints];
+  return volcanoPointFrameAnchors(coord);
 }
 
 // 📋 火山レポートのパネル項目
@@ -138,6 +197,7 @@ export function volcanoPanelItems(e: VolcanoEvent): ReportPanelItem[] {
 export async function buildVolcanoMapPng(
   e: VolcanoEvent,
   volcanoes: VolcanoesMaster["volcanoes"] | null,
+  municipalities: MunicipalitiesMaster["municipalities"] | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   const coord = resolveVolcanoCoord(e, volcanoes);
@@ -151,6 +211,11 @@ export async function buildVolcanoMapPng(
     hypo: coord,
     hypoMarker: "triangle",
     hypoLabel: e.volcanoName,
+    // 🗾 画角は火山（＋対象市町村）へ寄せ、原点は吸着させない。
+    // 吸着させると火山が中心から最大1タイルずれる（台風の判断
+    // 記録と同じ理由）
+    viewCoords: volcanoViewCoords(e, coord, municipalities),
+    freeOrigin: true,
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 火山: 気象庁｜A.A.S 編集電文",
