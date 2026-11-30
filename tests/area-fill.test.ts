@@ -7,12 +7,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  fillCreditSuffix,
   fillSpecForRegions,
   matchSubdivisions,
+  mergePrimaryArea,
   normalizePrefName,
   prefRegionNames,
+  primaryFallbackForCode,
   regionAnchors,
   resolveAreaRegions,
+  resolveAreasWithPrimaryFallback,
+  PRIMARY_AREA_CREDIT_SUFFIX,
+  type PrimaryAreasMaster,
 } from "../src/maps/area-fill.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 
@@ -230,4 +236,86 @@ test("regionAnchors: 区域群の外接矩形の四隅を返す", () => {
   assert.equal(Math.min(...lons), 136);
   assert.equal(Math.max(...lons), 137);
   assert.deepEqual(regionAnchors(REGIONS, []), []);
+});
+
+// ------------------------------------------
+// 🗾 一次細分区域ポリゴン (primary-areas) による最終段のテスト
+// ------------------------------------------
+// 📌 名前解決で引けない区域 (宮城県東部・西部) だけを、区域
+// コード/正式名で引く最終段。現在解決できている区域の結果が
+// 変わらないこともここで固定する
+const PRIMARY: PrimaryAreasMaster = {
+  areas: {
+    "040010": { name: "東部", pref: "宮城県", polygons: square(140.8, 38) },
+    "040020": { name: "西部", pref: "宮城県", polygons: square(140.3, 37.9) },
+    "012010": { name: "上川地方", pref: "北海道", polygons: square(142, 41) },
+  },
+};
+
+test("primaryFallbackForCode: コードで引き、合体した表とキーを返す", () => {
+  const hit = primaryFallbackForCode(REGIONS, PRIMARY, "040010");
+  assert.ok(hit);
+  assert.equal(hit.key, "宮城県東部");
+  assert.equal(hit.regions["宮城県東部"].code, 40010);
+  assert.equal(hit.regions["宮城県東部"].pref, "宮城県");
+  // 📌 元の表は変更しない
+  assert.equal("宮城県東部" in REGIONS, false);
+});
+
+test("primaryFallbackForCode: 未収録コード・マスター無しは null", () => {
+  assert.equal(primaryFallbackForCode(REGIONS, PRIMARY, "999999"), null);
+  assert.equal(primaryFallbackForCode(REGIONS, null, "040010"), null);
+  assert.equal(primaryFallbackForCode(REGIONS, undefined, "040010"), null);
+});
+
+test("mergePrimaryArea: 表示キーが EEW 区域と衝突したら合体しない", () => {
+  const withEast: RegionPolygons = {
+    ...REGIONS,
+    宮城県東部: { code: 99, pref: "宮城県", polygons: square(141, 38) },
+  };
+  assert.equal(mergePrimaryArea(withEast, "040010", PRIMARY.areas["040010"]), null);
+  assert.equal(primaryFallbackForCode(withEast, PRIMARY, "040010"), null);
+  // 📌 ポリゴンが空の区域も合体しない
+  assert.equal(
+    mergePrimaryArea(REGIONS, "040020", { name: "西部", pref: "宮城県", polygons: [] }),
+    null,
+  );
+});
+
+test("resolveAreasWithPrimaryFallback: 宮城県東部は正式名で最終段が引く", () => {
+  const r = resolveAreasWithPrimaryFallback(REGIONS, PRIMARY, ["宮城県東部"]);
+  assert.deepEqual(r.matched, ["宮城県東部"]);
+  assert.equal(r.usedPrimary, true);
+  assert.equal(r.usedEew, false);
+  // 📌 マスターが無ければ引けないまま
+  const none = resolveAreasWithPrimaryFallback(REGIONS, null, ["宮城県東部"]);
+  assert.deepEqual(none.matched, []);
+  assert.equal(none.usedPrimary, false);
+});
+
+test("resolveAreasWithPrimaryFallback: 名前解決できる区域は最終段を使わない", () => {
+  // 📌 上川地方は EEW 区域名で解決する。マスター側に同名の
+  // 一次細分区域 (012010) があっても結果は従来どおり
+  const r = resolveAreasWithPrimaryFallback(REGIONS, PRIMARY, ["上川地方"]);
+  assert.deepEqual(r.matched.sort(), ["上川地方中部", "上川地方北部", "上川地方南部"]);
+  assert.equal(r.usedPrimary, false);
+  assert.equal(r.usedEew, true);
+  assert.equal(r.regions, REGIONS);
+});
+
+test("resolveAreasWithPrimaryFallback: 混在リストでは両方の印が立つ", () => {
+  const r = resolveAreasWithPrimaryFallback(REGIONS, PRIMARY, ["宮城県西部", "上川地方"]);
+  assert.ok(r.matched.includes("宮城県西部"));
+  assert.ok(r.matched.includes("上川地方北部"));
+  assert.equal(r.usedPrimary, true);
+  assert.equal(r.usedEew, true);
+});
+
+test("fillCreditSuffix: 使った出典に応じて切り替わる", () => {
+  assert.equal(fillCreditSuffix(true, false), undefined);
+  assert.equal(fillCreditSuffix(false, false), undefined);
+  assert.equal(fillCreditSuffix(false, true), PRIMARY_AREA_CREDIT_SUFFIX);
+  const both = fillCreditSuffix(true, true);
+  assert.ok(both?.includes("NII Geoshape (CC BY 4.0)"));
+  assert.ok(both?.includes("気象庁「予報区等GISデータ」を加工"));
 });

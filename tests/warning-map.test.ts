@@ -13,6 +13,7 @@ import {
   WARNING_RELEASED_COLOR,
   WARNING_SEVERITY_COLORS,
 } from "../src/maps/warning-map.js";
+import type { PrimaryAreasMaster } from "../src/maps/area-fill.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 import type { WarningEvent } from "../src/types.js";
 
@@ -261,4 +262,64 @@ test("buildWarningMapPng: 都道府県が引けなければ null", async () => {
   const png = await buildWarningMapPng(warningEvent({ prefName: "存在しない県" }), REGIONS);
   assert.equal(png, null);
   assert.equal(await buildWarningMapPng(warningEvent(), null), null);
+});
+
+// ------------------------------------------
+// 🗾 一次細分区域ポリゴン (最終段) のテスト
+// ------------------------------------------
+// 📌 宮城県東部・西部は EEW 区域に名前で対応付けられないため、
+// マスターがある場合に限り区域コードで塗る。マスターが無い
+// 場合と、名前解決できる区域の挙動は従来どおりであること
+const PRIMARY: PrimaryAreasMaster = {
+  areas: {
+    "040010": { name: "東部", pref: "宮城県", polygons: square(140.8, 38) },
+    "040020": { name: "西部", pref: "宮城県", polygons: square(140.3, 37.9) },
+    "012010": { name: "上川地方", pref: "北海道", polygons: square(142, 41) },
+  },
+};
+
+test("warningFillPlan: 宮城県東部はマスターがあれば区域コードで塗る", () => {
+  const plan = warningFillPlan(
+    warningEvent({ prefName: "宮城県", areaName: "東部", areaCode: "040010" }),
+    REGIONS,
+    PRIMARY,
+  );
+  assert.ok(plan);
+  assert.deepEqual(plan.matched, ["宮城県東部"]);
+  assert.equal(plan.prefFallback, false);
+  assert.equal(plan.usedPrimary, true);
+  assert.equal(plan.anchors.length, 4);
+  assert.ok(plan.fillRegions["宮城県東部"]);
+});
+
+test("warningFillPlan: 宮城県西部も区域コードで塗る", () => {
+  const plan = warningFillPlan(
+    warningEvent({ prefName: "宮城県", areaName: "西部", areaCode: "040020" }),
+    REGIONS,
+    PRIMARY,
+  );
+  assert.ok(plan);
+  assert.deepEqual(plan.matched, ["宮城県西部"]);
+  assert.equal(plan.prefFallback, false);
+  assert.equal(plan.usedPrimary, true);
+});
+
+test("warningFillPlan: 名前解決できる区域はマスターがあっても最終段を使わない", () => {
+  // 📌 既定フィクスチャ (上川地方, areaCode 012010) には
+  // マスター側にも同コードの区域があるが、名前解決が優先する
+  const plan = warningFillPlan(warningEvent(), REGIONS, PRIMARY);
+  assert.ok(plan);
+  assert.deepEqual(plan.matched.sort(), ["上川地方中部", "上川地方北部", "上川地方南部"]);
+  assert.equal(plan.usedPrimary, false);
+  assert.equal(plan.fillRegions, REGIONS);
+});
+
+test("buildWarningMapPng: 宮城県東部はマスター併用で画像が生成される", async () => {
+  const png = await buildWarningMapPng(
+    warningEvent({ prefName: "宮城県", areaName: "東部", areaCode: "040010" }),
+    REGIONS,
+    PRIMARY,
+  );
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
 });
