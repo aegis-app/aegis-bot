@@ -5,18 +5,38 @@
 // 座標リソースは A2S のマスターデータから取る:
 // - 起動時に読み込んだ stations / station-prefs はメモリ上の
 //   索引を再利用し、未取得なら MasterCache 経由で遅延取得する
-// - tsunami-zones / coastline は MasterCache 経由で遅延取得する
+// - tsunami-zones / coastline / eew-polygons / volcanoes /
+//   rivers / amedas は MasterCache 経由で遅延取得する
 // ⚠️ 生成に失敗しても通知自体は止めない（null を返し、
 // 呼び出し側は地図なしで通知する）。
 import { buildStationCoordIndex, type MasterCache, type MasterData } from "../master.js";
 import type { OutgoingAttachment, MapProvider } from "../notify.js";
-import type { EewEvent, NotifiableEvent, QuakeEvent, TsunamiEvent } from "../types.js";
+import type {
+  EewEvent,
+  FloodEvent,
+  HeatEvent,
+  LinearRainEvent,
+  NotifiableEvent,
+  QuakeEvent,
+  RecordRainEvent,
+  TornadoEvent,
+  TsunamiEvent,
+  VolcanoEvent,
+  WarningEvent,
+} from "../types.js";
 import { buildPrefStationIndex, type PrefStationIndex } from "./eew-area-coords.js";
 import { buildEewMapPng } from "./eew-map.js";
+import { buildFloodMapPng, type RiversMaster } from "./flood-map.js";
+import { buildHeatMapPng, type AmedasMaster } from "./heat-map.js";
+import { buildLinearRainMapPng } from "./linear-rain-map.js";
 import { buildQuakeMapPng, type StationCoordIndex } from "./quake-map.js";
+import { buildRecordRainMapPng } from "./record-rain-map.js";
 import type { EewPolygonsMaster, RegionPolygons } from "./region-fill.js";
+import { buildTornadoMapPng } from "./tornado-map.js";
 import { buildTsunamiMapPng } from "./tsunami-map.js";
 import type { CoastlineMaster, TsunamiZonesMaster } from "./tsunami-zones.js";
+import { buildVolcanoMapPng, type VolcanoesMaster } from "./volcano-map.js";
+import { buildWarningMapPng } from "./warning-map.js";
 import type { LogFn } from "../log.js";
 
 // 📡 地図生成サービス
@@ -98,6 +118,47 @@ export class MapService implements MapProvider {
           coastlineData?.zones ?? null,
         );
         return png ? { name: "tsunami-map.png", data: png } : null;
+      }
+      if (event.kind === "volcano") {
+        const data = (await this.masterCache.get("volcanoes")) as VolcanoesMaster | null;
+        const png = await buildVolcanoMapPng(event as VolcanoEvent, data?.volcanoes ?? null);
+        return png ? { name: "volcano-map.png", data: png } : null;
+      }
+      if (event.kind === "warning") {
+        const regions = await this.regionPolygons();
+        if (!regions) return null;
+        const png = await buildWarningMapPng(event as WarningEvent, regions);
+        return png ? { name: "warning-map.png", data: png } : null;
+      }
+      if (event.kind === "tornado") {
+        const regions = await this.regionPolygons();
+        if (!regions) return null;
+        const png = await buildTornadoMapPng(event as TornadoEvent, regions);
+        return png ? { name: "tornado-map.png", data: png } : null;
+      }
+      if (event.kind === "record-rain") {
+        const regions = await this.regionPolygons();
+        if (!regions) return null;
+        const png = await buildRecordRainMapPng(event as RecordRainEvent, regions);
+        return png ? { name: "record-rain-map.png", data: png } : null;
+      }
+      if (event.kind === "linear-rain") {
+        const regions = await this.regionPolygons();
+        if (!regions) return null;
+        const png = await buildLinearRainMapPng(event as LinearRainEvent, regions);
+        return png ? { name: "linear-rain-map.png", data: png } : null;
+      }
+      if (event.kind === "heat") {
+        const regions = await this.regionPolygons();
+        if (!regions) return null;
+        const amedas = (await this.masterCache.get("amedas")) as AmedasMaster | null;
+        const png = await buildHeatMapPng(event as HeatEvent, regions, amedas);
+        return png ? { name: "heat-map.png", data: png } : null;
+      }
+      if (event.kind === "flood") {
+        const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
+        const png = await buildFloodMapPng(event as FloodEvent, data?.rivers ?? null);
+        return png ? { name: "flood-map.png", data: png } : null;
       }
       return null;
     } catch (err) {

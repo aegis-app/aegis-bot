@@ -1,0 +1,109 @@
+// ==========================================
+// 🌧️ 記録的短時間大雨情報レポート形式マップ（1280×720）
+// ==========================================
+// 📌 対象地域を EEW 細分区域ポリゴンへ解決し、Embed と同じ
+// 深紫で塗る。ヒーローは雨量の原文表記（約１００ミリ 等）。
+// 📌 対象地域が1件も解決できなければ null（Embed のみ）。
+import { isoToJstLabel } from "../embeds/common.js";
+import { rainfallTypeLabel } from "../embeds/record-rain.js";
+import type { RecordRainEvent } from "../types.js";
+import { fillSpecForRegions, regionAnchors, resolveAreasRegions } from "./area-fill.js";
+import {
+  assembleReportMap,
+  dateValues,
+  dropPanelItemsToFit,
+  panelYsFor,
+  type ReportPanelItem,
+} from "./core.js";
+import type { RegionPolygons } from "./region-fill.js";
+
+// 🎨 塗り色（Embed の色 0x5e35b1 と同じ）
+export const RECORD_RAIN_FILL_COLOR = "#5e35b1";
+
+// 📝 ヒーローに載せる雨量表記
+export function recordRainHeroLabel(e: RecordRainEvent): string {
+  if (e.rainfallLabel) return e.rainfallLabel;
+  if (e.rainfallMm !== null && e.rainfallMm !== undefined) return `約${e.rainfallMm}ミリ`;
+  return "記録的短時間大雨";
+}
+
+// 📋 記録的短時間大雨レポートのパネル項目
+export function recordRainPanelItems(e: RecordRainEvent): ReportPanelItem[] {
+  const items: ReportPanelItem[] = [
+    {
+      label: "1時間雨量",
+      sub: "Rainfall (1h)",
+      values: [recordRainHeroLabel(e)],
+      kind: "grade",
+      color: RECORD_RAIN_FILL_COLOR,
+    },
+    {
+      label: "発表日時",
+      sub: "Date",
+      values: dateValues(isoToJstLabel(e.reportDatetime)),
+      kind: "date",
+    },
+  ];
+  if (e.station) {
+    items.push({
+      label: "地点",
+      sub: "Station",
+      values: [e.station],
+      kind: "epicenter",
+    });
+  }
+  const typeLabel = rainfallTypeLabel(e.rainfallType);
+  if (typeLabel) {
+    items.push({
+      label: "種別",
+      sub: "Type",
+      values: [typeLabel],
+      kind: "value",
+    });
+  }
+  const areas = (e.areas ?? []).filter((a) => typeof a === "string" && a !== "");
+  if (areas.length > 0) {
+    items.push({
+      label: "対象地域",
+      sub: "Areas",
+      values: [areas.join("、")],
+      kind: "epicenter",
+    });
+  }
+  items.push({
+    label: "発表官署",
+    sub: "Office",
+    values: [e.office],
+    kind: "value",
+  });
+  return dropPanelItemsToFit(items, (i) => i.label === "発表官署");
+}
+
+/**
+ * 🌧️ 記録的短時間大雨情報レポート形式マップの PNG を生成する。
+ * 対象地域を解決できなければ null。
+ */
+export async function buildRecordRainMapPng(
+  e: RecordRainEvent,
+  regions: RegionPolygons | null,
+  opts: { now?: Date } = {},
+): Promise<Buffer | null> {
+  if (!regions) return null;
+  const matched = resolveAreasRegions(regions, e.areas ?? []);
+  if (matched.length === 0) return null;
+  const items = recordRainPanelItems(e);
+  return assembleReportMap({
+    titleMain: "記録的短時間大雨情報",
+    titleSub: "Record Short-term Heavy Rain",
+    issueTime: isoToJstLabel(e.reportDatetime),
+    points: [],
+    hypo: null,
+    viewCoords: regionAnchors(regions, matched),
+    panelItems: items,
+    panelYs: panelYsFor(items),
+    credit: "地図: 国土地理院 / 出典: 気象庁 記録的短時間大雨情報｜A.A.S 編集電文",
+    labelMode: "plan",
+    regionFill: fillSpecForRegions(regions, matched, RECORD_RAIN_FILL_COLOR),
+    now: opts.now,
+  });
+}
