@@ -1098,22 +1098,7 @@ async function drawRegion(
     const pos = projectInView(region.view, region.hypo.lat, region.hypo.lon);
     if (inRegion(pos.x, pos.y, 20)) {
       hypoPos = pos;
-      const cx = region.x + pos.x;
-      const cy = region.y + pos.y;
-      const s = 13;
-      for (const [color, width] of [
-        ["#ffffff", 6],
-        ["#d32f2f", 3.5],
-      ] as const) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = width;
-        ctx.beginPath();
-        ctx.moveTo(cx - s, cy - s);
-        ctx.lineTo(cx + s, cy + s);
-        ctx.moveTo(cx + s, cy - s);
-        ctx.lineTo(cx - s, cy + s);
-        ctx.stroke();
-      }
+      drawHypocenterMark(ctx, region.x + pos.x, region.y + pos.y, 13);
     }
   }
   // 📝 ラベル（最上位の点と震源）
@@ -1146,22 +1131,102 @@ async function drawRegion(
   return { filled: filledCount, source: baseSource };
 }
 
-// 🗾 全国概観図を描く
-async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<void> {
+// 📍 震源の × 印を描く（白の下地＋赤の本線）。s は半辺の長さ、
+// 線幅は大きさに比例させる（s=13 で従来の 6 / 3.5 と一致）
+export function drawHypocenterMark(ctx: SKRSContext2D, cx: number, cy: number, s: number): void {
+  for (const [color, width] of [
+    ["#ffffff", s * 0.46],
+    ["#d32f2f", s * 0.27],
+  ] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(cx - s, cy - s);
+    ctx.lineTo(cx + s, cy + s);
+    ctx.moveTo(cx + s, cy - s);
+    ctx.lineTo(cx - s, cy + s);
+    ctx.stroke();
+  }
+}
+
+export interface OverviewPlan {
+  // 🗾 概観図のビュー
+  view: MapView;
+  // 📌 広域ビューへ切り替えたかどうか
+  wide: boolean;
+  // 📍 描くべき震源（経度は日付変更線を跨ぐ場合に日本の中心へ
+  // 寄せて正規化済み）。無ければ null
+  hypo: { lat: number; lon: number } | null;
+}
+
+// 📐 概観図の標準ビュー（日本全域、ズーム4、原点は自由）
+function standardOverviewView(): MapView {
   const center = {
     lat: (JAPAN_EXTENT.latMin + JAPAN_EXTENT.latMax) / 2,
     lon: (JAPAN_EXTENT.lonMin + JAPAN_EXTENT.lonMax) / 2,
   };
-  const view: MapView = {
+  return {
     zoom: OVERVIEW_ZOOM,
     left: lonToWorldX(center.lon, OVERVIEW_ZOOM) - OVERVIEW_W / 2,
     top: latToWorldY(center.lat, OVERVIEW_ZOOM) - OVERVIEW_H / 2,
   };
+}
+
+/**
+ * 📌 全国概観図のビューを決める（純粋関数）。
+ * 震源が標準の枠内なら従来の標準ビュー（震源もそのまま描く）。
+ * 枠外（遠方の国外地震）なら、日本全域と震源の両方が収まる
+ * 広域ビューへ切り替える: 日本の中心経度へ寄せて震源経度を
+ * 正規化し（日付変更線の短い側で結ぶ）、両者を含む範囲が
+ * 概観図に収まる最大ズームを選ぶ（Issue #30: 概観図でも震源の
+ * 位置が日本との関係で分かるようにする）。
+ */
+export function overviewViewFor(hypo: { lat: number; lon: number } | null): OverviewPlan {
+  const standard = standardOverviewView();
+  if (!hypo) return { view: standard, wide: false, hypo: null };
+  const pos = projectInView(standard, hypo.lat, hypo.lon);
+  if (pos.x >= 0 && pos.y >= 0 && pos.x <= OVERVIEW_W && pos.y <= OVERVIEW_H) {
+    return { view: standard, wide: false, hypo };
+  }
+  const centerLon = (JAPAN_EXTENT.lonMin + JAPAN_EXTENT.lonMax) / 2;
+  let lon = hypo.lon;
+  while (lon - centerLon > 180) lon -= 360;
+  while (lon - centerLon < -180) lon += 360;
+  const latMin = Math.min(JAPAN_EXTENT.latMin, hypo.lat);
+  const latMax = Math.max(JAPAN_EXTENT.latMax, hypo.lat);
+  const lonMin = Math.min(JAPAN_EXTENT.lonMin, lon);
+  const lonMax = Math.max(JAPAN_EXTENT.lonMax, lon);
+  const margin = 8;
+  for (let z = OVERVIEW_ZOOM; z >= 0; z--) {
+    const w = lonToWorldX(lonMax, z) - lonToWorldX(lonMin, z);
+    const h = latToWorldY(latMin, z) - latToWorldY(latMax, z);
+    if (w > OVERVIEW_W - margin * 2 || h > OVERVIEW_H - margin * 2) continue;
+    const cx = (lonToWorldX(lonMin, z) + lonToWorldX(lonMax, z)) / 2;
+    const cy = (latToWorldY(latMin, z) + latToWorldY(latMax, z)) / 2;
+    return {
+      view: { zoom: z, left: cx - OVERVIEW_W / 2, top: cy - OVERVIEW_H / 2 },
+      wide: true,
+      hypo: { lat: hypo.lat, lon },
+    };
+  }
+  // 📌 ズーム0でも収まらない場合は最も広いビューで返す
+  return { view: standard, wide: true, hypo: { lat: hypo.lat, lon } };
+}
+
+// 🗾 全国概観図を描く。震源が枠内なら × 印も描き、枠外なら
+// 日本と震源の両方が入る広域ビューへ切り替える（Issue #30）
+async function drawOverview(
+  ctx: SKRSContext2D,
+  points: MapPoint[],
+  hypo: { lat: number; lon: number } | null,
+): Promise<void> {
+  const plan = overviewViewFor(hypo);
+  const view = plan.view;
   ctx.save();
   ctx.beginPath();
   ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.clip();
-  await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
+  const source = await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   for (const p of points) {
     const pos = projectInView(view, p.lat, p.lon);
     if (pos.x < 0 || pos.y < 0 || pos.x > OVERVIEW_W || pos.y > OVERVIEW_H) continue;
@@ -1170,6 +1235,12 @@ async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<voi
     ctx.arc(OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 3, 0, Math.PI * 2);
     ctx.fill();
   }
+  if (plan.hypo) {
+    const pos = projectInView(view, plan.hypo.lat, plan.hypo.lon);
+    if (pos.x >= 0 && pos.y >= 0 && pos.x <= OVERVIEW_W && pos.y <= OVERVIEW_H) {
+      drawHypocenterMark(ctx, OVERVIEW_X + pos.x, OVERVIEW_Y + pos.y, 6);
+    }
+  }
   ctx.restore();
   ctx.strokeStyle = "rgba(255,255,255,0.5)";
   ctx.lineWidth = 1;
@@ -1177,7 +1248,11 @@ async function drawOverview(ctx: SKRSContext2D, points: MapPoint[]): Promise<voi
   ctx.fillStyle = "#dfe9f5";
   ctx.font = `11px ${FONT}`;
   ctx.textAlign = "right";
-  ctx.fillText("出典：国土地理院", OVERVIEW_X + OVERVIEW_W - 6, OVERVIEW_Y + OVERVIEW_H - 6);
+  ctx.fillText(
+    source === "osm" ? "出典：© OpenStreetMap contributors" : "出典：国土地理院",
+    OVERVIEW_X + OVERVIEW_W - 6,
+    OVERVIEW_Y + OVERVIEW_H - 6,
+  );
   ctx.textAlign = "left";
 }
 
@@ -1351,7 +1426,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   // 📋 パネルと概観図
   drawPanel(ctx, opts.panelItems, opts.panelYs);
-  await drawOverview(ctx, opts.points);
+  await drawOverview(ctx, opts.points, opts.hypo);
 
   return canvas.toBuffer("image/png");
 }

@@ -9,11 +9,15 @@
 // - 震源は × 印（白の下地＋赤の本線）
 // - 遠方地域は左下へ差し込み図を分離（本土と混在する場合のみ）
 // 📍 マーカーの重なり回避で座標データは改変しない。
-import { scaleLabel, tsunamiKindTerm } from "../scale.js";
+import { coordsLabel, scaleLabel, tsunamiKindTerm } from "../scale.js";
+import { quakeMapCredit } from "../attribution.js";
+import { regionLabel } from "../regions.js";
 import type { QuakeEvent } from "../types.js";
 import {
   assembleReportMap,
   isValidCoord,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
   scaleColor,
   scaleRadius,
@@ -140,26 +144,41 @@ export function quakeRegionScales(
 // 📝 津波の文言（パネル用。無ければ null）
 // 📌 正規対応表（TSUNAMI_KIND_TEXTS、scale.ts）の短い正規語を
 // そのまま使う。Embed（tsunamiKindLabel）も同じ表の同じ行から
-// 文言を取るため、同じ値に違う語は出ない（Issue #28）
-export function reportTsunamiText(tsunamiKind: string | null | undefined): string | null {
-  return tsunamiKindTerm(tsunamiKind);
+// 文言を取るため、同じ値に違う語は出ない（Issue #28）。
+// 📌 国外の "Unknown" は「情報なし」（Issue #30。Embed と同じ規則）
+export function reportTsunamiText(tsunamiKind: string | null | undefined, foreign = false): string | null {
+  return tsunamiKindTerm(tsunamiKind, foreign);
 }
 
 // 📋 地震レポートのパネル項目
 export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
-  const items: ReportPanelItem[] = [
-    {
+  // 📌 国外で震度観測が無いイベント（maxScale は -1 の番兵値）は、
+  // ヒーローを最大震度「不明」ではなくマグニチュードにする
+  // （Issue #30）。規模の項目は重複するため出さない
+  const magHero = e.foreign && e.maxScale < 0 && e.magnitude !== null && e.magnitude !== undefined;
+  const items: ReportPanelItem[] = [];
+  if (magHero) {
+    items.push({
+      label: "規模",
+      sub: "Magnitude",
+      values: [`M${(e.magnitude as number).toFixed(1)}`],
+      kind: "big",
+    });
+  } else {
+    items.push({
       label: "最大震度",
       sub: "Max Intensity",
       values: [e.maxScale > 0 ? scaleLabel(e.maxScale) : "不明"],
       kind: "big",
-    },
-    {
+    });
+    items.push({
       label: "規模",
       sub: "Magnitude",
       values: [e.magnitude !== null && e.magnitude !== undefined ? `M${e.magnitude.toFixed(1)}` : "M―"],
       kind: "value",
-    },
+    });
+  }
+  items.push(
     {
       label: "発生時刻",
       sub: "Date",
@@ -173,12 +192,56 @@ export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
       kind: "epicenter",
       note: e.depthKm !== null && e.depthKm !== undefined ? `深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}` : undefined,
     },
-  ];
-  const tsunamiText = reportTsunamiText(e.tsunamiKind);
+  );
+  if (e.foreign) {
+    // 📌 国外地震は地域の行を加える（Issue #30）。震度観測が無い
+    // イベントでは震源座標も併記する
+    const regionItem: ReportPanelItem = {
+      label: "地域",
+      sub: "Region",
+      values: [regionLabel(e.lat, e.lon)],
+      kind: "value",
+    };
+    if (e.maxScale < 0 && isValidCoord(e.lat, e.lon)) {
+      regionItem.note = coordsLabel(e.lat as number, e.lon as number);
+    }
+    items.push(regionItem);
+  }
+  const tsunamiText = reportTsunamiText(e.tsunamiKind, e.foreign);
   if (tsunamiText !== null) {
     items.push({ label: "津波", sub: "Tsunami", values: [tsunamiText], kind: "value" });
   }
-  return items;
+  return fitPanelItems(items);
+}
+
+// 📐 パネル項目が全国概観図（OVERVIEW_Y）の上端までに収まるよう、
+// あふれる場合は情報価値の低い項目から落とす（国外地震で項目が
+// 増えた場合の安全弁。Issue #30）。落とす優先順位:
+// 1. 国外の「情報なし」の津波（無いことの表示で、Embed には残る）
+// 2. 地域の注記（震源座標）
+// 3. 「心配なし」の津波（異常なしの表示）
+// 4. 地域の項目そのもの
+// ヒーロー・規模・発生時刻・震源地と、警報級の津波は落とさない。
+// 国内の通常の項目セットでは発動しない
+export function fitPanelItems(items: ReportPanelItem[]): ReportPanelItem[] {
+  let result = items;
+  const over = (): boolean => panelLayout(result).bottom > OVERVIEW_Y;
+  if (!over()) return result;
+  const dropWhere = (pred: (item: ReportPanelItem) => boolean): boolean => {
+    const idx = result.findIndex(pred);
+    if (idx < 0) return false;
+    result = result.filter((_, i) => i !== idx);
+    return true;
+  };
+  if (dropWhere((i) => i.label === "津波" && i.values[0] === "情報なし") && !over()) return result;
+  const regionIdx = result.findIndex((i) => i.label === "地域" && i.note !== undefined);
+  if (regionIdx >= 0) {
+    result = result.map((item, i) => (i === regionIdx ? { ...item, note: undefined } : item));
+    if (!over()) return result;
+  }
+  if (dropWhere((i) => i.label === "津波" && i.values[0] === "心配なし") && !over()) return result;
+  dropWhere((i) => i.label === "地域");
+  return result;
 }
 
 /**
@@ -204,7 +267,7 @@ export async function buildQuakeMapPng(
     hypo,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    credit: quakeMapCredit(e),
     labelMode: "plan",
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
     now: opts.now,

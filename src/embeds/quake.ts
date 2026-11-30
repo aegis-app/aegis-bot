@@ -2,21 +2,27 @@
 // 🌍 地震情報の Embed
 // ==========================================
 // 🌍 地震情報の Embed。
-// 📝 出典表記は「｜」区切り・括弧なしの確立書式（気象庁・P2P地震情報に
-// A.A.S 編集電文を併記する）。
+// 📝 出典表記は「｜」区切り・括弧なしの確立書式（国内は
+// 気象庁・P2P地震情報、国外は実際の提供機関。attribution.ts）。
 
 import { EmbedBuilder } from "discord.js";
 import type { QuakeEvent } from "../types.js";
 import { setEventTimestamp } from "./common.js";
 import { scaleLabel, depthLabel, magnitudeLabel, TSUNAMI_KIND_TEXTS } from "../scale.js";
+import { regionLabel } from "../regions.js";
+import { quakeFooterText } from "../attribution.js";
 
 export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
 
 // 🌊 津波の見通し（domesticTsunami の原文キー）の表示文。
 // 📌 正規対応表（TSUNAMI_KIND_TEXTS、scale.ts）から取る。地図
 // パネル（reportTsunamiText）も同じ表の同じ行を使うため、同じ値に
-// 違う語が出ることはない（Issue #28）
-export function tsunamiKindLabel(kind: string): string {
+// 違う語が出ることはない（Issue #28）。
+// 📌 国外イベントの "Unknown" は「情報が無い」の意味（津波情報を
+// 含まないデータセット由来）なので「情報なし」とする（Issue #30。
+// 地図パネル側も同じ規則）
+export function tsunamiKindLabel(kind: string, foreign = false): string {
+  if (foreign && kind === "Unknown") return "情報なし";
   return TSUNAMI_KIND_TEXTS[kind]?.embed ?? (kind || "不明");
 }
 
@@ -70,18 +76,26 @@ export function prefScaleLine(e: QuakeEvent, limit = 10): string {
 // 🌍 地震 Embed の構築
 // ------------------------------------------
 export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
-  const label = quakeKindLabel(e);
+  // 📌 国外地震は見出しに地域を併記する（震源地名だけでは
+  // どのあたりの地震か分からないため。Issue #30）
+  const region = e.foreign ? regionLabel(e.lat, e.lon) : null;
+  const label = e.foreign ? `国外地震情報（${region}）` : quakeKindLabel(e);
   // 📌 震源地名が未判明の段階ではタイトルに付けない（「地震情報 不明」
   // のようなプレースホルダ入りの見出しにしない）
   const title = hypocenterKnown(e) ? `${label} ${e.hypocenter}` : label;
   const embed = new EmbedBuilder()
     .setTitle(title)
     .setColor(quakeColor(e.maxScale))
-    .setFooter({ text: QUAKE_FOOTER })
-    .addFields(
-      { name: "発生時刻", value: e.foreign && e.originTime ? e.originTime : e.time, inline: true },
-      { name: "最大震度", value: scaleLabel(e.maxScale), inline: true },
-    );
+    .setFooter({ text: quakeFooterText(e) })
+    .addFields({ name: "発生時刻", value: e.foreign && e.originTime ? e.originTime : e.time, inline: true });
+  // 📌 国外で震度観測が無いイベント（maxScale は -1 の番兵値）は
+  // 「最大震度 不明」を出さず、地域と規模で伝える（Issue #30）
+  if (!(e.foreign && e.maxScale < 0)) {
+    embed.addFields({ name: "最大震度", value: scaleLabel(e.maxScale), inline: true });
+  }
+  if (region !== null) {
+    embed.addFields({ name: "地域", value: region, inline: true });
+  }
   // 📌 未判明の項目は「不明」と書かず、項目ごと出さない（震度速報の
   // 段階ではマグニチュード・深さがまだ無いのが通常の状態のため）
   if (e.magnitude !== null) {
@@ -90,7 +104,7 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
   if (e.depthKm !== null) {
     embed.addFields({ name: "深さ", value: depthLabel(e.depthKm), inline: true });
   }
-  embed.addFields({ name: "津波", value: tsunamiKindLabel(e.tsunamiKind), inline: true });
+  embed.addFields({ name: "津波", value: tsunamiKindLabel(e.tsunamiKind, e.foreign), inline: true });
   const line = prefScaleLine(e);
   if (line) embed.addFields({ name: "各地の最大震度", value: line });
   if (e.foreign && e.tsunamiText) embed.setDescription(e.tsunamiText);

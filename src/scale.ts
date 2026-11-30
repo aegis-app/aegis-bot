@@ -56,7 +56,10 @@ export function magnitudeLabel(magnitude: number | null): string {
 // - term: 短い正規語（地図パネル用）
 // - embed: Embed 用の文
 // 📌 "Unknown" と "Checking" はどちらも未確定を表す語彙で、
-// 正規語は「調査中」（気象庁の用語に合わせる）
+// 正規語は「調査中」（気象庁の用語に合わせる）。ただし国外
+// イベントの "Unknown" は「情報が無い」の意味（津波情報を
+// 含まないデータセット由来）であり、tsunamiKindTerm /
+// tsunamiKindLabel が foreign 指定時に「情報なし」へ振り替える
 export const TSUNAMI_KIND_TEXTS: Readonly<Record<string, { term: string; embed: string }>> = {
   None: { term: "心配なし", embed: "津波の心配はありません" },
   Forecast: { term: "若干の海面変動", embed: "若干の海面変動の可能性があります" },
@@ -68,7 +71,20 @@ export const TSUNAMI_KIND_TEXTS: Readonly<Record<string, { term: string; embed: 
 };
 
 // 📝 津波の見通しの正規語（短い形）。未知の値・未設定は null
-export function tsunamiKindTerm(kind: string | null | undefined): string | null {
+// 📌 国外イベントの "Unknown" は意味が違う: CWA / EMSC のデータ
+// セットには津波情報そのものが含まれず、ハブは「情報が無い」
+// ことを "Unknown" で表す。国内の「調査中」（気象庁が調査中）と
+// 同じ語で出すと状況を誤らせるため、国外では「情報なし」とする
+// （Issue #30）。Embed 側（tsunamiKindLabel）も同じ規則
+export function tsunamiKindTerm(kind: string | null | undefined, foreign = false): string | null {
   if (!kind) return null;
+  if (foreign && kind === "Unknown") return "情報なし";
   return TSUNAMI_KIND_TEXTS[kind]?.term ?? null;
+}
+
+// 📍 震源座標の表示（例: 北緯24.7度・東経121.8度）
+export function coordsLabel(lat: number, lon: number): string {
+  const la = `${lat >= 0 ? "北緯" : "南緯"}${Math.abs(lat).toFixed(1)}度`;
+  const lo = `${lon >= 0 ? "東経" : "西経"}${Math.abs(lon).toFixed(1)}度`;
+  return `${la}・${lo}`;
 }
