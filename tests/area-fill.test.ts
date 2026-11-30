@@ -2,7 +2,7 @@
 // 🧪 区域名の解決テスト（警報系の地図用）
 // ==========================================
 // 📌 一次細分区域名・府県予報区名から EEW 細分区域ポリゴンへの
-// 解決規則を固定する。実イベントでの実測（警報 53 件中 52 件
+// 解決規則を固定する。実イベントでの実測（警報 89 件中 87 件
 // 解決・竜巻 49 件全件解決）は DESIGN.md の判断記録に残す。
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -58,6 +58,23 @@ const REGIONS: RegionPolygons = {
   鹿児島県大隅: { code: 24, pref: "鹿児島県", polygons: square(131, 31) },
   千葉県東部: { code: 25, pref: "千葉県", polygons: square(140.3, 35.5) },
   神奈川県東部: { code: 26, pref: "神奈川県", polygons: square(139.6, 35.4) },
+  鹿児島県種子島: { code: 27, pref: "鹿児島県", polygons: square(130.9, 30.6, 0.4) },
+  鹿児島県屋久島: { code: 28, pref: "鹿児島県", polygons: square(130.5, 30.3, 0.3) },
+  長崎県北部: { code: 29, pref: "長崎県", polygons: square(129.8, 33.2) },
+  長崎県南西部: { code: 30, pref: "長崎県", polygons: square(129.7, 32.7) },
+  長崎県島原半島: { code: 31, pref: "長崎県", polygons: square(130.2, 32.7, 0.4) },
+  長崎県壱岐: { code: 32, pref: "長崎県", polygons: square(129.7, 33.8, 0.3) },
+  長崎県対馬: { code: 33, pref: "長崎県", polygons: square(129.3, 34.2, 0.4) },
+  長崎県五島: { code: 34, pref: "長崎県", polygons: square(128.9, 32.7, 0.4) },
+  広島県北部: { code: 35, pref: "広島県", polygons: square(132.7, 34.8) },
+  広島県南東部: { code: 36, pref: "広島県", polygons: square(133.2, 34.3, 0.6) },
+  広島県南西部: { code: 37, pref: "広島県", polygons: square(132.2, 34.2, 0.6) },
+  兵庫県北部: { code: 38, pref: "兵庫県", polygons: square(134.8, 35.3) },
+  兵庫県南東部: { code: 39, pref: "兵庫県", polygons: square(135.3, 34.6, 0.5) },
+  兵庫県南西部: { code: 40, pref: "兵庫県", polygons: square(134.6, 34.7, 0.5) },
+  兵庫県淡路島: { code: 41, pref: "兵庫県", polygons: square(134.8, 34.2, 0.4) },
+  奈良県: { code: 42, pref: "奈良県", polygons: square(135.8, 34.3, 0.8) },
+  小笠原: { code: 43, pref: "東京都", polygons: square(142.2, 27.1, 0.3) },
 };
 
 test("normalizePrefName: 県/府/都だけを落とし、北海道はそのまま", () => {
@@ -101,14 +118,58 @@ test("matchSubdivisions: 別名表（伊豆諸島・三重県北中部）", () =
   ]);
 });
 
-test("matchSubdivisions: EEW 区域に無い区分（宮城県東部）は空（縮退用）", () => {
+test("matchSubdivisions: EEW 区域に無い区分（宮城県東部・西部）は空（縮退用）", () => {
   assert.deepEqual(matchSubdivisions(REGIONS, "宮城県", "東部"), []);
+  assert.deepEqual(matchSubdivisions(REGIONS, "宮城県", "西部"), []);
+});
+
+test("matchSubdivisions: 「・」複合名は各部を解決して束ねる（実イベントの形）", () => {
+  // 📌 2026-11-30 の実イベント（VPWW53 由来）: areaCode 460030
+  assert.deepEqual(matchSubdivisions(REGIONS, "鹿児島県", "種子島・屋久島地方").sort(), [
+    "鹿児島県屋久島",
+    "鹿児島県種子島",
+  ]);
+  // 📌 2026-11-30 の実イベント: areaCode 420030
+  assert.deepEqual(matchSubdivisions(REGIONS, "長崎県", "壱岐・対馬").sort(), [
+    "長崎県壱岐",
+    "長崎県対馬",
+  ]);
+  // 📌 一部でも引けない複合名は採用しない（部分的な塗りで誤認させない）
+  assert.deepEqual(matchSubdivisions(REGIONS, "鹿児島県", "種子島・存在しない島地方"), []);
+});
+
+test("matchSubdivisions: 一次細分区域の束の対応表（南部・小笠原諸島）", () => {
+  assert.deepEqual(matchSubdivisions(REGIONS, "長崎県", "南部").sort(), [
+    "長崎県南西部",
+    "長崎県島原半島",
+  ]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "広島県", "南部").sort(), [
+    "広島県南東部",
+    "広島県南西部",
+  ]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "兵庫県", "南部").sort(), [
+    "兵庫県南東部",
+    "兵庫県南西部",
+    "兵庫県淡路島",
+  ]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "東京都", "小笠原諸島"), ["小笠原"]);
+  // 📌 束の対応はイベントの都道府県の候補だけに限る（上の各
+  // deepEqual が、他県の区域が混ざらないことの固定も兼ねる）
+});
+
+test("matchSubdivisions: EEW 区域が1つだけの県はその区域が粒度（奈良県）", () => {
+  // 📌 2026-11-30 の実イベント: areaCode 290020（南部）/ 290010（北部）。
+  // 奈良県は EEW 区域が都道府県全体の1区域しか無い
+  assert.deepEqual(matchSubdivisions(REGIONS, "奈良県", "南部"), ["奈良県"]);
+  assert.deepEqual(matchSubdivisions(REGIONS, "奈良県", "北部"), ["奈良県"]);
 });
 
 test("resolveAreaRegions: 都道府県名は全区域、注記は落とす", () => {
   assert.deepEqual(resolveAreaRegions(REGIONS, "石川県").sort(), ["石川県加賀", "石川県能登"]);
   assert.deepEqual(resolveAreaRegions(REGIONS, "鹿児島県（奄美地方除く）").sort(), [
     "鹿児島県大隅",
+    "鹿児島県屋久島",
+    "鹿児島県種子島",
     "鹿児島県薩摩",
   ]);
 });
