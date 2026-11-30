@@ -213,16 +213,19 @@ test("typhoonPanelItems: ヒーロー・中心気圧・最大風速・中心位�
   assert.equal(pressure?.values[0], "985 hPa");
 });
 
-test("typhoonFrameFor: 台風と画角の四隅がすべて余白内に収まる枠を選ぶ", () => {
-  // 📌 選ばれた枠では、吸着なしビューで台風と四隅が余白内に収まる
+test("typhoonFrameFor: 枠は台風位置が中心で、台風はビューのほぼ中央に出る", () => {
+  // 📌 深い南（北緯12度）から日本近傍（北緯30度）まで、枠の
+  // 中心は台風位置そのもので、四隅と台風が余白内に収まり、
+  // 台風の投影位置はビューの中央付近になる（旧仕様の日本寄せ
+  // 適応枠では南の台風ほど下端へ寄っていた）
   for (const coord of [
-    { lat: 20.5, lon: 130.0 },
-    { lat: 25.0, lon: 128.0 },
-    { lat: 30.0, lon: 135.0 },
-    { lat: 15.0, lon: 132.0 },
     { lat: 12.0, lon: 140.0 },
+    { lat: 20.5, lon: 130.0 },
+    { lat: 30.0, lon: 135.0 },
   ]) {
     const frame = typhoonFrameFor(coord);
+    assert.ok(Math.abs((frame.latMin + frame.latMax) / 2 - coord.lat) < 1e-9, `frame lat centre: ${JSON.stringify(coord)}`);
+    assert.ok(Math.abs((frame.lonMin + frame.lonMax) / 2 - coord.lon) < 1e-9, `frame lon centre: ${JSON.stringify(coord)}`);
     const coords = [coord, ...typhoonFrameAnchors(frame)];
     const view = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, true);
     for (const c of coords) {
@@ -230,10 +233,10 @@ test("typhoonFrameFor: 台風と画角の四隅がすべて余白内に収まる
       assert.ok(p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN, `x out of frame: ${JSON.stringify(coord)}`);
       assert.ok(p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN, `y out of frame: ${JSON.stringify(coord)}`);
     }
+    const centre = projectInView(view, coord.lat, coord.lon);
+    assert.ok(Math.abs(centre.x - MAP_W / 2) <= 16, `marker x off centre: ${centre.x}`);
+    assert.ok(Math.abs(centre.y - MAP_H / 2) <= 16, `marker y off centre: ${centre.y}`);
   }
-  // 📌 南の台風ほど北端は下がる（北緯20.5度では 42 のまま収まる）
-  assert.equal(typhoonFrameFor({ lat: 20.5, lon: 130.0 }).latMax, 42);
-  assert.ok(typhoonFrameFor({ lat: 12.0, lon: 140.0 }).latMax < 42);
 });
 
 test("buildTyphoonMapPng: 座標があれば PNG、無ければ null", async () => {
