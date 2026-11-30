@@ -74,6 +74,14 @@ const GRADE_PANEL_COLORS: Record<string, string> = {
   Unknown: "#64b5f6",
 };
 
+// 📰 地図の見出し（純粋関数）。区分名が「津波情報」そのもの
+// （Unknown 等）のときは括弧書きを付けない（「津波情報
+// （津波情報）」と重なるため。Embed の見出しと同じ表記）
+export function tsunamiMapTitle(grade: string): string {
+  const label = tsunamiGradeLabel(grade);
+  return label === "津波情報" ? "津波情報" : `津波情報（${label}）`;
+}
+
 // 📋 津波レポートのパネル項目
 export function tsunamiPanelItems(
   t: TsunamiEvent,
@@ -184,7 +192,7 @@ export async function buildTsunamiMapPng(
   }
 
   return assembleReportMap({
-    titleMain: `津波情報（${tsunamiGradeLabel(t.grade)}）`,
+    titleMain: tsunamiMapTitle(t.grade),
     titleSub: "Tsunami Information",
     issueTime: t.time,
     points: points.map((p) => ({
