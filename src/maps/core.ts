@@ -13,6 +13,9 @@
 // 📍 遠方地域（南西諸島・小笠原）は、対象が本土と混在する場合に
 // だけ左下へ差し込み図（インセット）を分離する。全て遠方なら分離
 // しない。
+// 📍 それでもメイン図に収まらない点（震源が極端に遠い国外地震で
+// 国内の観測点が画面外へ落ちる等）は、黙って落とさず「離れた
+// 地域」の差し込み図へ移す（Issue #29）。差し込み図は最大2段。
 // ⚠️ マーカーの重なり回避は「描画位置」だけをずらすもので、
 // 座標データそのものは一切変更しない（座標の改変は誤情報になる）。
 
@@ -38,6 +41,10 @@ export const INSET_MARGIN = 12;
 export const INSET_SNAP = 128;
 export const INSET_LABEL = "沖縄・奄美地方";
 export const INSET_LABEL_OGASAWARA = "小笠原・伊豆諸島";
+// 📍 メイン図に収まらなかった点を移す差し込み図のラベルと、
+// 差し込み図の最大段数（左下に積めるのは2段まで）
+export const INSET_LABEL_OVERFLOW = "離れた地域";
+export const MAX_INSETS = 2;
 
 export const TILE_SIZE = 256;
 const TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/pale";
@@ -159,6 +166,15 @@ const MIN_LON_SPAN = 1.0;
  * 📌 全点がスナップ後のビューポート内にマージンつきで収まる最大
  * ズームと原点を返す（旧 Bot の computeMapView と同じ規則。
  * スナップ後の実ビューポートで収容を検証し、全点の描画を保証する）。
+ * 📌 最小ズームでも収まらない場合は、切り捨て（floor）以外の
+ * スナップ位置（ceil との組み合わせ）も試す。中心寄せした原点を
+ * floor でスナップすると最大でタイル1枚分ずれて、収まるはずの
+ * 点が画面外へ押し出されることがあるため（Issue #29: 2026-11-28
+ * カムチャツカ M6.8 で国内2点が y=744/764 へ落ちた）。従来の規則
+ * で収まるビューは従来と同一のものを返す（候補の先頭が従来の
+ * floor スナップで、最小ズーム以外では従来どおり floor のみ）。
+ * それでも収まらない場合は従来どおり最小ズームのビューを返し、
+ * 収まらなかった点の扱いは呼び出し側（planMainView）が担う。
  */
 export function computeMapView(
   coords: { lat: number; lon: number }[],
@@ -191,16 +207,33 @@ export function computeMapView(
     lonMin = c - minLonSpan / 2;
     lonMax = c + minLonSpan / 2;
   }
-  const makeView = (zoom: number): MapView => {
+  const centredOrigin = (zoom: number): { left: number; top: number } => {
     const cx = (lonToWorldX(lonMin, zoom) + lonToWorldX(lonMax, zoom)) / 2;
     const cy = (latToWorldY(latMin, zoom) + latToWorldY(latMax, zoom)) / 2;
-    let left = cx - vpW / 2;
-    let top = cy - vpH / 2;
-    if (!allowFreeOrigin && snap > 0) {
-      left = Math.floor(left / snap) * snap;
-      top = Math.floor(top / snap) * snap;
+    return { left: cx - vpW / 2, top: cy - vpH / 2 };
+  };
+  const makeView = (zoom: number): MapView => {
+    const { left, top } = centredOrigin(zoom);
+    if (allowFreeOrigin || snap <= 0) return { zoom, left, top };
+    return { zoom, left: Math.floor(left / snap) * snap, top: Math.floor(top / snap) * snap };
+  };
+  // 📌 最小ズームでのみ試す追加のスナップ候補。中心寄せ原点の
+  // floor / ceil の組み合わせ（先頭は従来の floor/floor）。
+  // 収容可能なタイル整列原点が存在すれば、そのうち中心に最も
+  // 近いものは必ずこの4候補のどれかになる
+  const snapCandidates = (zoom: number): MapView[] => {
+    const first = makeView(zoom);
+    if (allowFreeOrigin || snap <= 0) return [first];
+    const { left, top } = centredOrigin(zoom);
+    const xs = [Math.floor(left / snap) * snap, Math.ceil(left / snap) * snap];
+    const ys = [Math.floor(top / snap) * snap, Math.ceil(top / snap) * snap];
+    const views: MapView[] = [];
+    for (const y of ys) {
+      for (const x of xs) {
+        if (!views.some((v) => v.left === x && v.top === y)) views.push({ zoom, left: x, top: y });
+      }
     }
-    return { zoom, left, top };
+    return views;
   };
   const fits = (view: MapView): boolean =>
     pts.every((c) => {
@@ -209,8 +242,10 @@ export function computeMapView(
       return x >= VIEW_MARGIN && y >= VIEW_MARGIN && x <= vpW - VIEW_MARGIN && y <= vpH - VIEW_MARGIN;
     });
   for (let z = maxZoom; z >= MIN_ZOOM; z--) {
-    const view = makeView(z);
-    if (fits(view)) return view;
+    const candidates = z === MIN_ZOOM ? snapCandidates(z) : [makeView(z)];
+    for (const view of candidates) {
+      if (fits(view)) return view;
+    }
   }
   return makeView(MIN_ZOOM);
 }
@@ -221,6 +256,54 @@ export function projectInView(view: MapView, lat: number, lon: number): { x: num
     x: lonToWorldX(lon, view.zoom) - view.left,
     y: latToWorldY(lat, view.zoom) - view.top,
   };
+}
+
+export interface MainViewPlan<T> {
+  // 🗾 メイン図のビュー（kept と震源がマージン内に収まる）
+  view: MapView;
+  // 📍 メイン図に残す点
+  kept: T[];
+  // 📍 メイン図に収まらず差し込み図へ移す点
+  overflow: T[];
+}
+
+/**
+ * 📌 メイン図のビューと点の振り分けを計画する（純粋関数）。
+ * computeMapView が全点＋震源を収めるビューを見つけられれば
+ * overflow は空。見つからない場合は、ビュー中心から最も遠くへ
+ * はみ出す点から順に overflow へ移し、残り（kept＋震源）が
+ * 収まるまで繰り返す。震源は常に対象外で、メイン図に残る
+ * （Issue #29: 点を黙って落とさないための振り分け）。
+ */
+export function planMainView<T extends { lat: number; lon: number }>(
+  points: T[],
+  hypo: { lat: number; lon: number } | null,
+  vpW: number = MAP_W,
+  vpH: number = MAP_H,
+  snap: number = TILE_SIZE,
+): MainViewPlan<T> {
+  let kept = [...points];
+  const overflow: T[] = [];
+  for (;;) {
+    const coords = hypo ? [...kept, hypo] : kept;
+    const view = computeMapView(coords, vpW, vpH, snap);
+    let worst: T | null = null;
+    let worstOver = 0;
+    for (const p of kept) {
+      const { x, y } = projectInView(view, p.lat, p.lon);
+      const over = Math.hypot(
+        Math.max(VIEW_MARGIN - x, x - (vpW - VIEW_MARGIN), 0),
+        Math.max(VIEW_MARGIN - y, y - (vpH - VIEW_MARGIN), 0),
+      );
+      if (over > worstOver) {
+        worstOver = over;
+        worst = p;
+      }
+    }
+    if (!worst) return { view, kept, overflow };
+    kept = kept.filter((p) => p !== worst);
+    overflow.push(worst);
+  }
 }
 
 // ------------------------------------------
@@ -252,6 +335,90 @@ export function splitRemotePoints<T extends { lat: number; lon: number }>(
     else main.push(p);
   }
   return { main, southwest, ogasawara };
+}
+
+export interface ReportRegionPlanOptions {
+  // 📝 南西諸島インセットのラベル上書き（任意）
+  southwestLabel?: string;
+  // 📝 収まらなかった点のインセットのラベル上書き（任意）
+  overflowLabel?: string;
+}
+
+/**
+ * 🗾 レポート形式マップの地域構成を計画する（純粋関数）。
+ * 先頭がメイン図、以降が左下へ積む差し込み図（遠方地域→
+ * メイン図に収まらなかった点の順）。差し込み図は最大 MAX_INSETS
+ * 段で、枠が無い場合の overflow はメイン図に残す（従来動作）。
+ * 震源は必ずメイン図に置く。
+ */
+export function planReportRegions(
+  points: MapPoint[],
+  hypo: { lat: number; lon: number } | null,
+  opts: ReportRegionPlanOptions = {},
+): MapRegion[] {
+  const allCoords: { lat: number; lon: number }[] = [...points];
+  if (hypo) allCoords.push(hypo);
+  const split = splitRemotePoints(allCoords);
+  const hasRemote = (split.southwest.length > 0 || split.ogasawara.length > 0) && split.main.length > 0;
+  const pointsOf = (list: { lat: number; lon: number }[]): MapPoint[] =>
+    points.filter((p) => list.some((c) => c.lat === p.lat && c.lon === p.lon));
+  const hypoIn = (list: { lat: number; lon: number }[]): { lat: number; lon: number } | null =>
+    hypo && list.some((c) => c.lat === hypo.lat && c.lon === hypo.lon) ? hypo : null;
+
+  const insets: { points: MapPoint[]; hypo: { lat: number; lon: number } | null; label: string }[] = [];
+  let mainPoints = points;
+  let mainHypo = hypo;
+  if (hasRemote) {
+    mainPoints = pointsOf(split.main);
+    mainHypo = hypoIn(split.main);
+    if (split.southwest.length > 0) {
+      insets.push({
+        points: pointsOf(split.southwest),
+        hypo: hypoIn(split.southwest),
+        label: opts.southwestLabel ?? INSET_LABEL,
+      });
+    }
+    if (split.ogasawara.length > 0) {
+      insets.push({
+        points: pointsOf(split.ogasawara),
+        hypo: hypoIn(split.ogasawara),
+        label: INSET_LABEL_OGASAWARA,
+      });
+    }
+  }
+
+  // 📍 メイン図に収まらない点は、差し込み図の枠が残っていれば
+  // 「離れた地域」として分離する（Issue #29）
+  const plan = planMainView(mainPoints, mainHypo, MAP_W, MAP_H);
+  let mainView: MapView;
+  if (plan.overflow.length > 0 && insets.length < MAX_INSETS) {
+    mainView = plan.view;
+    mainPoints = plan.kept;
+    insets.push({ points: plan.overflow, hypo: null, label: opts.overflowLabel ?? INSET_LABEL_OVERFLOW });
+  } else {
+    const coords = mainHypo ? [...mainPoints, mainHypo] : mainPoints;
+    mainView = computeMapView(coords, MAP_W, MAP_H);
+  }
+
+  const regions: MapRegion[] = [
+    { x: MAP_X, y: MAP_Y, w: MAP_W, h: MAP_H, view: mainView, points: mainPoints, hypo: mainHypo },
+  ];
+  let insetY = MAP_H - INSET_MARGIN - INSET_H;
+  for (const inset of insets) {
+    const coords = inset.hypo ? [...inset.points, inset.hypo] : inset.points;
+    regions.push({
+      x: INSET_MARGIN,
+      y: insetY,
+      w: INSET_W,
+      h: INSET_H,
+      view: computeMapView(coords, INSET_W, INSET_H, INSET_SNAP),
+      label: inset.label,
+      points: inset.points,
+      hypo: inset.hypo,
+    });
+    insetY -= INSET_H + INSET_MARGIN;
+  }
+  return regions;
 }
 
 // ------------------------------------------
@@ -809,7 +976,7 @@ export function panelYsFor(items: ReportPanelItem[], ctx: SKRSContext2D = measur
 // ------------------------------------------
 // 🗾 地域ごとの描画
 // ------------------------------------------
-interface MapRegion {
+export interface MapRegion {
   x: number;
   y: number;
   w: number;
@@ -1086,6 +1253,8 @@ export interface AssembleReportMapOptions {
   legend?: string;
   // 📍 南西諸島インセットのラベル上書き（任意）
   southwestLabel?: string;
+  // 📍 メイン図に収まらなかった点のインセットのラベル上書き（任意）
+  overflowLabel?: string;
   // 🗾 下地の上に重ねる描画の工場（任意。地域ごとに呼ばれる）
   underlayFor?: () => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
   // 🗺️ 細分区域の塗り（任意。実際に塗れた場合だけクレジットへ
@@ -1101,63 +1270,11 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.fillStyle = FALLBACK_BG;
   ctx.fillRect(0, 0, W, H);
 
-  const allCoords: { lat: number; lon: number }[] = [...opts.points];
-  if (opts.hypo) allCoords.push(opts.hypo);
-  const split = splitRemotePoints(allCoords);
-  const hasRemote = (split.southwest.length > 0 || split.ogasawara.length > 0) && split.main.length > 0;
-
-  const regions: MapRegion[] = [];
-  if (!hasRemote) {
-    regions.push({
-      x: MAP_X,
-      y: MAP_Y,
-      w: MAP_W,
-      h: MAP_H,
-      view: computeMapView(allCoords, MAP_W, MAP_H),
-      points: opts.points,
-      hypo: opts.hypo,
-    });
-  } else {
-    const pointsOf = (list: { lat: number; lon: number }[]): MapPoint[] =>
-      opts.points.filter((p) => list.some((c) => c.lat === p.lat && c.lon === p.lon));
-    const hypoIn = (list: { lat: number; lon: number }[]): { lat: number; lon: number } | null =>
-      opts.hypo && list.some((c) => c.lat === opts.hypo!.lat && c.lon === opts.hypo!.lon) ? opts.hypo : null;
-    regions.push({
-      x: MAP_X,
-      y: MAP_Y,
-      w: MAP_W,
-      h: MAP_H,
-      view: computeMapView(split.main, MAP_W, MAP_H),
-      points: pointsOf(split.main),
-      hypo: hypoIn(split.main),
-    });
-    let insetY = MAP_H - INSET_MARGIN - INSET_H;
-    if (split.southwest.length > 0) {
-      regions.push({
-        x: INSET_MARGIN,
-        y: insetY,
-        w: INSET_W,
-        h: INSET_H,
-        view: computeMapView(split.southwest, INSET_W, INSET_H, INSET_SNAP),
-        label: opts.southwestLabel ?? INSET_LABEL,
-        points: pointsOf(split.southwest),
-        hypo: hypoIn(split.southwest),
-      });
-      insetY -= INSET_H + INSET_MARGIN;
-    }
-    if (split.ogasawara.length > 0) {
-      regions.push({
-        x: INSET_MARGIN,
-        y: insetY,
-        w: INSET_W,
-        h: INSET_H,
-        view: computeMapView(split.ogasawara, INSET_W, INSET_H, INSET_SNAP),
-        label: INSET_LABEL_OGASAWARA,
-        points: pointsOf(split.ogasawara),
-        hypo: hypoIn(split.ogasawara),
-      });
-    }
-  }
+  // 🗾 地域構成（メイン図＋差し込み図）の計画は純粋関数へ切り出した
+  const regions = planReportRegions(opts.points, opts.hypo, {
+    southwestLabel: opts.southwestLabel,
+    overflowLabel: opts.overflowLabel,
+  });
 
   const underlay = opts.underlayFor?.();
   let filledRegions = 0;
@@ -1213,9 +1330,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   // 📝 凡例（地図左下）とクレジット（地図右下）
   // 📐 差し込み図がある場合、凡例は差し込み図の上へ逃がす
-  const insetCount = hasRemote
-    ? (split.southwest.length > 0 ? 1 : 0) + (split.ogasawara.length > 0 ? 1 : 0)
-    : 0;
+  const insetCount = regions.length - 1;
   if (opts.legend) {
     ctx.font = `14px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(opts.legend).width) + 16;
