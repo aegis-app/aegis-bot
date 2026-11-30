@@ -6,6 +6,14 @@
 // マーカーを最大警戒レベルの色で置く。色は Embed
 // （evacuationColor）と完全に揃える: L3 赤 / L4 紫 / L5 黒 /
 // レベル不明はオレンジ / 解除は灰色。
+// 🗺️ 市区町村ポリゴン（A2S /v1/master/municipality-polygons、
+// 国土数値情報 N03-2024 由来）が引ける場合は、その境界も同じ
+// 色で塗り、画角も塗りの範囲へ寄せる。旧仕様は「ポリゴンが
+// マスターに無いため代表点マーカーで示す（分かったふりをし
+// ない）」だったが、実ポリゴンが用意できたことで誠実さの条
+// 件を満たしたため塗りへ置き換える。引けない市区町村は従来
+// どおりマーカーのみ。地区（districts）単位の形状データは
+// どこにも無いため、地区の描画は引き続き行わない。
 // 📐 画角は当初、都道府県全体へ寄せていたが、対象が小さく
 // 見えるため市区町村へ寄せる形へ改めた（判断記録: 全種別の
 // 画像生成の見直しの判断反映）。都道府県・全国との位置関係は
@@ -26,6 +34,12 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
+import { fillSpecForRegions } from "./area-fill.js";
+import {
+  MUNICIPALITY_POLYGON_CREDIT_SUFFIX,
+  resolveMunicipalityFill,
+  type MunicipalityPolygonsMaster,
+} from "./municipality-polygons.js";
 import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
 import { colorHex } from "./river-map.js";
 
@@ -118,11 +132,13 @@ export function evacuationPanelItems(e: EvacuationEvent): ReportPanelItem[] {
 
 /**
  * 🏠 避難情報レポート形式マップの PNG を生成する。
- * 市区町村を特定できなければ null。
+ * 市区町村を特定できなければ null。市区町村ポリゴンが引ければ
+ * 境界を警戒レベルの色で塗り、引けなければ代表点マーカーのみ。
  */
 export async function buildEvacuationMapPng(
   e: EvacuationEvent,
   master: MunicipalitiesMaster["municipalities"] | null,
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   const entry = resolveMunicipality(master, {
@@ -132,6 +148,7 @@ export async function buildEvacuationMapPng(
     cityName: e.cityName,
   });
   if (!entry) return null;
+  const color = colorHex(evacuationColor(e));
   const points: MapPoint[] = [
     {
       name: entry.name,
@@ -139,11 +156,18 @@ export async function buildEvacuationMapPng(
       lon: entry.lon,
       rank: 100,
       radius: 12,
-      color: colorHex(evacuationColor(e)),
+      color,
       markerLabel: "",
       darkLabel: false,
     },
   ];
+  // 🗺️ 市区町村ポリゴンが引ければ境界を塗り、画角も塗りの
+  // 範囲へ寄せる（引けなければ従来どおり市区町村へ寄せた画角
+  // ＋代表点マーカー）
+  const fill = resolveMunicipalityFill(polygons, entry);
+  const regionFill = fill
+    ? fillSpecForRegions(fill.regions, [fill.key], color, MUNICIPALITY_POLYGON_CREDIT_SUFFIX)
+    : null;
   const items = evacuationPanelItems(e);
   return assembleReportMap({
     titleMain: e.status === "lifted" ? "避難情報（解除）" : "避難情報",
@@ -151,10 +175,12 @@ export async function buildEvacuationMapPng(
     issueTime: e.announcedAt ?? e.time ?? "",
     points,
     hypo: null,
+    viewCoords: fill?.anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: evacuationMapCredit(e),
     labelMode: "plan",
+    regionFill,
     now: opts.now,
   });
 }

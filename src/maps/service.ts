@@ -39,6 +39,7 @@ import { buildFloodMapPng, type RiversMaster } from "./flood-map.js";
 import { buildHeatMapPng, type AmedasMaster } from "./heat-map.js";
 import { buildLinearRainMapPng } from "./linear-rain-map.js";
 import type { MunicipalitiesMaster } from "./municipalities.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import { buildQuakeMapPng, type StationCoordIndex } from "./quake-map.js";
 import { buildRecordRainMapPng } from "./record-rain-map.js";
 import type { EewPolygonsMaster, RegionPolygons } from "./region-fill.js";
@@ -118,6 +119,22 @@ export class MapService implements MapProvider {
       }
     }
     return Object.keys(valid).length > 0 ? { areas: valid } : null;
+  }
+
+  // 🏙️ 市区町村ポリゴン（municipality-polygons）を用意する。形が
+  // 不正な市区町村は落とし、使えるものが無ければ null（土砂・
+  // 避難の地図は代表点マーカーへ縮退する）
+  private async municipalityPolygons(): Promise<MunicipalityPolygonsMaster["municipalities"] | null> {
+    const data = (await this.masterCache.get("municipality-polygons")) as MunicipalityPolygonsMaster | null;
+    const municipalities = data?.municipalities;
+    if (!municipalities || typeof municipalities !== "object") return null;
+    const valid: MunicipalityPolygonsMaster["municipalities"] = {};
+    for (const [code, entry] of Object.entries(municipalities)) {
+      if (entry && Array.isArray(entry.polygons) && entry.polygons.length > 0) {
+        valid[code] = entry;
+      }
+    }
+    return Object.keys(valid).length > 0 ? valid : null;
   }
 
   async generate(event: NotifiableEvent): Promise<OutgoingAttachment | null> {
@@ -210,12 +227,20 @@ export class MapService implements MapProvider {
       }
       if (event.kind === "sediment") {
         const data = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
-        const png = await buildSedimentMapPng(event as SedimentEvent, data?.municipalities ?? null);
+        const png = await buildSedimentMapPng(
+          event as SedimentEvent,
+          data?.municipalities ?? null,
+          await this.municipalityPolygons(),
+        );
         return png ? { name: "sediment-map.png", data: png } : null;
       }
       if (event.kind === "evacuation") {
         const data = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
-        const png = await buildEvacuationMapPng(event as EvacuationEvent, data?.municipalities ?? null);
+        const png = await buildEvacuationMapPng(
+          event as EvacuationEvent,
+          data?.municipalities ?? null,
+          await this.municipalityPolygons(),
+        );
         return png ? { name: "evacuation-map.png", data: png } : null;
       }
       return null;
