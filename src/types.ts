@@ -226,6 +226,36 @@ export interface WarningEvent extends A2sEventBase {
 // ------------------------------------------
 // 🌀 台風
 // ------------------------------------------
+// 💨 風域の片側 (方向) ごとの半径 (ハブが台風ごとの詳細 JSON から
+// 運ぶ。area は発表表記のまま)
+export interface TyphoonWindArea {
+  // 🧭 対象方位の表記 (原文)
+  area: string;
+  // 📏 半径 (km)
+  rangeKm: number;
+}
+
+// 🌀 台風の実況・予報点1件 (ハブの詳細取り込みがある場合のみ)
+export interface TyphoonForecastPoint {
+  // 🕐 対象時刻 (ISO 8601、JST 表記)
+  validTime: string;
+  // 🕐 実況からの経過時間 (時間)。実況は 0
+  advancedHours: number;
+  // 📍 中心位置 (10進数)
+  lat: number;
+  lon: number;
+  // ⭕ 予報円の半径 (km)。実況には無いため null
+  circleRadiusKm: number | null;
+  // 🌀 中心気圧 (hPa)。取れなければ null
+  pressureHpa: number | null;
+  // 💨 最大風速 (m/s)。取れなければ null
+  maxWindMs: number | null;
+  // 💨 暴風域 (実況) / 暴風警戒域 (予報) の方位別半径
+  stormWarning: TyphoonWindArea[];
+  // 💨 強風域の方位別半径 (実況のみ)
+  galeWarning: TyphoonWindArea[];
+}
+
 export interface TyphoonEvent extends A2sEventBase {
   // 📌 イベント種別（A2S の kind）
   kind: "typhoon";
@@ -250,6 +280,9 @@ export interface TyphoonEvent extends A2sEventBase {
   pressureHpa?: number | null;
   // 💨 最大風速（m/s）。取れなければ null
   maxWindMs?: number | null;
+  // 🌀 実況+予報点列（台風ごとの詳細 JSON 由来）。詳細を取り込んで
+  // いないハブや旧保持イベントでは欠ける場合がある。地図生成用
+  forecast?: TyphoonForecastPoint[] | null;
 }
 
 // ------------------------------------------
@@ -562,6 +595,14 @@ export interface DamEvent extends A2sEventBase {
 // ------------------------------------------
 // 🌡️ 熱中症警戒アラート
 // ------------------------------------------
+// 🌡️ 地点別の日最高 WBGT (ハブが環境省 CSV から全件運ぶ)
+export interface HeatStation {
+  // 📍 地点名 (CSV 原表記)
+  name: string;
+  // 🌡️ 日最高 WBGT
+  wbgt: number;
+}
+
 export interface HeatEvent extends A2sEventBase {
   // 📌 イベント種別（A2S の kind）
   kind: "heat";
@@ -583,6 +624,9 @@ export interface HeatEvent extends A2sEventBase {
   maxWbgt: number | null;
   // 🌡️ 日最高 WBGT を記録した地点名。無ければ null
   maxWbgtStation: string | null;
+  // 🌡️ 地点別の日最高 WBGT の全件。旧保持イベントでは欠ける
+  // 場合がある。地図生成用
+  stations?: HeatStation[];
   // 🕐 発表日時（ISO 8601 原表記）
   reportDatetime: string;
   // 🕐 代表時刻（JST 表記）

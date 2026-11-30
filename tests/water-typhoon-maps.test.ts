@@ -30,12 +30,19 @@ import {
 import { buildSedimentMapPng, sedimentPanelItems } from "../src/maps/sediment-map.js";
 import {
   buildTyphoonMapPng,
+  circlePolygon,
+  destinationPoint,
+  haversineKm,
+  maxWindRangeKm,
   typhoonCoord,
   typhoonFrameAnchors,
   typhoonFrameFor,
   typhoonHeroLabel,
+  typhoonOverviewLines,
   typhoonPanelItems,
   typhoonPositionText,
+  typhoonTrackAnchors,
+  typhoonTrackPoints,
 } from "../src/maps/typhoon-map.js";
 import { computeMapView, MAP_H, MAP_W, projectInView, TILE_SIZE, VIEW_MARGIN } from "../src/maps/core.js";
 import type {
@@ -244,6 +251,162 @@ test("buildTyphoonMapPng: 座標があれば PNG、無ければ null", async () 
   assert.ok(png);
   assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
   assert.equal(await buildTyphoonMapPng(typhoonEvent({ lat: null, lon: null })), null);
+});
+
+// 📌 ハブが台風ごとの詳細 JSON（TC2632 / 台風第26号 Surigae、
+// 2026-09-26 実況+予報）から変換した予報点列の形
+function typhoonForecastEvent(patch: Partial<TyphoonEvent> = {}): TyphoonEvent {
+  return typhoonEvent({
+    lat: 23.2,
+    lon: 126.9,
+    forecast: [
+      {
+        validTime: "2026-09-26T18:00:00+09:00",
+        advancedHours: 0,
+        lat: 23.2,
+        lon: 126.9,
+        circleRadiusKm: null,
+        pressureHpa: 990,
+        maxWindMs: 30,
+        stormWarning: [{ area: "全域", rangeKm: 55 }],
+        galeWarning: [
+          { area: "南西", rangeKm: 280 },
+          { area: "北東", rangeKm: 220 },
+        ],
+      },
+      {
+        validTime: "2026-09-27T06:00:00+09:00",
+        advancedHours: 12,
+        lat: 24.0,
+        lon: 127.3,
+        circleRadiusKm: 65,
+        pressureHpa: 985,
+        maxWindMs: 30,
+        stormWarning: [{ area: "全域", rangeKm: 120 }],
+        galeWarning: [],
+      },
+      {
+        validTime: "2026-09-27T18:00:00+09:00",
+        advancedHours: 24,
+        lat: 25.1,
+        lon: 128.2,
+        circleRadiusKm: 95,
+        pressureHpa: 975,
+        maxWindMs: 35,
+        stormWarning: [{ area: "全域", rangeKm: 165 }],
+        galeWarning: [],
+      },
+    ],
+    ...patch,
+  });
+}
+
+test("typhoonTrackPoints: 予報点列を時刻順に整え、風域は最大半径へ畳む", () => {
+  const points = typhoonTrackPoints(typhoonForecastEvent());
+  assert.equal(points.length, 3);
+  // 📍 実況: 予報円なし、暴風 55km、強風は方位別の最大 280km
+  assert.equal(points[0].advancedHours, 0);
+  assert.equal(points[0].circleRadiusKm, null);
+  assert.equal(points[0].stormRadiusKm, 55);
+  assert.equal(points[0].galeRadiusKm, 280);
+  // ⭕ 予報: 予報円と暴風警戒域。強風域の発表は無いため null
+  assert.equal(points[1].circleRadiusKm, 65);
+  assert.equal(points[1].stormRadiusKm, 120);
+  assert.equal(points[1].galeRadiusKm, null);
+  assert.equal(points[2].stormRadiusKm, 165);
+  // 📌 詳細が無いイベント・壊れた点は対象外
+  assert.deepEqual(typhoonTrackPoints(typhoonEvent()), []);
+  const shuffled = typhoonForecastEvent();
+  shuffled.forecast = [shuffled.forecast![2], shuffled.forecast![0], shuffled.forecast![1]];
+  assert.deepEqual(
+    typhoonTrackPoints(shuffled).map((p) => p.advancedHours),
+    [0, 12, 24],
+  );
+});
+
+test("maxWindRangeKm: 最大半径を取り、無効な要素は無視する", () => {
+  assert.equal(maxWindRangeKm(null), null);
+  assert.equal(maxWindRangeKm([]), null);
+  assert.equal(maxWindRangeKm([{ area: "全域", rangeKm: 0 }]), null);
+  assert.equal(
+    maxWindRangeKm([
+      { area: "南西", rangeKm: 280 },
+      { area: "北東", rangeKm: 220 },
+    ]),
+    280,
+  );
+});
+
+test("destinationPoint / circlePolygon: 半径 km が測地距離と一致する", () => {
+  const centre = { lat: 23.2, lon: 126.9 };
+  // 📍 真北へ 65km: 緯度は (65 / 6371) rad 分だけ増え、経度は不変
+  const north = destinationPoint(centre, 0, 65);
+  assert.ok(Math.abs(north.lat - (23.2 + (65 / 6371) * (180 / Math.PI))) < 0.001);
+  assert.ok(Math.abs(north.lon - 126.9) < 0.001);
+  assert.ok(Math.abs(haversineKm(centre, north) - 65) < 0.05);
+  // ⭕ 円の全頂点が中心から半径ちょうどの測地距離にある
+  const ring = circlePolygon(centre, 65);
+  assert.equal(ring.length, 72);
+  for (const p of ring) {
+    assert.ok(Math.abs(haversineKm(centre, p) - 65) < 0.65, `vertex off radius: ${JSON.stringify(p)}`);
+  }
+  // 📐 半径 460km の円の北端は、球面モデルでは緯度 +(460 / 6371) rad
+  const big = circlePolygon({ lat: 31.9, lon: 138.5 }, 460);
+  const maxLat = Math.max(...big.map((p) => p.lat));
+  assert.ok(
+    Math.abs(maxLat - (31.9 + (460 / 6371) * (180 / Math.PI))) < 0.001,
+    `north extent: ${maxLat}`,
+  );
+});
+
+test("typhoonTrackAnchors: 画角が進路と円の範囲を覆う", () => {
+  const points = typhoonTrackPoints(typhoonForecastEvent());
+  const anchors = typhoonTrackAnchors(points);
+  const maxLat = Math.max(...anchors.map((a) => a.lat));
+  const maxLon = Math.max(...anchors.map((a) => a.lon));
+  // 📐 24時間後点 (25.1, 128.2) の暴風警戒域 165km 分が北と東に広がる
+  assert.ok(maxLat >= 25.1 + 165 / 110.574 - 0.01, `maxLat: ${maxLat}`);
+  assert.ok(maxLon >= 128.2 + 1.5, `maxLon: ${maxLon}`);
+  // 📐 実況点の強風域 280km が南西へも広がる
+  const minLat = Math.min(...anchors.map((a) => a.lat));
+  assert.ok(minLat <= 23.2 - 280 / 110.574 + 0.01, `minLat: ${minLat}`);
+  // 🗺️ 選ばれたビューでは全アンカーが余白内に収まり、円の頂点も画面内に出る
+  const coord = { lat: 23.2, lon: 126.9 };
+  const coords = [...anchors, coord];
+  const view = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, true);
+  for (const c of coords) {
+    const p = projectInView(view, c.lat, c.lon);
+    assert.ok(p.x >= VIEW_MARGIN && p.x <= MAP_W - VIEW_MARGIN, `anchor x out: ${p.x}`);
+    assert.ok(p.y >= VIEW_MARGIN && p.y <= MAP_H - VIEW_MARGIN, `anchor y out: ${p.y}`);
+  }
+  for (const tp of points) {
+    const r = Math.max(tp.circleRadiusKm ?? 0, tp.stormRadiusKm ?? 0, tp.galeRadiusKm ?? 0);
+    if (r <= 0) continue;
+    for (const v of circlePolygon(tp, r)) {
+      const p = projectInView(view, v.lat, v.lon);
+      assert.ok(p.x >= 0 && p.x <= MAP_W && p.y >= 0 && p.y <= MAP_H, `circle vertex off canvas: ${p.x},${p.y}`);
+    }
+  }
+});
+
+test("typhoonOverviewLines: 進路線だけを概観図へ渡す", () => {
+  const points = typhoonTrackPoints(typhoonForecastEvent());
+  const spec = typhoonOverviewLines(points);
+  assert.ok(spec);
+  assert.equal(spec.lines.length, 1);
+  assert.equal(spec.lines[0].length, 3);
+  assert.equal(typhoonOverviewLines(points.slice(0, 1)), null);
+  assert.equal(typhoonOverviewLines([]), null);
+});
+
+test("buildTyphoonMapPng: 予報点列があれば進路付き PNG、中心は実況点でも代替できる", async () => {
+  const png = await buildTyphoonMapPng(typhoonForecastEvent());
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  // 📍 イベント座標が無くても実況点があれば描ける
+  const fallback = await buildTyphoonMapPng(typhoonForecastEvent({ lat: null, lon: null }));
+  assert.ok(fallback);
+  assert.deepEqual(pngSize(fallback), { w: 1280, h: 720 });
 });
 
 // ------------------------------------------

@@ -20,7 +20,11 @@ import {
   amedasDecimal,
   buildHeatMapPng,
   heatPanelItems,
+  heatStationPoints,
   resolveAmedasStation,
+  resolveHeatStations,
+  wbgtBandColor,
+  wbgtMarkerLabel,
   type AmedasMaster,
 } from "../src/maps/heat-map.js";
 import { buildLinearRainMapPng } from "../src/maps/linear-rain-map.js";
@@ -239,6 +243,82 @@ test("buildHeatMapPng: 都道府県塗り＋地点マーカーで PNG、どち�
     AMEDAS,
   );
   assert.equal(none, null);
+});
+
+test("wbgtBandColor: WBGT の帯で色が変わる", () => {
+  assert.equal(wbgtBandColor(33), "#d32f2f");
+  assert.equal(wbgtBandColor(31), "#d32f2f");
+  assert.equal(wbgtBandColor(30), "#ef6c00");
+  assert.equal(wbgtBandColor(28), "#ef6c00");
+  assert.equal(wbgtBandColor(27), "#fdd835");
+  assert.equal(wbgtBandColor(25), "#fdd835");
+  assert.equal(wbgtBandColor(24), "#42a5f5");
+  assert.equal(wbgtBandColor(21), "#42a5f5");
+  assert.equal(wbgtBandColor(20), "#90a4ae");
+});
+
+test("wbgtMarkerLabel: ドットに収まる表記だけを返す", () => {
+  assert.equal(wbgtMarkerLabel(33), "33");
+  assert.equal(wbgtMarkerLabel(9), "9");
+  // 📌 小数1桁は4文字になりドット径を超えるため出さない
+  assert.equal(wbgtMarkerLabel(27.5), "");
+});
+
+test("resolveHeatStations: 解決できた地点だけをイベント順で返す", () => {
+  const matched = ["和歌山県北部", "和歌山県南部"];
+  const resolved = resolveHeatStations(
+    AMEDAS,
+    heatEvent({
+      stations: [
+        { name: "友ケ島", wbgt: 33 },
+        { name: "和歌山", wbgt: 27 },
+        { name: "存在しない地点", wbgt: 30 },
+      ],
+    }),
+    REGIONS,
+    matched,
+  );
+  assert.equal(resolved.length, 2);
+  // 📌 友ケ島は同名の遠方観測所ではなく対象区域内の観測所に解決する
+  assert.equal(resolved[0].name, "友ケ島");
+  assert.ok(Math.abs(resolved[0].lat - 34.28) < 1e-9);
+  assert.equal(resolved[0].wbgt, 33);
+  assert.equal(resolved[1].name, "和歌山");
+  assert.equal(resolved[1].wbgt, 27);
+  // 📌 地点別値が無いイベントでは空 (従来の1点表示へ倒れる)
+  assert.deepEqual(resolveHeatStations(AMEDAS, heatEvent(), REGIONS, matched), []);
+  assert.deepEqual(resolveHeatStations(null, heatEvent(), REGIONS, matched), []);
+});
+
+test("heatStationPoints: 帯色と値ラベルを持ち、最高地点が大きい", () => {
+  const points = heatStationPoints([
+    { name: "友ケ島", lat: 34.28, lon: 134.998, wbgt: 33 },
+    { name: "和歌山", lat: 34.228, lon: 135.165, wbgt: 27 },
+  ]);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].radius, 12);
+  assert.equal(points[0].color, "#d32f2f");
+  assert.equal(points[0].markerLabel, "33");
+  assert.ok(points[0].rank > points[1].rank);
+  assert.equal(points[1].radius, 10);
+  assert.equal(points[1].color, "#fdd835");
+  assert.equal(points[1].darkLabel, true);
+  assert.equal(points[1].markerLabel, "27");
+});
+
+test("buildHeatMapPng: 地点別 WBGT があれば全地点ドットで PNG", async () => {
+  const png = await buildHeatMapPng(
+    heatEvent({
+      stations: [
+        { name: "友ケ島", wbgt: 33 },
+        { name: "和歌山", wbgt: 27 },
+      ],
+    }),
+    REGIONS,
+    AMEDAS,
+  );
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
 });
 
 // ------------------------------------------
