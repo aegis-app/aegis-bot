@@ -15,6 +15,7 @@ import {
   dateValues,
   dropPanelItemsToFit,
   panelYsFor,
+  type OverviewLineSpec,
   type ReportPanelItem,
 } from "./core.js";
 
@@ -249,6 +250,28 @@ export function riverLineUnderlay(
 }
 
 /**
+ * 🗺️ 全国概観図用の線群指定を作る（純粋関数）。解決済みの河川線
+ * （主クラスタ防御済み）はメイン図の下地と同じ線であり、それを
+ * [経度, 緯度] から緯度経度へ読み替えて概観図にもなぞる。河川
+ * 観測値・ダム諸量でも同じ変換を使う。
+ */
+export function riverOverviewLines(
+  resolved: { name: string; lines: [number, number][][] }[],
+  color: string,
+): OverviewLineSpec {
+  const lines: { lat: number; lon: number }[][] = [];
+  for (const r of resolved) {
+    for (const line of r.lines) {
+      const pts = (line ?? [])
+        .filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat))
+        .map(([lon, lat]) => ({ lat, lon }));
+      if (pts.length > 0) lines.push(pts);
+    }
+  }
+  return { lines, color };
+}
+
+/**
  * 🏞️ 指定河川洪水予報レポート形式マップの PNG を生成する。
  * 対象河川がマスターに無ければ null。
  */
@@ -274,6 +297,7 @@ export async function buildFloodMapPng(
     credit: "地図: 国土地理院 / 出典: 気象庁 指定河川洪水予報｜A.A.S 編集電文",
     labelMode: "plan",
     underlayFor: riverLineUnderlay(resolved, floodSeverityColor(e)),
+    overviewLines: riverOverviewLines(resolved, floodSeverityColor(e)),
     now: opts.now,
   });
 }

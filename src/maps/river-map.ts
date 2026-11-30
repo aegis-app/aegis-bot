@@ -20,7 +20,13 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
-import { resolveRiverLinesByNames, riverAnchors, riverLineUnderlay, type RiversMaster } from "./flood-map.js";
+import {
+  resolveRiverLinesByNames,
+  riverAnchors,
+  riverLineUnderlay,
+  riverOverviewLines,
+  type RiversMaster,
+} from "./flood-map.js";
 
 // 📌 Embed の色（数値）を地図用の #rrggbb へ
 export function colorHex(n: number): string {
@@ -170,6 +176,7 @@ export async function buildRiverMapPng(
     credit: "地図: 国土地理院 / 出典: 国土交通省 川の防災情報｜A.A.S 編集電文",
     labelMode: "plan",
     underlayFor: riverLineUnderlay(resolved, color),
+    overviewLines: riverOverviewLines(resolved, color),
     now: opts.now,
   });
 }

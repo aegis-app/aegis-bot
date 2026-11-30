@@ -20,7 +20,13 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
-import { resolveRiverLinesByNames, riverAnchors, riverLineUnderlay, type RiversMaster } from "./flood-map.js";
+import {
+  resolveRiverLinesByNames,
+  riverAnchors,
+  riverLineUnderlay,
+  riverOverviewLines,
+  type RiversMaster,
+} from "./flood-map.js";
 import { colorHex } from "./river-map.js";
 
 // 🎨 放流状態の色（Embed の buildDamEmbed と同じ段階）
@@ -143,6 +149,7 @@ export async function buildDamMapPng(
     credit: "地図: 国土地理院 / 出典: 国土交通省 川の防災情報｜A.A.S 編集電文",
     labelMode: "plan",
     underlayFor: riverLineUnderlay(resolved, color),
+    overviewLines: riverOverviewLines(resolved, color),
     now: opts.now,
   });
 }
