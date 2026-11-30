@@ -93,8 +93,17 @@ const PRIMARY_AREA_UNIONS: Record<string, string[]> = {
 };
 
 // 📌 候補区域名の中から、areaName に一致するものを探す。
-// 完全一致 → 前方一致 → 部分一致の順で、最初に当たった段の
-// 結果だけを返す（「地方」を落とした形も試す）
+// 完全一致 → 末尾一致 → 前方一致 → 部分一致の順で、最初に当たった
+// 段の結果だけを返す（「地方」を落とした形も試す）。
+// 📌 末尾一致は、区域キーが「都道府県名＋区域名」の形（福岡県福岡
+// など）のときに、都道府県名を除いた部分が完全一致するものを拾う
+// 段。県名と同名の一次細分区域（福岡地方・熊本地方）では、「地方」
+// を落とした形（福岡・熊本）が県名の接頭辞でもあるため、前方一致
+// が同県の全区域（福岡県北九州・筑豊・筑後まで）に当たって塗り
+// すぎていた。完全一致する区域がある場合はそれが正解なので、
+// 前方一致より先に末尾一致で確定させる。接頭辞部分が県/府/都/道
+// で終わる場合だけを対象とし、細分区域名の途中（上川地方北部 の
+// 「北部」など）には当てない
 function matchAmong(candidates: string[], areaName: string): string[] {
   const variants = [areaName];
   if (areaName.endsWith("地方")) variants.push(areaName.slice(0, -2));
@@ -102,6 +111,13 @@ function matchAmong(candidates: string[], areaName: string): string[] {
     if (!v) continue;
     const exact = candidates.filter((n) => n === v);
     if (exact.length > 0) return exact;
+    const suffix = candidates.filter(
+      (n) =>
+        n.length > v.length &&
+        n.endsWith(v) &&
+        /(県|府|都|道)$/.test(n.slice(0, n.length - v.length)),
+    );
+    if (suffix.length > 0) return suffix;
     const starts = candidates.filter((n) => n.startsWith(v));
     if (starts.length > 0) return starts;
     const contains = candidates.filter((n) => n.includes(v));
