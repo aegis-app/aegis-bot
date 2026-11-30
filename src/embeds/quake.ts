@@ -8,31 +8,16 @@
 import { EmbedBuilder } from "discord.js";
 import type { QuakeEvent } from "../types.js";
 import { setEventTimestamp } from "./common.js";
-import { scaleLabel, depthLabel, magnitudeLabel } from "../scale.js";
+import { scaleLabel, depthLabel, magnitudeLabel, TSUNAMI_KIND_TEXTS } from "../scale.js";
 
 export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
 
-// 🌊 津波の見通し（domesticTsunami の原文キー）の表示文
+// 🌊 津波の見通し（domesticTsunami の原文キー）の表示文。
+// 📌 正規対応表（TSUNAMI_KIND_TEXTS、scale.ts）から取る。地図
+// パネル（reportTsunamiText）も同じ表の同じ行を使うため、同じ値に
+// 違う語が出ることはない（Issue #28）
 export function tsunamiKindLabel(kind: string): string {
-  switch (kind) {
-    case "None":
-      return "津波の心配はありません";
-    case "Forecast":
-      return "若干の海面変動の可能性があります";
-    case "Advisory":
-      return "津波注意報が発表されています";
-    case "Warning":
-      return "津波警報が発表されています";
-    case "MajorWarning":
-      return "大津波警報が発表されています";
-    case "Unknown":
-      return "調査中";
-    case "Checking":
-      // 📌 ハブ側の語彙では「確認中」も未確定を表す一級の値（Unknown と同義）
-      return "調査中";
-    default:
-      return kind || "不明";
-  }
+  return TSUNAMI_KIND_TEXTS[kind]?.embed ?? (kind || "不明");
 }
 
 // 📌 地震 Embed の見出し（発表段階に応じた情報名）。
