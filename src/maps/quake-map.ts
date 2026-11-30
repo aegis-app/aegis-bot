@@ -9,7 +9,7 @@
 // - 震源は × 印（白の下地＋赤の本線）
 // - 遠方地域は左下へ差し込み図を分離（本土と混在する場合のみ）
 // 📍 マーカーの重なり回避で座標データは改変しない。
-import { scaleLabel } from "../scale.js";
+import { scaleLabel, tsunamiKindTerm } from "../scale.js";
 import type { QuakeEvent } from "../types.js";
 import {
   assembleReportMap,
@@ -138,23 +138,11 @@ export function quakeRegionScales(
 }
 
 // 📝 津波の文言（パネル用。無ければ null）
+// 📌 正規対応表（TSUNAMI_KIND_TEXTS、scale.ts）の短い正規語を
+// そのまま使う。Embed（tsunamiKindLabel）も同じ表の同じ行から
+// 文言を取るため、同じ値に違う語は出ない（Issue #28）
 export function reportTsunamiText(tsunamiKind: string | null | undefined): string | null {
-  switch (tsunamiKind) {
-    case "None":
-      return "心配なし";
-    case "Forecast":
-      return "若干の海面変動";
-    case "Advisory":
-      return "津波注意報";
-    case "Warning":
-      return "津波警報";
-    case "MajorWarning":
-      return "大津波警報";
-    case "Unknown":
-      return "確認中";
-    default:
-      return null;
-  }
+  return tsunamiKindTerm(tsunamiKind);
 }
 
 // 📋 地震レポートのパネル項目
