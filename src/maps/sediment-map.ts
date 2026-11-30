@@ -3,8 +3,14 @@
 // ==========================================
 // 📌 対象市町村を市区町村マスター（A2S /v1/master/municipalities、
 // 代表点）で引き、対象市町村へ寄せた画角にマーカーを警戒色で
-// 置く。市区町村ポリゴンはマスターに無いため、塗りでは
-// なく代表点マーカーで示す（分かったふりをしない）。
+// 置く。市区町村ポリゴン（A2S /v1/master/municipality-polygons、
+// 国土数値情報 N03-2024 由来）が引ける場合は、その境界を警戒
+// 色で塗り、画角も塗りの範囲へ寄せる。
+// 📌 旧仕様は「ポリゴンがマスターに無いため代表点マーカーで
+// 示す（分かったふりをしない）」だった。実ポリゴンが用意でき
+// たことで誠実さの条件（本物の形状があること）を満たしたた
+// め塗りへ置き換える。ポリゴンが引けない市区町村は従来どお
+// り代表点マーカーのみで示す。
 // 📐 画角は当初、都道府県全体へ寄せていたが、対象が小さく
 // 見えるため市区町村へ寄せる形へ改めた（判断記録: 全種別の
 // 画像生成の見直しの判断反映）。都道府県・全国との位置関係は
@@ -23,6 +29,12 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
+import { fillSpecForRegions } from "./area-fill.js";
+import {
+  MUNICIPALITY_POLYGON_CREDIT_SUFFIX,
+  resolveMunicipalityFill,
+  type MunicipalityPolygonsMaster,
+} from "./municipality-polygons.js";
 import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
 
 // 🎨 警戒色（Embed の buildSedimentEmbed と同じ）と解除の淡色
@@ -61,11 +73,13 @@ export function sedimentPanelItems(e: SedimentEvent): ReportPanelItem[] {
 
 /**
  * 🏔️ 土砂災害警戒情報レポート形式マップの PNG を生成する。
- * 市町村を特定できなければ null。
+ * 市町村を特定できなければ null。市区町村ポリゴンが引ければ
+ * 境界を警戒色で塗り、引けなければ代表点マーカーのみ。
  */
 export async function buildSedimentMapPng(
   e: SedimentEvent,
   master: MunicipalitiesMaster["municipalities"] | null,
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
   const entry = resolveMunicipality(master, {
@@ -87,6 +101,13 @@ export async function buildSedimentMapPng(
       darkLabel: false,
     },
   ];
+  // 🗺️ 市区町村ポリゴンが引ければ境界を塗り、画角も塗りの
+  // 範囲へ寄せる（引けなければ従来どおり市区町村へ寄せた画角
+  // ＋代表点マーカー）
+  const fill = resolveMunicipalityFill(polygons, entry);
+  const regionFill = fill
+    ? fillSpecForRegions(fill.regions, [fill.key], color, MUNICIPALITY_POLYGON_CREDIT_SUFFIX)
+    : null;
   const items = sedimentPanelItems(e);
   return assembleReportMap({
     titleMain: e.released ? "土砂災害警戒情報（解除）" : "土砂災害警戒情報",
@@ -94,10 +115,12 @@ export async function buildSedimentMapPng(
     issueTime: isoToJstLabel(e.reportDatetime),
     points,
     hypo: null,
+    viewCoords: fill?.anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 土砂災害警戒情報｜A.A.S 編集電文",
     labelMode: "plan",
+    regionFill,
     now: opts.now,
   });
 }

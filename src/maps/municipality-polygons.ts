@@ -1,0 +1,69 @@
+// ==========================================
+// 🏙️ 市区町村ポリゴンマスターの解決（土砂災害・避難情報の地図用）
+// ==========================================
+// 📌 A2S /v1/master/municipality-polygons（国土数値情報 行政区域
+// データ N03-2024 由来の市区町村境界ポリゴン、JIS 5桁コードが
+// キー）を、区域塗りの仕組み（RegionPolygons / RegionFillSpec）
+// へ橋渡しする共有部品。
+// 📌 土砂災害警戒情報・避難情報はもともと「市区町村ポリゴンは
+// マスターに無いため代表点マーカーで示す（分かったふりをしな
+// い）」という仕様だった。実ポリゴンがマスターに用意できたた
+// め、その誠実さの条件（= 本物の形状があること）を満たしたう
+// えで塗りへ置き換える。ポリゴンが引けない市区町村は従来どお
+// り代表点マーカーへ縮退する。
+// 📍 解決は municipalities.json と同じ解決結果（コード確定済み
+// の MunicipalityEntry）を起点に、そのコードでポリゴンを引く。
+// 名前だけでは引かない（同名市区町村を誤って塗らないため）。
+import { regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
+import type { MunicipalityEntry } from "./municipalities.js";
+
+// 📦 A2S /v1/master/municipality-polygons の形式（コード → 境界）
+export interface MunicipalityPolygonEntry {
+  // 📍 市区町村名（政令市の区は「横浜市中区」の形で1件）
+  name: string;
+  // 📍 都道府県名
+  pref: string;
+  // 🗺️ ポリゴン列（[経度, 緯度] のリング列の列。eew-polygons
+  // と同じ形式）
+  polygons: [number, number][][][];
+}
+
+export interface MunicipalityPolygonsMaster {
+  municipalities: Record<string, MunicipalityPolygonEntry>;
+}
+
+// 📝 市区町村ポリゴンの出典クレジット追記（国土数値情報利用
+// 約款の出典明示。塗った場合だけクレジットへ付く）
+export const MUNICIPALITY_POLYGON_CREDIT_SUFFIX =
+  "／境界：国土数値情報（行政区域データ）N03-2024（国土交通省）を加工";
+
+/**
+ * 🗺️ 市区町村のポリゴンを区域塗り用の表（名前 → ポリゴン、1件
+ * だけ）へ変換する。マスターに無い・形状が不正な場合は null
+ * （呼び出し側は代表点マーカーへ縮退する）。
+ * anchors はポリゴン全体の外接矩形の四隅で、画角を塗りの範囲
+ * へ寄せるために assembleReportMap の viewCoords へ渡す。
+ */
+export function resolveMunicipalityFill(
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null,
+  entry: Pick<MunicipalityEntry, "code" | "name" | "prefName"> | null,
+): { regions: RegionPolygons; key: string; anchors: { lat: number; lon: number }[] } | null {
+  if (!polygons || !entry) return null;
+  const found = polygons[entry.code];
+  if (!found || !Array.isArray(found.polygons) || found.polygons.length === 0) return null;
+  const bbox = regionPolygonsBbox(found.polygons);
+  if (!bbox) return null;
+  const key = entry.name;
+  return {
+    regions: {
+      [key]: { code: Number(entry.code) || 0, pref: entry.prefName, polygons: found.polygons },
+    },
+    key,
+    anchors: [
+      { lat: bbox.latMin, lon: bbox.lonMin },
+      { lat: bbox.latMin, lon: bbox.lonMax },
+      { lat: bbox.latMax, lon: bbox.lonMin },
+      { lat: bbox.latMax, lon: bbox.lonMax },
+    ],
+  };
+}
