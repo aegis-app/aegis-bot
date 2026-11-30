@@ -142,7 +142,15 @@ test("tsunamiKindLabel の対応", () => {
   assert.equal(tsunamiKindLabel("MajorWarning"), "大津波警報が発表されています");
   assert.equal(tsunamiKindLabel("Unknown"), "調査中");
   assert.equal(tsunamiKindLabel("Checking"), "調査中");
-  assert.equal(tsunamiKindLabel("???"), "???");
+});
+
+test("tsunamiKindLabel: 表に無い値は原文を出さず Unknown と同じ文にする", () => {
+  for (const bogus of ["???", "SuperWarning", "unknown", ""]) {
+    assert.equal(tsunamiKindLabel(bogus), "調査中", `国内: ${JSON.stringify(bogus)}`);
+    assert.equal(tsunamiKindLabel(bogus, true), "情報なし", `国外: ${JSON.stringify(bogus)}`);
+    assert.notEqual(tsunamiKindLabel(bogus), bogus, "原文漏れ");
+    assert.notEqual(tsunamiKindLabel(bogus, true), bogus, "原文漏れ（国外）");
+  }
 });
 
 test("EEW 行動ガイド: 推定最大震度で3段階", () => {
