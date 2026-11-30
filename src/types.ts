@@ -105,8 +105,10 @@ export interface QuakeEvent extends A2sEventBase {
   topPointIsArea: boolean;
   // 📌 都道府県別の最大震度
   prefScales: { pref: string; scale: number }[];
-  // 📌 観測点・地域の全点。isArea=true は地域代表値
-  points: { pref: string; name: string; scale: number; isArea: boolean }[];
+  // 📌 観測点・地域の全点。isArea=true は地域代表値。lat/lon は
+  // ハブが座標を持っている場合だけ付く（国外の観測点など、日本の
+  // 観測点マスターに無い点の描画に使う。Issue #28）
+  points: { pref: string; name: string; scale: number; isArea: boolean; lat?: number; lon?: number }[];
 }
 
 // ------------------------------------------
