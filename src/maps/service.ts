@@ -6,35 +6,47 @@
 // - 起動時に読み込んだ stations / station-prefs はメモリ上の
 //   索引を再利用し、未取得なら MasterCache 経由で遅延取得する
 // - tsunami-zones / coastline / eew-polygons / volcanoes /
-//   rivers / amedas は MasterCache 経由で遅延取得する
+//   rivers / amedas / municipalities は MasterCache 経由で
+//   遅延取得する
 // ⚠️ 生成に失敗しても通知自体は止めない（null を返し、
 // 呼び出し側は地図なしで通知する）。
 import { buildStationCoordIndex, type MasterCache, type MasterData } from "../master.js";
 import type { OutgoingAttachment, MapProvider } from "../notify.js";
 import type {
+  DamEvent,
   EewEvent,
+  EvacuationEvent,
   FloodEvent,
   HeatEvent,
   LinearRainEvent,
   NotifiableEvent,
   QuakeEvent,
   RecordRainEvent,
+  RiverEvent,
+  SedimentEvent,
   TornadoEvent,
   TsunamiEvent,
+  TyphoonEvent,
   VolcanoEvent,
   WarningEvent,
 } from "../types.js";
+import { buildDamMapPng } from "./dam-map.js";
 import { buildPrefStationIndex, type PrefStationIndex } from "./eew-area-coords.js";
 import { buildEewMapPng } from "./eew-map.js";
+import { buildEvacuationMapPng } from "./evacuation-map.js";
 import { buildFloodMapPng, type RiversMaster } from "./flood-map.js";
 import { buildHeatMapPng, type AmedasMaster } from "./heat-map.js";
 import { buildLinearRainMapPng } from "./linear-rain-map.js";
+import type { MunicipalitiesMaster } from "./municipalities.js";
 import { buildQuakeMapPng, type StationCoordIndex } from "./quake-map.js";
 import { buildRecordRainMapPng } from "./record-rain-map.js";
 import type { EewPolygonsMaster, RegionPolygons } from "./region-fill.js";
+import { buildRiverMapPng } from "./river-map.js";
+import { buildSedimentMapPng } from "./sediment-map.js";
 import { buildTornadoMapPng } from "./tornado-map.js";
 import { buildTsunamiMapPng } from "./tsunami-map.js";
 import type { CoastlineMaster, TsunamiZonesMaster } from "./tsunami-zones.js";
+import { buildTyphoonMapPng } from "./typhoon-map.js";
 import { buildVolcanoMapPng, type VolcanoesMaster } from "./volcano-map.js";
 import { buildWarningMapPng } from "./warning-map.js";
 import type { LogFn } from "../log.js";
@@ -159,6 +171,30 @@ export class MapService implements MapProvider {
         const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
         const png = await buildFloodMapPng(event as FloodEvent, data?.rivers ?? null);
         return png ? { name: "flood-map.png", data: png } : null;
+      }
+      if (event.kind === "typhoon") {
+        const png = await buildTyphoonMapPng(event as TyphoonEvent);
+        return png ? { name: "typhoon-map.png", data: png } : null;
+      }
+      if (event.kind === "river") {
+        const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
+        const png = await buildRiverMapPng(event as RiverEvent, data?.rivers ?? null);
+        return png ? { name: "river-map.png", data: png } : null;
+      }
+      if (event.kind === "dam") {
+        const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
+        const png = await buildDamMapPng(event as DamEvent, data?.rivers ?? null);
+        return png ? { name: "dam-map.png", data: png } : null;
+      }
+      if (event.kind === "sediment") {
+        const data = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
+        const png = await buildSedimentMapPng(event as SedimentEvent, data?.municipalities ?? null);
+        return png ? { name: "sediment-map.png", data: png } : null;
+      }
+      if (event.kind === "evacuation") {
+        const data = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
+        const png = await buildEvacuationMapPng(event as EvacuationEvent, data?.municipalities ?? null);
+        return png ? { name: "evacuation-map.png", data: png } : null;
       }
       return null;
     } catch (err) {

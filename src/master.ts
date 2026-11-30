@@ -21,7 +21,7 @@ export interface MasterData {
 }
 
 // 🔢 マスターデータセットの表示名と表示順（/status の件数一覧用）。
-// A2S が配信する全9データセットを固定の並びで示す
+// A2S が配信する全10データセットを固定の並びで示す
 export const MASTER_DATASET_LABELS: Record<string, string> = {
   stations: "震度観測点",
   "station-prefs": "観測点→都道府県",
@@ -32,6 +32,7 @@ export const MASTER_DATASET_LABELS: Record<string, string> = {
   volcanoes: "火山",
   rivers: "河川",
   amedas: "アメダス",
+  municipalities: "市区町村",
 };
 
 export const MASTER_DATASET_ORDER: readonly string[] = Object.keys(MASTER_DATASET_LABELS);
