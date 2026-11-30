@@ -17,7 +17,7 @@
 // 座標データそのものは一切変更しない（座標の改変は誤情報になる）。
 
 import { createCanvas, loadImage, type Canvas, type Image, type SKRSContext2D } from "@napi-rs/canvas";
-import { FONT_FAMILY } from "../fonts.js";
+import { FONT_STACK } from "../fonts.js";
 import { drawRegionFill, type RegionPolygons } from "./region-fill.js";
 
 // ------------------------------------------
@@ -61,7 +61,7 @@ export const OVERVIEW_Y = 452;
 export const OVERVIEW_W = PANEL_W - 32;
 export const OVERVIEW_H = 216;
 
-export const FONT = `"${FONT_FAMILY}", sans-serif`;
+export const FONT = `${FONT_STACK}, sans-serif`;
 export const ACCENT = "#f57c00";
 export const PANEL_BG = "#0b0f14";
 const PANEL_SUB_COLOR = "#9fb4c8";
