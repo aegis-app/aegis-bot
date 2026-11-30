@@ -408,6 +408,11 @@ export interface VolcanoEvent extends A2sEventBase {
   headline: string;
   // 📝 本文
   text: string;
+  // 📍 火口座標（ハブが付与する場合のみ。無ければ火山マスターで
+  // 名前から解決する。地図生成用）
+  lat?: number | null;
+  // 📍 火口座標（経度）
+  lon?: number | null;
 }
 
 // ------------------------------------------
