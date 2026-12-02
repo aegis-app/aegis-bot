@@ -59,6 +59,12 @@ export const EVENT_KINDS: readonly EventKind[] = [
 export interface A2sEventBase {
   // 📌 イベント種別（A2S の kind）
   kind: EventKind;
+  // 🆔 安定イベント ID（ハブの判断記録 32）。ハブが初回作成時に
+  // 割り当て、統合・キーの付け替え・改訂では変えない。通知の同一性
+  // 判定はこの ID を正とし、ID を持たない旧ハブのイベントだけ key
+  // へフォールバックする（eventIdentity 参照）。任意フィールドなのは
+  // 旧ハブ互換のため
+  id?: string;
   // 🔄 イベントの同一視キー。同じ key は同じイベント（続報で更新される）
   key: string;
   // 📡 最後にこのイベントを取り込んだ経路
@@ -769,6 +775,17 @@ export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
 
 export function isNotifiableEvent(e: A2sEventBase): e is NotifiableEvent {
   return (NOTIFIABLE_KINDS as readonly string[]).includes(e.kind);
+}
+
+// 🆔 通知の同一性キー。安定 ID（id）を持つイベントは ID で同一視し、
+// 持たない旧ハブのイベントだけ key で同一視する。ハブの key は発生
+// 時刻などを埋め込むため、統合で発表の新しい側へ付け替わることが
+// ある（2026-12-03 伊勢湾 M2.6: 発生 00:00 → 00:01 へ付け替わり、
+// キーで重複排除していた Bot が同じ地震を2回投稿した。ハブの判断
+// 記録 32）。ID は付け替わらないため、キー変更だけでは別イベント
+// にならない
+export function eventIdentity(e: A2sEventBase): string {
+  return typeof e.id === "string" && e.id !== "" ? e.id : e.key;
 }
 
 // ------------------------------------------

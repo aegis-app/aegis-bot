@@ -16,7 +16,7 @@
 // - 新しい系列の更新は、マグニチュードが同じ・下がっても通知する
 //   （震源・深さ・情報源の改訂自体が新しい情報のため）
 
-import type { QuakeEvent } from "../types.js";
+import { eventIdentity, type QuakeEvent } from "../types.js";
 import { quakeOriginMs } from "./types.js";
 
 // 🕐 初見時点でこの年齢以上のイベントを「古い」とみなす境界。
@@ -37,18 +37,18 @@ export class QuakeGuard {
   // 📥 通知せずに既知として記録する（起動時のシードと、古い
   // イベントの土台記録が共有する経路）
   recordBaseline(event: QuakeEvent): void {
-    const prev = this.entries.get(event.key);
+    const prev = this.entries.get(eventIdentity(event));
     const maxMagnitude =
       event.magnitude !== null && (prev?.maxMagnitude == null || event.magnitude > prev.maxMagnitude)
         ? event.magnitude
         : (prev?.maxMagnitude ?? event.magnitude);
-    this.entries.set(event.key, { maxMagnitude });
+    this.entries.set(eventIdentity(event), { maxMagnitude });
     this.trim();
   }
 
   // 🔍 この配信が通知を出すべきかを判定する
   apply(event: QuakeEvent, nowMs: number = Date.now()): GuardDecision {
-    const prev = this.entries.get(event.key);
+    const prev = this.entries.get(eventIdentity(event));
     const originMs = quakeOriginMs(event);
     // 🕐 新しいイベントと、発生時刻を解釈できないイベント
     // （ガードの対象外）は、初見・更新とも通知する。比較基準の
@@ -97,10 +97,10 @@ export class QuakeJournal {
   constructor(private readonly maxEntries = 50) {}
 
   record(event: QuakeEvent): void {
-    this.events.set(event.key, event);
+    this.events.set(eventIdentity(event), event);
     if (this.events.size > this.maxEntries) {
       const sorted = this.sorted();
-      for (const e of sorted.slice(this.maxEntries)) this.events.delete(e.key);
+      for (const e of sorted.slice(this.maxEntries)) this.events.delete(eventIdentity(e));
     }
   }
 

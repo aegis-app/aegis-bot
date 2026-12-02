@@ -160,11 +160,11 @@ export class Notifier {
   private log: (message: string) => void;
   private readonly now: () => number;
   // ✏️ EEW の報系列ごとに「現在表示しているメッセージ」を覚える表。
-  // キーは `${channelId}\n${baseKey}`、値は投稿済みメッセージ ID と
-  // 最終更新時刻。第1報は通常投稿し、第2報以降は同じメッセージを
-  // 編集して差し替える（Issue #18）。最終報・取消報を適用したら
-  // 記録を破棄する。メモリ上のみの保持で、Bot 再起動を跨ぐと
-  // その系列の次の報は新規投稿になる（DESIGN.md §8 の判断記録）
+  // キーは `${channelId}\n${安定 ID または baseKey}`、値は投稿済み
+  // メッセージ ID と最終更新時刻。第1報は通常投稿し、第2報以降は
+  // 同じメッセージを編集して差し替える（Issue #18）。最終報・取消報
+  // を適用したら記録を破棄する。メモリ上のみの保持で、Bot 再起動を
+  // 跨ぐとその系列の次の報は新規投稿になる（DESIGN.md §8 の判断記録）
   private readonly eewMessages = new Map<string, { messageId: string; at: number }>();
   // ✏️ 地震の系列ごとに「そのチャンネルで表示中の投稿」を覚える表。
   // 震度速報の段階で投稿したメッセージは震源・規模・深さが無く情報が
@@ -173,11 +173,14 @@ export class Notifier {
   // 値は投稿済みメッセージ ID と、その投稿が表示している最大震度
   // （詳細報が「震度上昇」かどうかをチャンネル単位で判定するため）、
   // 詳細報の内容がその投稿に適用済みかどうかと最終更新時刻。系列
-  // キーはイベントキーの「|」より前（例 `551:<発生時刻>`）: ハブ側
+  // キーは安定 ID (id) を正とし、ID の無い旧ハブのイベントだけ
+  // イベントキーの「|」より前（例 `551:<発生時刻>`）で取る: ハブ側
   // では詳細報で座標が判明するとキーの接尾辞が震源名（未判明時は
-  // 「不明」）から座標へ移行するため、キー全体では同一系列を追え
-  // ない。詳細が適用済みの系列では、最大震度が上がらない後続更新を
-  // 段階を問わず抑える（Issue #22。共通仕様 §4 の限定的な例外）。
+  // 「不明」）から座標へ移行し、さらに統合では発生時刻を含むキー
+  // 全体が付け替わることがあるため、キーでは同一系列を追い切れない
+  // （ID の経緯は quakeSeriesKey のコメント参照）。詳細が適用済みの
+  // 系列では、最大震度が上がらない後続更新を段階を問わず抑える
+  // （Issue #22。共通仕様 §4 の限定的な例外）。
   // メモリ上のみの保持で、EEW と同じく再起動を跨ぐと次の更新は
   // 新規投稿になる
   private readonly quakeMessages = new Map<
@@ -309,7 +312,9 @@ export class Notifier {
     message: OutgoingMessage,
   ): Promise<"posted" | "edited" | "failed"> {
     this.sweepEewMessages();
-    const key = `${channelId}\n${event.baseKey}`;
+    // 📌 系列の同一性は安定 ID (id) を正とし、無い場合だけ baseKey
+    // で取る (id の経緯は quakeSeriesKey のコメント参照)
+    const key = `${channelId}\n${typeof event.id === "string" && event.id !== "" ? event.id : event.baseKey}`;
     // 📌 最終報・取消報を届けたら系列は終わりなので記録を残さない
     const done = event.isFinal || event.cancel;
     const existing = this.eewMessages.get(key);
@@ -457,11 +462,19 @@ export class Notifier {
   }
 }
 
-// 📌 地震イベントの系列キー。ハブのキーは `551:<発生時刻>|<接尾辞>`
-// の形で、接尾辞は詳細報で座標が判明すると震源名（未判明時は
-// 「不明」）から `@<緯度,経度>` へ移行する。系列の同一性は移行しない
-// 前半部分で取る（「|」が無いキーはキー全体を系列キーとする）
-export function quakeSeriesKey(event: Pick<QuakeEvent, "key">): string {
+// 📌 地震イベントの系列キー。安定 ID (id) を持つイベントは ID を
+// 系列キーとする: ハブの key は接尾辞だけでなく、発生時刻を含む
+// 前半部分も統合で付け替わることがあるため (2026-12-03 伊勢湾
+// M2.6: 発生 00:00 の key で投稿した直後、発生 00:01 の key で
+// 統合版が届き、系列を追えず二重投稿した。ハブの判断記録 32)、
+// 前半部分で取る従来の作法では同一系列を追い切れない。
+// ID の無い旧ハブのイベントは従来どおり、ハブのキー
+// `551:<発生時刻>|<接尾辞>` の前半部分で取る。接尾辞は詳細報で
+// 座標が判明すると震源名（未判明時は「不明」）から `@<緯度,経度>`
+// へ移行するが、前半部分は移行しない（「|」が無いキーはキー全体
+// を系列キーとする）
+export function quakeSeriesKey(event: Pick<QuakeEvent, "key" | "id">): string {
+  if (typeof event.id === "string" && event.id !== "") return event.id;
   const i = event.key.lastIndexOf("|");
   return i > 0 ? event.key.slice(0, i) : event.key;
 }
