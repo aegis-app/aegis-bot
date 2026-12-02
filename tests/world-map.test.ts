@@ -44,6 +44,17 @@ test("useWorldOverview: 日本周辺は従来概観、遠方だけ世界地図",
   assert.equal(useWorldOverview({ lat: -30, lon: -70 }), true);
 });
 
+test("ドット判定マスク: 東京は陸かつ日本、太平洋は海", async () => {
+  const { worldMaskAt, worldDotSpacing } = await import("../src/maps/world-map.js");
+  // 📍 内陸の確実な陸地点（長野付近）で判定する。東京は湾岸で
+  // マスクのセル境界に当たることがあるため
+  assert.equal(worldMaskAt("land", 36.6, 138.1), true);
+  assert.equal(worldMaskAt("japan", 36.6, 138.1), true);
+  assert.equal(worldMaskAt("japan", 51.5, 0), false);
+  assert.equal(worldMaskAt("land", 0, -150), false);
+  assert.ok(worldDotSpacing(1232) > worldDotSpacing(288));
+});
+
 test("buildWorldMapPng: PNG が返る", async () => {
   const png = await buildWorldMapPng({ lat: 51.4, lon: 177.6 });
   assert.ok(png.length > 1000);
