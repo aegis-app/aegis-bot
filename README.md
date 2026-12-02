@@ -135,9 +135,9 @@ map) is listed in [CREDITS.md](CREDITS.md).
 The bundled fonts in `assets/fonts/` (Noto Sans JP, with Noto Sans TC as
 a Traditional-Chinese fallback for foreign place names) are licensed
 under the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
-Map tiles come from the Geospatial Information Authority of Japan
-(pale tiles) for Japan-centred views and from OpenStreetMap
-(© OpenStreetMap contributors) for views centred elsewhere.
+Report-map base layers are drawn in-house from boundary data (the
+simple administrative map renderer); no external map tiles are
+fetched at runtime.
 
 Alert contents originate from public sources such as the Japan
 Meteorological Agency; redistributed telegrams are marked as edited

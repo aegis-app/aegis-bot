@@ -60,7 +60,7 @@ node --env-file=.env dist/src/index-global.js   # または npm run start:global
 
 実装は `src/global/` 配下、仕様上の例外は [docs/COMMON-SPEC.md](docs/COMMON-SPEC.md) §9 を参照。
 
-地図の日本語描画には同梱フォント（`assets/fonts/` の Noto Sans JP、OFL ライセンス）を使い、繁体字の地名向けに Noto Sans TC をフォールバックとして併せて登録する。タイルは国内が中心のビューでは国土地理院の淡色地図、国外が中心のビューでは OpenStreetMap の標準タイルを取得し、取得できない場合はフォールバック背景で描画する。
+地図の日本語描画には同梱フォント（`assets/fonts/` の Noto Sans JP、OFL ライセンス）を使い、繁体字の地名向けに Noto Sans TC をフォールバックとして併せて登録する。レポート図の下地は境界データから自前描画する簡易行政地図で、外部タイルは実行時に取得しない。
 
 ## 通知仕様
 
