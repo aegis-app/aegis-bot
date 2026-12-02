@@ -1525,7 +1525,22 @@ async function drawOverview(
   hypo: { lat: number; lon: number } | null,
   hypoMarker: HypoMarkerKind = "cross",
   overviewLines: OverviewLineSpec | null = null,
+  overviewDraw: AssembleReportMapOptions["overviewDraw"] = undefined,
 ): Promise<void> {
+  // 🌏 自前描画の指定があれば、タイル概観図の代わりにそちらを
+  // 描く（枠線だけ共通。クレジットは描画側が担う）
+  if (overviewDraw) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
+    ctx.clip();
+    overviewDraw(ctx, { x: OVERVIEW_X, y: OVERVIEW_Y, w: OVERVIEW_W, h: OVERVIEW_H }, hypo);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
+    return;
+  }
   const plan = overviewViewFor(hypo);
   const view = plan.view;
   ctx.save();
@@ -1778,6 +1793,14 @@ export interface AssembleReportMapOptions {
   // 🗺️ 全国概観図に描く線群（任意。河川線など、点を持たない
   // 種別が概観図でも対象を示すために使う）
   overviewLines?: OverviewLineSpec | null;
+  // 🌏 概観図の自前描画（任意。タイル概観図の代わりに使う。
+  // 世界地図など、タイルで表せない概観に使う。クレジット表記は
+  // 描画側が担う）
+  overviewDraw?: (
+    ctx: SKRSContext2D,
+    rect: { x: number; y: number; w: number; h: number },
+    hypo: { lat: number; lon: number } | null,
+  ) => void;
   // 🗺️ 細分区域の塗り（任意。実際に塗れた場合だけクレジットへ
   // 区域データの出典を追記する）
   regionFill?: RegionFillSpec | null;
@@ -1885,7 +1908,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   // 📋 パネルと概観図
   drawPanel(ctx, opts.panelItems, opts.panelYs);
-  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null);
+  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null, opts.overviewDraw);
 
   return canvas.toBuffer("image/png");
 }
