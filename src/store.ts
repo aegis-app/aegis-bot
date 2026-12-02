@@ -3,7 +3,8 @@
 // ==========================================
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { EVENT_KINDS, type A2sEventBase, type EventKind } from "./types.js";
+import { EVENT_KINDS, type A2sEventBase, type EventKind, type QuakeEvent } from "./types.js";
+import { classifyRegion, REGION_IDS } from "./regions.js";
 import { createLogger, type LogFn } from "./log.js";
 
 // 📦 購読ストア。チャンネル単位の購読を JSON ファイルで永続化する。
@@ -23,6 +24,14 @@ export interface Subscription {
   minScale: number;
   // 📦 種別ごとの ON/OFF。明示された種別だけを保持する
   notifyKinds: Partial<Record<NotifyKind, boolean>>;
+  // 🌍 国外地震の通知下限マグニチュード（任意）。国外地震の配信
+  // 判定（matchesForeignSubscription）だけが使う。未設定は
+  // DEFAULT_MIN_MAGNITUDE として解決する。日本語プロファイルの
+  // 既存の判定（最小震度・種別）には影響しない
+  minMagnitude?: number;
+  // 🌍 国外地震の地域フィルタ（任意）。"all" または RegionId。
+  // 国外地震の配信判定だけが使う。未設定は "all" として解決する
+  region?: string;
   // 🕐 作成時刻（ISO 8601）
   createdAt: string;
   // 🕐 更新時刻（ISO 8601）
@@ -30,6 +39,10 @@ export interface Subscription {
 }
 
 export const DEFAULT_MIN_SCALE = 30;
+
+// 🌍 国外地震フィルタの既定値（Global Aegis の既定と同一）
+export const DEFAULT_MIN_MAGNITUDE = 5.0;
+export const DEFAULT_REGION = "all";
 
 // ------------------------------------------
 // 📌 種別の有効判定と通知判定
@@ -49,6 +62,29 @@ export function shouldNotify(sub: Subscription, event: A2sEventBase): boolean {
     if (typeof maxScale === "number" && maxScale > 0 && maxScale < sub.minScale) return false;
   }
   return true;
+}
+
+// ------------------------------------------
+// 🌍 国外地震の配信判定（Global Aegis の matchesSubscription と等価）
+// ------------------------------------------
+// 📌 英語プロファイルの国外地震配信だけが使う判定。マグニチュード
+// 不明のイベントは通知しない（ジャーナルには残る）。地域 "all" は
+// 全地域に一致する
+export function matchesForeignSubscription(sub: Subscription, event: QuakeEvent): boolean {
+  if (event.magnitude === null) return false;
+  if (event.magnitude < (sub.minMagnitude ?? DEFAULT_MIN_MAGNITUDE)) return false;
+  const region = sub.region ?? DEFAULT_REGION;
+  if (region === "all") return true;
+  return classifyRegion(event.lat, event.lon) === region;
+}
+
+// 🌍 地域フィルタ値の検証。"all" または既知の RegionId だけを
+// 通す。未知の ID は永久に何にも一致しなくなるため、値自体を
+// 落として未設定として扱う（記録ごと落とす Global 側の読み込み
+// と違い、統合スキーマでは購読そのものは保持する）
+export function validRegion(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  return v === "all" || (REGION_IDS as readonly string[]).includes(v) ? v : undefined;
 }
 
 function isNotifyKind(v: unknown): v is NotifyKind {
@@ -77,6 +113,11 @@ function normalizeSubscription(v: unknown): Subscription | null {
     channelId: o.channelId,
     minScale,
     notifyKinds: validNotifyKinds(o.notifyKinds),
+    // 🌍 国外フィルタは任意項目。旧形式のファイル（項目なし）は
+    // そのまま読み込め、値は undefined（＝既定として解決）になる
+    minMagnitude:
+      typeof o.minMagnitude === "number" && Number.isFinite(o.minMagnitude) ? o.minMagnitude : undefined,
+    region: validRegion(o.region),
     createdAt: typeof o.createdAt === "string" ? o.createdAt : now,
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : now,
   };
@@ -143,12 +184,16 @@ export class SubscriptionStore {
     return this.subs.get(channelId);
   }
 
-  // 🔄 購読の作成・更新。notifyKinds は渡された種別だけを上書きする
+  // 🔄 購読の作成・更新。notifyKinds は渡された種別だけを上書きする。
+  // 国外フィルタ（minMagnitude / region）も、渡された場合だけ
+  // 更新し、省略時は既存値を保つ（Global Aegis の upsert と同じ）
   upsert(input: {
     guildId: string;
     channelId: string;
     minScale?: number;
     notifyKinds?: Partial<Record<NotifyKind, boolean>>;
+    minMagnitude?: number;
+    region?: string;
   }): Subscription {
     const now = new Date().toISOString();
     const existing = this.subs.get(input.channelId);
@@ -157,6 +202,11 @@ export class SubscriptionStore {
       channelId: input.channelId,
       minScale: input.minScale ?? existing?.minScale ?? DEFAULT_MIN_SCALE,
       notifyKinds: { ...(existing?.notifyKinds ?? {}), ...validNotifyKinds(input.notifyKinds ?? {}) },
+      minMagnitude:
+        typeof input.minMagnitude === "number" && Number.isFinite(input.minMagnitude)
+          ? input.minMagnitude
+          : existing?.minMagnitude,
+      region: validRegion(input.region) ?? existing?.region,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -174,6 +224,13 @@ export class SubscriptionStore {
   // 📌 このイベントの通知先になる購読を返す
   targetsFor(event: A2sEventBase): Subscription[] {
     return this.list().filter((sub) => shouldNotify(sub, event));
+  }
+
+  // 🌍 国外地震の通知先になる購読を返す（英語プロファイル用。
+  // 判定は matchesForeignSubscription のみで、種別・最小震度の
+  // 日本語側フィルタは適用しない）
+  targetsForForeignQuake(event: QuakeEvent): Subscription[] {
+    return this.list().filter((sub) => matchesForeignSubscription(sub, event));
   }
 
   // 📌 種別だけで通知先を返す（全解除のまとめ通知など、単一イベントに
