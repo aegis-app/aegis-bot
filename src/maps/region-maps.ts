@@ -86,7 +86,7 @@ const COUNTRY_NAME_JA: Record<string, string> = {
   Finland: "フィンランド", Iceland: "アイスランド", Czechia: "チェコ", Slovakia: "スロバキア",
   Croatia: "クロアチア", Serbia: "セルビア", Belarus: "ベラルーシ", Lithuania: "リトアニア",
   Latvia: "ラトビア", Estonia: "エストニア", Albania: "アルバニア", Montenegro: "モンテネグロ",
-  "North Macedonia": "北マケドニア", "Bosnia and Herz.": "ボスニア", Slovenia: "スロベニア",
+  Macedonia: "北マケドニア", "Bosnia and Herz.": "ボスニア", Slovenia: "スロベニア",
   Moldova: "モルドバ", Egypt: "エジプト", Libya: "リビア", Algeria: "アルジェリア",
   Morocco: "モロッコ", Tunisia: "チュニジア", Sudan: "スーダン", "S. Sudan": "南スーダン",
   Ethiopia: "エチオピア", Kenya: "ケニア", Tanzania: "タンザニア", Nigeria: "ナイジェリア",
@@ -104,6 +104,24 @@ const COUNTRY_NAME_JA: Record<string, string> = {
   "New Zealand": "ニュージーランド", "Papua New Guinea": "パプアニューギニア", Fiji: "フィジー",
   Vanuatu: "バヌアツ", "Solomon Is.": "ソロモン諸島", "Timor-Leste": "東ティモール",
   Brunei: "ブルネイ",
+  // 🏝️ 島嶼・海外領土など（bbox が広くラベル対象になりやすいもの）
+  "N. Mariana Is.": "北マリアナ諸島", Guam: "グアム", Greenland: "グリーンランド",
+  "New Caledonia": "ニューカレドニア", "Marshall Is.": "マーシャル諸島",
+  Micronesia: "ミクロネシア", Samoa: "サモア", Tonga: "トンガ", Palau: "パラオ",
+  Kiribati: "キリバス",
+  "Puerto Rico": "プエルトリコ", Haiti: "ハイチ", "Dominican Rep.": "ドミニカ共和国",
+  Jamaica: "ジャマイカ", Bahamas: "バハマ", "Trinidad and Tobago": "トリニダード・トバゴ",
+  "Falkland Is.": "フォークランド諸島", "Fr. Polynesia": "フランス領ポリネシア",
+  "W. Sahara": "西サハラ",
+  Palestine: "パレスチナ", Lebanon: "レバノン", Cyprus: "キプロス", "N. Cyprus": "北キプロス",
+  Kosovo: "コソボ", Luxembourg: "ルクセンブルク", Malawi: "マラウイ", Lesotho: "レソト",
+  Liberia: "リベリア", Guinea: "ギニア", "Guinea-Bissau": "ギニアビサウ", Togo: "トーゴ",
+  Benin: "ベナン", "Burkina Faso": "ブルキナファソ", "Central African Rep.": "中央アフリカ",
+  "Côte d'Ivoire": "コートジボワール", Congo: "コンゴ", "Dem. Rep. Congo": "コンゴ民主共和国",
+  Gabon: "ガボン", "Eq. Guinea": "赤道ギニア", Rwanda: "ルワンダ", Burundi: "ブルンジ",
+  Mauritius: "モーリシャス", Seychelles: "セーシェル", Comoros: "コモロ",
+  "Dominica": "ドミニカ国", Grenada: "グレナダ", "Saint Lucia": "セントルシア",
+  Antarctica: "南極",
 };
 
 export function countryNameJa(name: string): string {

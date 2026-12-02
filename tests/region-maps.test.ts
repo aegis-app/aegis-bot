@@ -40,6 +40,8 @@ test("countryAt: 陸は国を返し、海は null、日本は Japan", () => {
 test("countryNameJa: 主要国は日本語、未登録は原名", () => {
   assert.equal(countryNameJa("United States of America"), "アメリカ");
   assert.equal(countryNameJa("Indonesia"), "インドネシア");
+  assert.equal(countryNameJa("N. Mariana Is."), "北マリアナ諸島");
+  assert.equal(countryNameJa("Macedonia"), "北マケドニア");
   assert.equal(countryNameJa("Narnia"), "Narnia");
 });
 
