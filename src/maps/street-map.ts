@@ -16,8 +16,17 @@
 // 公式データ由来の高精度な行政界に切り替える。
 // - 日本: 国土数値情報 行政区域データ（N03, 国土交通省）の
 //   全市区町村ポリゴン＋都道府県境ライン。
+// - 台湾: 内政部国土測繪中心の郷鎮市區界線（政府資料開放平臺
+//   dataset 7441、TWD97）。geoBoundaries の TWN は 2017 年
+//   ビンテージで彰化沿岸など現行境界と最大 2.6km（重心）ずれた
+//   ため公式データに置き換えた（2026-12-02 実測）。
 // - その他の国々: geoBoundaries (gbOpen) の ADM2（無い国は
 //   ADM1）。国ごとに bbox で選択的に読み込む。
+// ⚠️ NE 10m の海岸線は正確な境界に対して大きくずれる（実測:
+// 東京湾岸で中央値 594m / p90 1.9km、台湾北岸で中央値 664m）。
+// そのため高精度データのある国では、高精度ポリゴン自体を陸地
+// として描き直し、境界線が海岸線と一致するようにしている
+// （drawStreetMap 内「高精度ポリゴンを陸地として描き直す」）。
 // 高精度データのある国については NE の行政界（境界線）を描かず、
 // 行政名ラベルだけ NE admin_1 から補う。
 import { createCanvas, type SKRSContext2D } from "@napi-rs/canvas";
@@ -139,6 +148,7 @@ export interface AccurateView {
   countries: Set<string>;
   usedJp: boolean;
   usedGb: boolean;
+  usedTwn: boolean;
 }
 
 // 📐 高精度レイヤーを出す最大の表示幅（経度°）。これより広域では
@@ -203,24 +213,69 @@ export function loadAccurateAdmin(
   view: { minLon: number; minLat: number; maxLon: number; maxLat: number },
   spanLonDeg: number,
 ): AccurateView {
-  const out: AccurateView = { units: [], prefLines: [], countries: new Set(), usedJp: false, usedGb: false };
+  const out: AccurateView = { units: [], prefLines: [], countries: new Set(), usedJp: false, usedGb: false, usedTwn: false };
   if (spanLonDeg > ACCURATE_MAX_SPAN) return out;
-  for (const [iso, entry] of Object.entries(loadAccurateIndex())) {
+  const index = loadAccurateIndex();
+  const loaded: { iso: string; country: AccurateCountry; bbox: [number, number, number, number] }[] = [];
+  for (const [iso, entry] of Object.entries(index)) {
     const [minLon, minLat, maxLon, maxLat] = entry.bbox;
     if (maxLon < view.minLon || minLon > view.maxLon || maxLat < view.minLat || minLat > view.maxLat) continue;
     const country = loadAccurateCountry(iso);
     if (!country) continue;
+    loaded.push({ iso, country, bbox: entry.bbox });
+  }
+  // ⚠️ 領有主張の重なり対策: geoBoundaries の CHN には台湾の
+  // 郷鎮市區（台中市・台北市など）が重複収録されている。両方を
+  // 描くと二重線になり、ずれて見える原因になる（2026-12-02
+  // 実測で判明）。一般則として、bbox の小さい国（より限定的な
+  // データセット）の実ポリゴン内にラベル点が入る大きい国側の
+  // 単位は落とし、小さい国側のデータを優先する。判定は bbox
+  // ではなく実ポリゴンへの内外判定なので、バングラデシュを
+  // 囲むインドの地区のような正当な隣接単位は落とさない。
+  const area = (b: [number, number, number, number]): number => (b[2] - b[0]) * (b[3] - b[1]);
+  const pointInUnit = (lon: number, lat: number, u: StreetAdminUnit): boolean => {
+    let inside = false;
+    for (const ring of u.p) {
+      for (let i = 0; i < ring.length - 1; i++) {
+        const [x1, y1] = ring[i];
+        const [x2, y2] = ring[i + 1];
+        if ((y1 > lat) !== (y2 > lat)) {
+          const xin = x1 + ((lat - y1) * (x2 - x1)) / (y2 - y1);
+          if (lon < xin) inside = !inside;
+        }
+      }
+    }
+    return inside;
+  };
+  const suppressed = new Set<BBoxed<StreetAdminUnit>>();
+  for (const big of loaded) {
+    for (const small of loaded) {
+      if (big === small || area(big.bbox) <= area(small.bbox)) continue;
+      const [sMinX, sMinY, sMaxX, sMaxY] = small.bbox;
+      for (const u of big.country.units) {
+        if (u.v.lon < sMinX || u.v.lon > sMaxX || u.v.lat < sMinY || u.v.lat > sMaxY) continue;
+        const host = small.country.units.find(
+          (s) => u.v.lon >= s.minX && u.v.lon <= s.maxX && u.v.lat >= s.minY && u.v.lat <= s.maxY &&
+            pointInUnit(u.v.lon, u.v.lat, s.v),
+        );
+        if (host) suppressed.add(u);
+      }
+    }
+  }
+  const hitsView = (b: { minX: number; minY: number; maxX: number; maxY: number }): boolean =>
+    b.maxX >= view.minLon && b.minX <= view.maxLon && b.maxY >= view.minLat && b.minY <= view.maxLat;
+  for (const { iso, country } of loaded) {
+    const units = country.units.filter((u) => !suppressed.has(u));
     // 📌 push(...arr) は要素数が多いと引数上限で落ちるためループで
-    for (const u of country.units) out.units.push(u);
+    for (const u of units) out.units.push(u);
     for (const l of country.prefLines) out.prefLines.push(l);
     out.countries.add(iso);
     // 出典の出し分けは「実際に表示範囲へ描かれるデータがある国」
     // で判定する（ロシアやフランスのように bbox が地球規模の国を
     // 読み込んだだけで出典に出さない）
-    const hitsView = (b: { minX: number; minY: number; maxX: number; maxY: number }): boolean =>
-      b.maxX >= view.minLon && b.minX <= view.maxLon && b.maxY >= view.minLat && b.minY <= view.maxLat;
-    if (country.units.some(hitsView) || country.prefLines.some(hitsView)) {
+    if (units.some(hitsView) || country.prefLines.some(hitsView)) {
       if (iso === "JPN") out.usedJp = true;
+      else if (iso === "TWN") out.usedTwn = true;
       else out.usedGb = true;
     }
   }
@@ -349,6 +404,32 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.lineWidth = Math.max(1.2, 2 * scale);
   ctx.stroke();
 
+  // 🎯 高精度ポリゴンを陸地として描き直す（範囲が狭いときだけ）。
+  // NE の海岸線は正確な行政界から中央値で数百 m ずれるため、NE の
+  // 陸地の上に境界線だけ重ねると線が海岸から浮いて見える。そこで
+  // (1) 境界リングを太い海色の帯（±2.2km、NE 誤差 p90 ≒ 1.9km を
+  // カバー）でなぞって NE の海岸線と陸地のはみ出しを消し、
+  // (2) 高精度ポリゴンを陸色で塗り直す（帯の陸側と内陸の境界帯は
+  // 塗りで戻る）。これで海岸線は正確な境界と一致する。
+  const acc = loadAccurateAdmin(view, lonSpan);
+  if (acc.units.length > 0) {
+    ctx.beginPath();
+    for (const u of acc.units) {
+      if (!hits(u)) continue;
+      for (const ring of u.v.p) {
+        traceLine(ring);
+        ctx.closePath();
+      }
+    }
+    ctx.strokeStyle = SEA;
+    ctx.lineWidth = Math.max(2, 4.4 * pxPerKm);
+    ctx.stroke();
+    ctx.beginPath();
+    for (const u of acc.units) if (hits(u)) tracePoly(u.v.p);
+    ctx.fillStyle = LAND;
+    ctx.fill("evenodd");
+  }
+
   // ⛰️ 陰影起伏（標高グリッドから。線引きではなく陰影のみ。
   // 平地は中立グレー＝変化なしになるよう overlay 合成する。
   // 海（標高0以下）は陰影を付けない）
@@ -420,9 +501,6 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   for (const l of data.lakes) if (hits(l)) tracePoly(l.v);
   ctx.fillStyle = SEA;
   ctx.fill("evenodd");
-
-  // 🎯 高精度行政界（範囲が狭いときだけ。国ごとに選択読込）
-  const acc = loadAccurateAdmin(view, lonSpan);
 
   // 🏛️ 行政界（境界線のみ。塗りはしない）。細かい階層（admin_2）
   // を細く薄く、先に描き、admin_1 を少し強く重ねる。隣接単位同士
@@ -582,15 +660,22 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     }
   }
 
-  // 🏷️ 出典（表示に使ったデータセットに応じて出し分ける。
-  // 日本の市区町村データがあるときは国土数値情報の指定表記を含める）
-  const creditParts = ["Natural Earth・標高データ"];
-  if (acc.usedJp) creditParts.push("国土数値情報（行政区域データ）（国土交通省）を加工");
+  // 🏷️ 出典（地図上は短縮表記。実際に描いたライセンス必須の
+  // 出典だけを短い名前で ・ 連結する。Natural Earth はパブリック
+  // ドメイン、標高データも含め、全出典の正式な帰属表示は
+  // リポジトリの README / CREDITS 側に置く方針のため、ここには
+  // 載せない。ライセンス必須の出典が何も描かれていない表示
+  // （NE フォールバックのみ）では出典行自体を出さない）
+  const creditParts: string[] = [];
+  if (acc.usedJp) creditParts.push("国土数値情報");
+  if (acc.usedTwn) creditParts.push("内政部国土測繪中心");
   if (acc.usedGb) creditParts.push("geoBoundaries");
-  ctx.font = `${Math.max(11, 17 * scale)}px ${FONT}`;
-  ctx.textAlign = "left";
-  ctx.fillStyle = "rgba(70,90,100,0.9)";
-  ctx.fillText(`出典: ${creditParts.join("、")} より作成`, rect.x + 10 * scale, rect.y + rect.h - 10 * scale);
+  if (creditParts.length > 0) {
+    ctx.font = `${Math.max(11, 17 * scale)}px ${FONT}`;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(70,90,100,0.9)";
+    ctx.fillText(`出典: ${creditParts.join("・")}`, rect.x + 10 * scale, rect.y + rect.h - 10 * scale);
+  }
 
   ctx.restore();
 }
