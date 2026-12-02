@@ -239,7 +239,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
     .setColor(0x42a5f5)
     .setDescription(
       [
-        "A.E.G.I.S は、A.A.S（Aegis Alert System）から受け取った防災情報を Discord に届ける Bot です。",
+        "A.E.G.I.S は、A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に届ける Bot です。",
         "",
         "**コマンド**",
         "`/subscribe` — このチャンネルで通知を開始する（種別ごとの ON/OFF と最小震度を指定できます）",

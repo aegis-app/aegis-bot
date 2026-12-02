@@ -62,7 +62,7 @@ A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に�
 
 ## 6. マスターデータ
 
-- 全9データセット（stations / station-prefs / tsunami-stations / tsunami-zones / coastline / eew-polygons / volcanoes / rivers / amedas）を A2S から取得する。Bot 側にデータセットは同梱しない。
+- ハブが配信するマスターデータセット（stations / station-prefs / tsunami-stations / tsunami-zones / coastline / eew-polygons / volcanoes / rivers / amedas など）を A2S から取得する。Bot 側にデータセットは同梱しない。
 - 起動時に stations と station-prefs を読み込んで索引化し、他は遅延取得＋キャッシュ（失敗はキャッシュせず再試行）。
 
 ## 7. 開発手順
