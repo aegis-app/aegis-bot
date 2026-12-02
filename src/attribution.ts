@@ -64,8 +64,9 @@ export function quakeDataCredit(e: QuakeEvent): string {
   return hasForeignAgency ? quakeAgencyText(e) : "気象庁（P2P地震情報）";
 }
 
-// 🗾 地震レポート図のクレジット全体（地図帰属は OSM 切替の対象
-// として従来の「地図: 国土地理院」を保つ）
+// 🗾 地震レポート図のクレジット全体（「地図: 国土地理院」の部分は
+// プレースホルダで、assembleReportMap が実際に描いた境界データの
+// 出典へ書き換える。COMMON-SPEC §7 のクレジット方式）
 export function quakeMapCredit(e: QuakeEvent): string {
   return `地図: 国土地理院 / 震度: ${quakeDataCredit(e)}｜A.A.S 編集電文`;
 }

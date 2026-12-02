@@ -11,14 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { prefScaleLine, tsunamiKindLabel } from "../src/embeds/quake.js";
 import { bundledFontsDir, isFallbackFontRegistered } from "../src/fonts.js";
-import {
-  computeMapView,
-  MAP_H,
-  MAP_W,
-  mapCreditForSource,
-  tileSourceForView,
-  tileUrlFor,
-} from "../src/maps/core.js";
+import { mapCreditForSources } from "../src/maps/core.js";
 import {
   buildQuakeMapPng,
   quakeMapPoints,
@@ -138,43 +131,25 @@ test("国外地震レポート図: 自身の座標だけでも PNG が生成で�
 });
 
 // ------------------------------------------
-// 🌏 タイルソースの選択
+// 🗾 下地クレジット（自前描画の境界データ出典）
 // ------------------------------------------
-test("タイル選択: 台湾中心のビューは OSM、国内中心のビューは GSI", () => {
-  const taiwan = computeMapView(
-    [
-      { lat: 24.25, lon: 121.68 },
-      { lat: 24.64, lon: 121.57 },
-    ],
-    MAP_W,
-    MAP_H,
-  );
-  assert.equal(tileSourceForView(taiwan, MAP_W, MAP_H), "osm");
-  const gunma = computeMapView([{ lat: 36.3, lon: 139.0 }], MAP_W, MAP_H);
-  assert.equal(tileSourceForView(gunma, MAP_W, MAP_H), "gsi");
-  // 📌 全国概観図の中心（日本全域）も GSI のまま
-  const overview = computeMapView(
-    [
-      { lat: 24.0, lon: 124.0 },
-      { lat: 46.0, lon: 146.5 },
-    ],
-    MAP_W,
-    MAP_H,
-  );
-  assert.equal(tileSourceForView(overview, MAP_W, MAP_H), "gsi");
-});
-
-test("タイル URL: ソースごとに正しい配信元になる", () => {
-  assert.equal(tileUrlFor("osm", 9, 10, 20), "https://tile.openstreetmap.org/9/10/20.png");
-  assert.equal(tileUrlFor("gsi", 9, 10, 20), "https://cyberjapandata.gsi.go.jp/xyz/pale/9/10/20.png");
-});
-
-test("クレジット: OSM のとき地図帰属だけが差し替わり、データ出典は残る", () => {
+// 📌 旧タイル時代の「タイル選択／URL／OSM 切替」テストは、下地が
+// 自前描画へ移行したため、実際に描いた出典への書換えテストに置換
+test("クレジット: 描いた境界データの出典だけが地図帰属に入り、データ出典は残る", () => {
   const credit = "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文";
-  assert.equal(mapCreditForSource(credit, "gsi"), credit);
   assert.equal(
-    mapCreditForSource(credit, "osm"),
-    "地図: © OpenStreetMap contributors / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    mapCreditForSources(credit, ["国土数値情報"]),
+    "地図: 国土数値情報 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+  );
+  assert.equal(
+    mapCreditForSources(credit, ["内政部国土測繪中心", "geoBoundaries"]),
+    "地図: 内政部国土測繪中心・geoBoundaries / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+  );
+  // 📌 ライセンス必須の出典が何も描かれていない場合は地図帰属
+  // 自体を出さない（COMMON-SPEC §7 のクレジット方式）
+  assert.equal(
+    mapCreditForSources(credit, []),
+    "震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
   );
 });
 
