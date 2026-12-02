@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の全15種別を定義し、フェーズ2で扱いを広げられる
+// 種別そのものは A2S の全18種別を定義し、フェーズ2で扱いを広げられる
 // ようにしておく。
 
 // ------------------------------------------
@@ -25,7 +25,10 @@ export type EventKind =
   | "river"
   | "dam"
   | "heat"
-  | "evacuation";
+  | "evacuation"
+  | "quake-advisory"
+  | "weather-info"
+  | "power-outage";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -43,6 +46,9 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "dam",
   "heat",
   "evacuation",
+  "quake-advisory",
+  "weather-info",
+  "power-outage",
 ];
 
 // ------------------------------------------
@@ -109,6 +115,22 @@ export interface QuakeEvent extends A2sEventBase {
   // ハブが座標を持っている場合だけ付く（国外の観測点など、日本の
   // 観測点マスターに無い点の描画に使う。Issue #28）
   points: { pref: string; name: string; scale: number; isArea: boolean; lat?: number; lon?: number }[];
+  // 📳 長周期地震動の観測情報（VXSE62 由来、DMDSS 経路のみ）。
+  // 欠落は未知、ストア読込では null へ治癒される（ハブの作法）
+  lg?: QuakeLgInfo | null;
+}
+
+// 📳 長周期地震動の観測情報（ハブの QuakeLgInfo と同形）。
+// 階級は震度階級とは別の長周期地震動階級（1〜4 の素の整数）
+export interface QuakeLgInfo {
+  // 📳 イベント全体の最大長周期地震動階級
+  maxLgInt: number;
+  // 📌 長周期地震動のカテゴリ。読めなければ null
+  category: number | null;
+  // 📳 都道府県・区域ごとの最大長周期地震動階級
+  areas: { pref: string; name: string; maxLgInt: number }[];
+  // 📳 観測点ごとの長周期地震動階級
+  stations: { name: string; lgInt: number }[];
 }
 
 // ------------------------------------------
@@ -151,13 +173,32 @@ export interface EewEvent extends A2sEventBase {
   depthKm: number | null;
   // 🕐 都道府県ごとの主要動到達予想時刻
   areaArrivals: { pref: string; arrivalTime: string }[];
-  // 📍 細分区域ごとの予想震度。scaleTo が 99 は「〜程度以上」、null は上限なし
-  areaScales: { pref: string; name: string; scale: number; scaleTo: number | null }[];
+  // 📍 細分区域ごとの予想震度。scaleTo が 99 は「〜程度以上」、null は上限なし。
+  // lgFrom / lgTo は区域ごとの予想長周期地震動階級（1〜4 の素の整数、
+  // DMDSS 由来の区域だけが持つ。概念が無い経路・区域では欠落または null）
+  areaScales: { pref: string; name: string; scale: number; scaleTo: number | null; lgFrom?: number | null; lgTo?: number | null }[];
+  // 📳 予想長周期地震動階級のイベント最大（1〜4 の素の整数）。
+  // DMDSS 経路だけが持ち、他経路では欠落（undefined = 未知）
+  lgForecast?: { from: number; to: number | null } | null;
 }
 
 // ------------------------------------------
 // 🌊 津波情報
 // ------------------------------------------
+// 🌊 津波の観測値1件（ハブの TsunamiObservation と同形）
+export interface TsunamiObservation {
+  // 📍 観測地点名
+  station: string;
+  // 🕐 観測時刻（JST 表記）
+  observedAt: string;
+  // 📏 観測された津波の高さ（m）。数値が読めなければ null
+  height: number | null;
+  // 📏 高さの原文ラベル（例 "0.5m"、"微弱" 等）
+  heightLabel: string;
+  // 🌊 沖合観測かどうか（false は沿岸観測）
+  offshore: boolean;
+}
+
 export interface TsunamiEvent extends A2sEventBase {
   // 📌 イベント種別（A2S の kind）
   kind: "tsunami";
@@ -167,6 +208,8 @@ export interface TsunamiEvent extends A2sEventBase {
   cancelled: boolean;
   // 📌 最も高いグレード（MajorWarning / Warning / Watch / Unknown）
   grade: string;
+  // 🌊 津波の観測値（観測情報由来）。予報だけのイベントでは欠落または空配列
+  observations?: TsunamiObservation[];
   // 📍 対象地域
   areas: {
     // 📌 名称
@@ -696,7 +739,7 @@ export interface EvacuationEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全15種別）
+// 📡 自動通知の対象になるイベント（A2S の全18種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -713,13 +756,128 @@ export type NotifiableEvent =
   | RiverEvent
   | DamEvent
   | HeatEvent
-  | EvacuationEvent;
+  | EvacuationEvent
+  | QuakeAdvisoryEvent
+  | WeatherInfoEvent
+  | PowerOutageEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
 
 export function isNotifiableEvent(e: A2sEventBase): e is NotifiableEvent {
   return (NOTIFIABLE_KINDS as readonly string[]).includes(e.kind);
+}
+
+// ------------------------------------------
+// 🌏 地震関連の臨時・解説情報
+// ------------------------------------------
+// 📌 南海トラフ地震臨時情報・関連解説情報、北海道・三陸沖後発地震
+// 注意情報を1種別にまとめ、系統は category で区別する（ハブの作法）
+export type QuakeAdvisoryCategory = "nankai-temporary" | "nankai-commentary" | "hokkaido-sanriku";
+
+export interface QuakeAdvisoryEvent extends A2sEventBase {
+  kind: "quake-advisory";
+  // 📌 電文の系統
+  category: QuakeAdvisoryCategory;
+  // 📌 臨時情報のキーワード（VYSE50 のみ。それ以外は null）
+  keyword: string | null;
+  // 🏢 発表官署
+  office: string;
+  // 📢 標題
+  title: string;
+  // 📢 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（= reportDatetime）
+  time: string;
+}
+
+// ------------------------------------------
+// 🌦️ 気象情報
+// ------------------------------------------
+export type WeatherInfoCategory = "大雨" | "大雪・暴風雪" | "台風" | "高温" | "低温" | "少雨" | "早期天候" | "その他";
+
+export interface WeatherInfoEvent extends A2sEventBase {
+  kind: "weather-info";
+  // 🏢 発表官署
+  office: string;
+  // 📢 標題
+  title: string;
+  // 📌 分類（標題のキーワードから導出）
+  category: WeatherInfoCategory;
+  // 📍 対象地域
+  areas: string[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（= reportDatetime）
+  time: string;
+  // 📢 見出し文
+  headline: string;
+  // 📝 本文
+  text: string;
+}
+
+// ------------------------------------------
+// 🔌 停電情報
+// ------------------------------------------
+export type PowerOutageTransition = "occurred" | "grew" | "shrank" | "changed" | "recovered";
+
+export interface PowerOutageDistrict {
+  name: string;
+  households: number | null;
+  householdsLabel: string;
+  lessThan: boolean;
+}
+
+export interface PowerOutageMunicipality {
+  name: string;
+  households: number | null;
+  householdsLabel: string;
+  lessThan: boolean;
+  districts?: PowerOutageDistrict[];
+}
+
+// 🏢 停電情報の事業者識別子（ハブの PowerOutageUtilityId と同値集合）
+export type PowerOutageUtilityId =
+  | "tepco-pg"
+  | "hepco-nw"
+  | "tohoku-nw"
+  | "hokuriku-td"
+  | "chuden-pg"
+  | "yonden-td"
+  | "kyuden-td"
+  | "kansai-td"
+  | "okiden";
+
+export interface PowerOutageEvent extends A2sEventBase {
+  kind: "power-outage";
+  // 🏢 事業者識別子
+  utilityId: PowerOutageUtilityId;
+  // 🏢 事業者名（表示用）
+  utilityName: string;
+  // 📍 都道府県コード（2桁）
+  prefCode: string;
+  // 📍 都道府県名
+  prefName: string;
+  // 🔌 状態（recovered は配信専用）
+  status: "ongoing" | "recovered";
+  // 🏙️ 停電中の市区町村
+  municipalities: PowerOutageMunicipality[];
+  // 🔢 県内の合計停電戸数。数値が1件も取れない場合は null
+  totalHouseholds: number | null;
+  // 🏷️ 合計の表示用文字列（合計が null の場合は ""）
+  totalHouseholdsLabel: string;
+  // 🕐 出典データの時点（ISO 8601）。無ければ null
+  reportedAt: string | null;
+  // 🕐 代表時刻（= reportedAt。無い場合は ""）
+  time: string;
+  // 🌐 出典ページの URL
+  sourceUrl: string;
+  // 🔄 遷移の注記（ハブが配信時にだけ付ける）
+  transition?: PowerOutageTransition;
 }
 
 // ------------------------------------------
