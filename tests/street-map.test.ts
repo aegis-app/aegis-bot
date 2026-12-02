@@ -80,13 +80,25 @@ test("accurate admin (JP): 国土数値情報の全市区町村が入ってい�
 });
 
 test("accurate admin (world): geoBoundaries の ADM2 が国別に入っている", () => {
-  const twn = loadAccurateCountry("TWN");
-  assert.ok(twn, "TWN が読み込めない");
-  assert.ok(twn.units.length > 300, `TWN units=${twn.units.length}`);
-  assert.ok(twn.units.some((u) => u.v.n.length > 0), "TWN に名前付き単位が無い");
   const usa = loadAccurateCountry("USA");
   assert.ok(usa, "USA が読み込めない");
   assert.ok(usa.units.some((u) => u.v.n === "Los Angeles"), "Los Angeles 郡が見つからない");
+});
+
+test("accurate admin (TWN): 台湾公式の郷鎮市區界線が入っている", () => {
+  // 出典は内政部国土測繪中心の公式データ（dataset 7441、TWD97）。
+  // geoBoundaries の 2017 年ビンテージは彰化沿岸で現行境界と
+  // 最大 2.6km ずれたため置き換えた（2026-12-02 実測）
+  const twn = loadAccurateCountry("TWN");
+  assert.ok(twn, "TWN が読み込めない");
+  assert.equal(twn.units.length, 368, `TWN units=${twn.units.length}`);
+  const tamsui = twn.units.find((u) => u.v.n === "淡水區");
+  assert.ok(tamsui, "淡水區が見つからない");
+  // 回帰防止: 淡水區のラベル点が既知の淡水付近（121.44, 25.17）
+  // から大きくずれていないこと（測地系ずれの再発検出）
+  assert.ok(Math.abs(tamsui.v.lon - 121.44) < 0.06, `淡水區 lon=${tamsui.v.lon}`);
+  assert.ok(Math.abs(tamsui.v.lat - 25.17) < 0.06, `淡水區 lat=${tamsui.v.lat}`);
+  assert.ok(tamsui.v.p.length > 0, "淡水區に境界リングが無い");
 });
 
 test("accurate admin: 表示範囲と幅で出し分ける", () => {
@@ -94,14 +106,15 @@ test("accurate admin: 表示範囲と幅で出し分ける", () => {
   const jp = loadAccurateAdmin({ minLon: 137.0, minLat: 35.8, maxLon: 138.6, maxLat: 36.6 }, 1.6);
   assert.ok(jp.usedJp && jp.countries.has("JPN"), "JPN が有効にならない");
   assert.ok(jp.units.length > 0 && jp.prefLines.length > 0);
-  // 台北付近 → geoBoundaries 側が有効
-  const tw = loadAccurateAdmin({ minLon: 120.9, minLat: 24.6, maxLon: 122.1, maxLat: 25.4 }, 1.2);
-  assert.ok(tw.usedGb && tw.countries.has("TWN"), "TWN が有効にならない");
-  assert.ok(!tw.usedJp);
+  // 台北付近 → 台湾公式データ側が有効（福建沿岸を含まない範囲で
+  // 確認する。広げると CHN の gb データも正当にヒットする）
+  const tw = loadAccurateAdmin({ minLon: 121.2, minLat: 24.8, maxLon: 122.05, maxLat: 25.35 }, 1.2);
+  assert.ok(tw.usedTwn && tw.countries.has("TWN"), "TWN が有効にならない");
+  assert.ok(!tw.usedJp && !tw.usedGb);
   // 広域表示では高精度レイヤーは出さない
   const wide = loadAccurateAdmin({ minLon: 130, minLat: 30, maxLon: 145, maxLat: 45 }, 15);
   assert.equal(wide.units.length, 0);
-  assert.ok(!wide.usedJp && !wide.usedGb);
+  assert.ok(!wide.usedJp && !wide.usedGb && !wide.usedTwn);
 });
 
 test("buildStreetMapPng: PNG が返る", async () => {
