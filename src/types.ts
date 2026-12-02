@@ -867,6 +867,7 @@ export type PowerOutageUtilityId =
   | "tohoku-nw"
   | "hokuriku-td"
   | "chuden-pg"
+  | "chugoku-nw"
   | "yonden-td"
   | "kyuden-td"
   | "kansai-td"
