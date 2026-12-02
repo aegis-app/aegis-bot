@@ -288,7 +288,7 @@ test("購読: 避難情報が未指定の既存購読では有効（既定 ON）
 
 test("種別登録: subscribe の選択肢とラベルに避難情報がある", () => {
   assert.ok(subscribableKinds().includes("evacuation"));
-  assert.equal(subscribableKinds().length, 15);
+  assert.equal(subscribableKinds().length, 18);
   assert.equal(KIND_LABELS["evacuation"], "避難情報");
 });
 

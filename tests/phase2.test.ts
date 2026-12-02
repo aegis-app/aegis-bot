@@ -224,7 +224,11 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["dam", { ...BASE, kind: "dam", key: "k", damCode: "1", name: "下久保ダム", riverName: "神流川", systemName: "利根川水系", storageLevel: 100, storageRate: 80, inflow: 10, outflow: 20, discharging: false, observedAt: "2026/11/28 07:00", time: "2026/11/28 07:10:00" }],
     ["heat", heat()],
     ["evacuation", { ...BASE, kind: "evacuation", key: "k", prefCode: "10", prefName: "群馬県", cityCode: "102024", cityName: "高崎市", status: "issued", maxLevel: 4, headline: "", announcedAt: "2026/11/28 07:00", time: "2026/11/28 07:00", districts: [], totalHouseholds: null, totalPeople: null, official: true, sourceUrl: "https://example.com" }],
+    ["quake-advisory", { ...BASE, kind: "quake-advisory", key: "k", category: "nankai-temporary", keyword: "巨大地震注意", office: "気象庁", title: "南海トラフ地震臨時情報", headline: "見出し", text: "本文", reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00" }],
+    ["weather-info", { ...BASE, kind: "weather-info", key: "k", office: "気象庁", title: "気象情報", category: "大雨", areas: ["群馬県"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", headline: "見出し", text: "本文" }],
+    ["power-outage", { ...BASE, kind: "power-outage", key: "k", utilityId: "tepco-pg", utilityName: "東京電力パワーグリッド", prefCode: "10", prefName: "群馬県", status: "ongoing", municipalities: [], totalHouseholds: 100, totalHouseholdsLabel: "約100軒", reportedAt: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com", transition: "occurred" }],
   ];
+  assert.equal(kinds.length, 18);
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
     assert.ok(embed.title, `${kind} の Embed にタイトルがある`);
