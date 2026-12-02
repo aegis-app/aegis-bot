@@ -8,6 +8,7 @@ import { EmbedBuilder } from "discord.js";
 import type { EewEvent } from "../types.js";
 import { setEventTimestamp } from "./common.js";
 import { scaleLabel, scaleRangeLabel, depthLabel, magnitudeLabel } from "../scale.js";
+import { lgRangeLabel } from "./lg.js";
 
 export const EEW_WARN_FOOTER = "出典: 気象庁 緊急地震速報（警報）｜A.A.S 編集電文";
 export const EEW_FORECAST_FOOTER = "出典: 気象庁 緊急地震速報（予報）｜A.A.S 編集電文";
@@ -42,7 +43,11 @@ export function areaScaleLine(e: EewEvent, limit = 8): string {
   const sorted = [...e.areaScales].sort((a, b) => b.scale - a.scale);
   const parts = sorted
     .slice(0, limit)
-    .map((a) => `${a.name} ${scaleRangeLabel(a.scale, a.scaleTo)}`);
+    .map((a) => {
+      // 📳 区域ごとの予想長周期地震動階級がある場合は震度の後ろに併記する
+      const lg = a.lgFrom !== null && a.lgFrom !== undefined ? `（長周期 ${lgRangeLabel(a.lgFrom, a.lgTo)}）` : "";
+      return `${a.name} ${scaleRangeLabel(a.scale, a.scaleTo)}${lg}`;
+    });
   const rest = sorted.length - parts.length;
   return parts.join(" / ") + (rest > 0 ? ` ほか${rest}地域` : "");
 }
@@ -69,6 +74,11 @@ export function buildEewEmbed(e: EewEvent): EmbedBuilder {
     );
   const guide = eewActionGuide(e);
   if (guide) embed.setDescription(guide);
+  // 📳 予想長周期地震動階級（イベント最大）。震度階級とは別の尺度
+  // のため、震度のラベル表は使わず素の整数で出す（共通仕様 §3.6）
+  if (!e.cancel && e.lgForecast) {
+    embed.addFields({ name: "予想長周期地震動", value: lgRangeLabel(e.lgForecast.from, e.lgForecast.to), inline: true });
+  }
   const line = areaScaleLine(e);
   if (line) embed.addFields({ name: "各地の予想震度", value: line });
   setEventTimestamp(embed, e.originTime);

@@ -10,6 +10,7 @@ import type { QuakeEvent } from "../types.js";
 import { setEventTimestamp } from "./common.js";
 import { scaleLabel, depthLabel, magnitudeLabel, TSUNAMI_KIND_TEXTS } from "../scale.js";
 import { regionLabel } from "../regions.js";
+import { lgClassLabel } from "./lg.js";
 import { quakeFooterText } from "../attribution.js";
 
 export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
@@ -112,6 +113,17 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
   embed.addFields({ name: "津波", value: tsunamiKindLabel(e.tsunamiKind, e.foreign), inline: true });
   const line = prefScaleLine(e);
   if (line) embed.addFields({ name: "各地の最大震度", value: line });
+  // 📳 観測された長周期地震動（VXSE62 由来がある場合のみ）。最大階級
+  // と区域別の内訳を出す。階級は震度とは別の 1〜4 の素の整数
+  if (e.lg) {
+    embed.addFields({ name: "最大長周期地震動", value: lgClassLabel(e.lg.maxLgInt), inline: true });
+    const lgAreas = [...e.lg.areas].sort((a, b) => b.maxLgInt - a.maxLgInt);
+    if (lgAreas.length > 0) {
+      const parts = lgAreas.slice(0, 10).map((a) => `${a.name} ${lgClassLabel(a.maxLgInt)}`);
+      const rest = lgAreas.length - parts.length;
+      embed.addFields({ name: "各地の長周期地震動", value: parts.join(" / ") + (rest > 0 ? ` ほか${rest}区域` : "") });
+    }
+  }
   if (e.foreign && e.tsunamiText) embed.setDescription(e.tsunamiText);
   setEventTimestamp(embed, e.foreign && e.originTime ? e.originTime : e.time);
   return embed;

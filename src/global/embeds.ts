@@ -95,6 +95,22 @@ export function buildAlertEmbed(event: QuakeEvent): EmbedBuilder {
   embed.addFields({ name: "Region", value: REGION_NAMES_EN[region], inline: true });
   embed.addFields({ name: "Sources", value: sourceNames(event.sources), inline: true });
 
+  // 📳 Observed long-period ground motion (LPGM class 1-4, a plain
+  // integer scale distinct from seismic intensity). Only DMDSS-fed
+  // events carry it, so the field appears only when present
+  if (event.lg) {
+    const areas = [...event.lg.areas]
+      .sort((a, b) => b.maxLgInt - a.maxLgInt)
+      .slice(0, 5)
+      .map((a) => `${a.name} Class ${a.maxLgInt}`)
+      .join(" / ");
+    embed.addFields({
+      name: "Long-Period Ground Motion",
+      value: `Max Class ${event.lg.maxLgInt}` + (areas ? ` — ${areas}` : ""),
+      inline: false,
+    });
+  }
+
   if (event.tsunamiText) {
     embed.addFields({ name: "Tsunami", value: event.tsunamiText, inline: false });
   }
