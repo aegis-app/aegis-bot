@@ -1,15 +1,17 @@
 // ==========================================
-// 🗺️ OSM 風ストリートマップ（自前描画）
+// 🗺️ シンプル地図（行政界＋地名、自前描画）
 // ==========================================
-// 📌 OpenStreetMap の標準レイヤーのような見た目（淡い陸色・
-// 水色の水域・色分けされた道路・地名ラベル）を、同梱データ
-// から自前で描く。データはすべて Natural Earth 10m
-// （パブリックドメイン。assets/osmstyle/）で、OSM のデータ
-// 自体は使わない（スタイルの模倣のみ）。陸地ポリゴンは
-// 世界地図と同じ countries-50m を使う。
-// 🎨 配色は OSM 標準レイヤーの慣例に寄せる: 陸 #f2efe9、
-// 水 #aad3df、市街地 #e3ddd3、高速/幹線 #e990a0、
-// 主要道路 #fdd7a1、一般主要道路は白＋グレーの縁取り。
+// 📌 詳細なストリートマップは廃止し、行政界（都道府県・郡）と
+// 行政名・地名だけを淡く描くシンプルな様式に統一した。
+// 道路・鉄道・河川などの線引きは一切描かない。残すのは
+// 海・陸・湖沼の塗り、陰影起伏、行政界の線、行政名と地名、
+// 海域名・地域名、震源マーカー、出典のみ。
+// データはすべて Natural Earth 10m（パブリックドメイン。
+// assets/osmstyle/）で、OSM のデータ自体は使わない。
+// 行政界は admin_1（州・県・都道府県）と admin_2（郡）。
+// ⚠️ NE 10m の admin_2 は米国の郡のみ収録で、日本・台湾には
+// 無い。日本は admin_1 の 47 都道府県、台湾は admin_1 の
+// 県・市（21）が最細レベルになる。
 import { createCanvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,34 +24,29 @@ import { loadWorldCountries } from "./world-map.js";
 // ------------------------------------------
 // 🗂️ データ読み込み（index.json の分割ファイル群）
 // ------------------------------------------
-export interface StreetRoad { c: number; l: [number, number][] }
-export interface StreetRiver { w: number; l: [number, number][] }
 export interface StreetPlace { n: string; lat: number; lon: number; pop: number; cap: number; rank: number }
 export interface StreetLabel { n: string; lat: number; lon: number; rank: number; cla?: string }
-export interface StreetAirport { n: string; lat: number; lon: number; iata: string }
+// 🏛️ 行政単位: 名前（日本語優先）＋ラベル点＋境界リング群
+// （リングは塗りではなく境界線のストローク専用に平坦化してある）
+export interface StreetAdminUnit { n: string; lat: number; lon: number; rank: number; p: [number, number][][] }
 
 interface BBoxed<T> { v: T; minX: number; minY: number; maxX: number; maxY: number }
 
 interface StreetData {
   land: BBoxed<[number, number][][]>[];
-  roads: BBoxed<StreetRoad>[];
-  railroads: BBoxed<[number, number][]>[];
-  rivers: BBoxed<StreetRiver>[];
   lakes: BBoxed<[number, number][][]>[];
-  urban: BBoxed<[number, number][][]>[];
-  parks: BBoxed<[number, number][][]>[];
-  glaciers: BBoxed<[number, number][][]>[];
+  admin1: BBoxed<StreetAdminUnit>[];
+  admin2: BBoxed<StreetAdminUnit>[];
   places: StreetPlace[];
   marineLabels: StreetLabel[];
   regionLabels: StreetLabel[];
-  airports: StreetAirport[];
 }
 
 let cached: StreetData | null = null;
 
-function bboxOfLine(l: [number, number][]): { minX: number; minY: number; maxX: number; maxY: number } {
+function bboxOfAdmin(u: StreetAdminUnit): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const [x, y] of l) {
+  for (const ring of u.p) for (const [x, y] of ring) {
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
@@ -70,11 +67,13 @@ function bboxOfPoly(p: [number, number][][]): { minX: number; minY: number; maxX
 }
 
 // 📂 同梱データを読む（失敗したら空データ。地図を止めない）
+// 📌 道路・鉄道・河川・市街地・緑地・氷河・空港のデータファイルは
+// assets に残してあるが、シンプル様式では読み込まない（描かない）
 export function loadStreetData(): StreetData {
   if (cached) return cached;
   const empty: StreetData = {
-    land: [], roads: [], railroads: [], rivers: [], lakes: [], urban: [],
-    parks: [], glaciers: [], places: [], marineLabels: [], regionLabels: [], airports: [],
+    land: [], lakes: [], admin1: [], admin2: [],
+    places: [], marineLabels: [], regionLabels: [],
   };
   try {
     const base = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "osmstyle");
@@ -86,17 +85,12 @@ export function loadStreetData(): StreetData {
     };
     cached = {
       land: readAll<[number, number][][]>("land").map((v) => ({ v, ...bboxOfPoly(v) })),
-      roads: readAll<StreetRoad>("roads").map((v) => ({ v, ...bboxOfLine(v.l) })),
-      railroads: readAll<[number, number][]>("railroads").map((v) => ({ v, ...bboxOfLine(v) })),
-      rivers: readAll<StreetRiver>("rivers").map((v) => ({ v, ...bboxOfLine(v.l) })),
       lakes: readAll<[number, number][][]>("lakes").map((v) => ({ v, ...bboxOfPoly(v) })),
-      urban: readAll<[number, number][][]>("urban").map((v) => ({ v, ...bboxOfPoly(v) })),
-      parks: readAll<[number, number][][]>("parks").map((v) => ({ v, ...bboxOfPoly(v) })),
-      glaciers: readAll<[number, number][][]>("glaciers").map((v) => ({ v, ...bboxOfPoly(v) })),
+      admin1: readAll<StreetAdminUnit>("admin1").map((v) => ({ v, ...bboxOfAdmin(v) })),
+      admin2: readAll<StreetAdminUnit>("admin2").map((v) => ({ v, ...bboxOfAdmin(v) })),
       places: readAll<StreetPlace>("places"),
       marineLabels: readAll<StreetLabel>("marine-labels"),
       regionLabels: readAll<StreetLabel>("region-labels"),
-      airports: readAll<StreetAirport>("airports"),
     };
   } catch {
     cached = empty;
@@ -109,11 +103,10 @@ export function streetDataCounts(): Record<string, number> {
   const d = loadStreetData();
   return {
     land: d.land.length,
-    roads: d.roads.length, railroads: d.railroads.length, rivers: d.rivers.length,
-    lakes: d.lakes.length, urban: d.urban.length, places: d.places.length,
-    parks: d.parks.length, glaciers: d.glaciers.length,
+    lakes: d.lakes.length,
+    admin1: d.admin1.length, admin2: d.admin2.length,
+    places: d.places.length,
     marineLabels: d.marineLabels.length, regionLabels: d.regionLabels.length,
-    airports: d.airports.length,
   };
 }
 
@@ -177,14 +170,8 @@ export interface StreetRect { x: number; y: number; w: number; h: number }
 
 const SEA = "#aad3df";
 const LAND = "#f7f4ee";
-const URBAN = "#e0d9cb";
-const ROAD_STYLE: Record<number, { fill: string; casing: string }> = {
-  0: { fill: "#e87f95", casing: "#bd4f68" },
-  1: { fill: "#f7c873", casing: "#cf9f45" },
-  2: { fill: "#ffffff", casing: "#989898" },
-};
 
-// 🖌️ rect 内に OSM 風ストリートマップを描く
+// 🖌️ rect 内にシンプル地図（行政界＋地名）を描く
 export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: StreetMapOptions): void {
   const data = loadStreetData();
   const cosLat = Math.max(0.2, Math.cos((opts.centerLat * Math.PI) / 180));
@@ -245,29 +232,9 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.lineWidth = Math.max(1.2, 2 * scale);
   ctx.stroke();
 
-  // 🏙️ 市街地
-  ctx.beginPath();
-  for (const u of data.urban) if (hits(u)) tracePoly(u.v);
-  ctx.fillStyle = URBAN;
-  ctx.fill("evenodd");
-
-  // 🌳 公園・保護区（緑地）
-  ctx.beginPath();
-  for (const p of data.parks) if (hits(p)) tracePoly(p.v);
-  ctx.fillStyle = "#aed69b";
-  ctx.fill("evenodd");
-
-  // 🧊 氷河・氷原
-  ctx.beginPath();
-  for (const g of data.glaciers) if (hits(g)) tracePoly(g.v);
-  ctx.fillStyle = "#f4f8fa";
-  ctx.fill("evenodd");
-  ctx.strokeStyle = "rgba(150,180,200,0.7)";
-  ctx.lineWidth = Math.max(1, 1.2 * scale);
-  ctx.stroke();
-
-  // ⛰️ 陰影起伏（標高グリッドから。平地は中立グレー＝変化なしに
-  // なるよう overlay 合成する。海（標高0以下）は陰影を付けない）
+  // ⛰️ 陰影起伏（標高グリッドから。線引きではなく陰影のみ。
+  // 平地は中立グレー＝変化なしになるよう overlay 合成する。
+  // 海（標高0以下）は陰影を付けない）
   if (opts.relief !== false && loadElevationGrid()) {
     const step = 2;
     const sw = Math.max(2, Math.floor(rect.w / step));
@@ -299,9 +266,9 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
         const aspect = Math.atan2(dzdy, -dzdx);
         let v = Math.sin(ALT) * Math.cos(slope) + Math.cos(ALT) * Math.sin(slope) * Math.cos(AZ - aspect);
         // 📌 5km グリッドでは勾配が補間で均され陰影が弱くなるため、
-        // 平地 (flat) からの偏差を拡大して尾根・谷の向きが読める
-        // コントラストにする
-        v = Math.max(0, Math.min(1, 0.5 + (v - flat) * 4.2));
+        // 平地 (flat) からの偏差を少し拡大する。ただしシンプル様式
+        // では陰影は控えめに留める（主役は行政界と地名）
+        v = Math.max(0, Math.min(1, 0.5 + (v - flat) * 3.4));
         const g = Math.round(v * 255);
         sImg.data[o] = sImg.data[o + 1] = sImg.data[o + 2] = g;
         sImg.data[o + 3] = 255;
@@ -314,7 +281,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     const base = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
     const bd = base.data;
     const sd = sImg.data;
-    const alpha = 0.6;
+    const alpha = 0.32;
     for (let y = 0; y < rect.h; y++) {
       const sy = Math.min(sh - 1, Math.floor(y / step));
       for (let x = 0; x < rect.w; x++) {
@@ -337,45 +304,27 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.fillStyle = SEA;
   ctx.fill("evenodd");
 
-  // 🏞️ 河川
-  for (const w of [1, 2]) {
+  // 🏛️ 行政界（境界線のみ。塗りはしない）。細かい階層（admin_2）
+  // を細く薄く、先に描き、admin_1 を少し強く重ねる。隣接単位同士
+  // で共有する境界は二重に描かれるが同色なので見た目は変わらない
+  const traceAdmin = (units: BBoxed<StreetAdminUnit>[]): void => {
     ctx.beginPath();
-    for (const r of data.rivers) if (r.v.w === w && hits(r)) traceLine(r.v.l);
-    ctx.strokeStyle = "#7fb6d5";
-    ctx.lineWidth = Math.max(1.2, (w === 2 ? 4.4 : 2.6) * scale);
-    ctx.stroke();
-  }
-
-  // 🚃 鉄道（白の下地＋濃グレーの破線）
-  ctx.beginPath();
-  for (const r of data.railroads) if (hits(r)) traceLine(r.v);
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = Math.max(1.8, 4.2 * scale);
-  ctx.stroke();
-  ctx.beginPath();
-  for (const r of data.railroads) if (hits(r)) traceLine(r.v);
-  ctx.strokeStyle = "#5f5f5f";
-  ctx.lineWidth = Math.max(1.2, 2.2 * scale);
-  ctx.setLineDash([9 * scale, 6 * scale]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // 🛣️ 道路（縁取り→塗りの順、一般→主要→幹線の順に重ねる）
-  // 📐 表示幅が狭い（拡大）ほど線を太くして、くっきり読めるように
-  // する（幅は px 固定だと縮小表示で埋もれるため）
-  const widthBoost = Math.min(2.2, Math.max(0.85, 1.7 / Math.max(0.3, lonSpan)));
-  for (const pass of ["casing", "fill"] as const) {
-    for (const cls of [2, 1, 0]) {
-      const st = ROAD_STYLE[cls];
-      ctx.beginPath();
-      for (const r of data.roads) if (r.v.c === cls && hits(r)) traceLine(r.v.l);
-      ctx.strokeStyle = pass === "casing" ? st.casing : st.fill;
-      const base = cls === 0 ? 10.5 : cls === 1 ? 7.5 : 5;
-      ctx.lineWidth = Math.max(1.2, base * scale * widthBoost * (pass === "casing" ? 1.4 : 1));
-      ctx.lineCap = "round";
-      ctx.stroke();
+    for (const u of units) {
+      if (!hits(u)) continue;
+      for (const ring of u.v.p) {
+        traceLine(ring);
+        ctx.closePath();
+      }
     }
-  }
+  };
+  traceAdmin(data.admin2);
+  ctx.strokeStyle = "rgba(133,122,110,0.55)";
+  ctx.lineWidth = Math.max(1, 1.5 * scale);
+  ctx.stroke();
+  traceAdmin(data.admin1);
+  ctx.strokeStyle = "rgba(105,95,88,0.8)";
+  ctx.lineWidth = Math.max(1.3, 2.3 * scale);
+  ctx.stroke();
 
   // 🌊⛰️ 海域名・地域名ラベル（広域表示のときだけ。斜体で
   // 水域名は青、地域名はグレー）
@@ -440,7 +389,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = Math.max(1.4, 2.2 * scale);
       ctx.stroke();
-      // 🏷️ ラベル（白のハロー付き＝OSM 風）
+      // 🏷️ ラベル（白のハロー付き）
       ctx.lineWidth = Math.max(2.6, 4.5 * scale);
       ctx.strokeStyle = "rgba(255,255,255,0.92)";
       ctx.strokeText(label, lx, ly);
@@ -448,36 +397,34 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       ctx.fillText(label, lx, ly);
     }
 
-    // ✈️ 空港（拡大表示のときだけ。地名ラベルとの重なりを避ける）
-    if (lonSpan <= 3) {
-      const fontSize = Math.max(13, 20 * scale);
+    // 🏛️ 行政名（ラベル点に小さく控えめに。表示幅が小さい
+    // ときだけ出す: admin_1 は概ね都道府県スケール、admin_2 は
+    // 郡スケール。地名ラベルとの重なりは placed で回避する）
+    const drawAdminLabels = (
+      units: BBoxed<StreetAdminUnit>[], maxSpan: number, baseSize: number,
+    ): void => {
+      if (lonSpan > maxSpan) return;
+      const fontSize = Math.max(13, baseSize * scale);
       ctx.font = `${fontSize}px ${FONT}`;
-      ctx.textAlign = "left";
-      for (const a of data.airports) {
-        if (a.lon < view.minLon || a.lon > view.maxLon || a.lat < view.minLat || a.lat > view.maxLat) continue;
-        const pt = project(a.lat, a.lon);
-        const label = a.iata ? `${placeNameJa(a.n, a.lat)} (${a.iata})` : placeNameJa(a.n, a.lat);
-        const tw = ctx.measureText(label).width;
-        const lx = pt.x + fontSize * 0.6;
-        const ly = pt.y + fontSize * 0.35;
-        const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 4 };
-        if (box.x1 > rect.x + rect.w || box.x0 < rect.x) continue;
+      ctx.textAlign = "center";
+      for (const u of units) {
+        if (u.v.lon < view.minLon || u.v.lon > view.maxLon || u.v.lat < view.minLat || u.v.lat > view.maxLat) continue;
+        const pt = project(u.v.lat, u.v.lon);
+        const tw = ctx.measureText(u.v.n).width;
+        const box = { x0: pt.x - tw / 2 - 2, y0: pt.y - fontSize, x1: pt.x + tw / 2 + 2, y1: pt.y + 4 };
+        if (box.x0 < rect.x || box.x1 > rect.x + rect.w) continue;
+        if (box.y0 < rect.y || box.y1 > rect.y + rect.h) continue;
         if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
         placed.push(box);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(2.4, 4.6 * scale), 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
-        ctx.fill();
-        ctx.strokeStyle = "#666666";
-        ctx.lineWidth = Math.max(1.2, 2 * scale);
-        ctx.stroke();
-        ctx.lineWidth = Math.max(2.2, 3.6 * scale);
-        ctx.strokeStyle = "rgba(255,255,255,0.9)";
-        ctx.strokeText(label, lx, ly);
-        ctx.fillStyle = "#444444";
-        ctx.fillText(label, lx, ly);
+        ctx.lineWidth = Math.max(2.4, 4 * scale);
+        ctx.strokeStyle = "rgba(255,255,255,0.8)";
+        ctx.strokeText(u.v.n, pt.x, pt.y);
+        ctx.fillStyle = "rgba(92,84,76,0.95)";
+        ctx.fillText(u.v.n, pt.x, pt.y);
       }
-    }
+    };
+    drawAdminLabels(data.admin1, 6, 21);
+    drawAdminLabels(data.admin2, 1.6, 18);
   }
 
   // 📌 震源マーカー（ファミリー共通の様式）
@@ -497,7 +444,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.restore();
 }
 
-// 🖼️ 単体確認用: 見出し付き 2560×1440 のストリートマップ画像
+// 🖼️ 単体確認用: 見出し付き 2560×1440 のシンプル地図画像
 export async function buildStreetMapPng(
   opts: StreetMapOptions & { title?: string; subtitle?: string },
 ): Promise<Buffer> {
@@ -510,9 +457,9 @@ export async function buildStreetMapPng(
   ctx.textAlign = "left";
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 58px ${FONT}`;
-  ctx.fillText(opts.title ?? "ストリートマップ", 48, 92);
+  ctx.fillText(opts.title ?? "周辺地図", 48, 92);
   if (opts.subtitle) {
-    const tw = ctx.measureText(opts.title ?? "ストリートマップ").width;
+    const tw = ctx.measureText(opts.title ?? "周辺地図").width;
     ctx.font = `30px ${FONT}`;
     ctx.fillStyle = "rgba(200,220,235,0.85)";
     ctx.fillText(opts.subtitle, 48 + tw + 28, 92);
