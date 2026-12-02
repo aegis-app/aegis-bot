@@ -35,11 +35,12 @@ inventory and the decision log.
 
 ## Features
 
-- **All 18 A.A.S event kinds**: quake, EEW, tsunami, weather warnings,
+- **All 19 A.A.S event kinds**: quake, EEW, tsunami, weather warnings,
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
   heatstroke alerts, evacuation information, quake advisories,
-  weather information, and power outage information
+  weather information, power outage information, and telecom
+  outage information
 - **Report-style map images** (1280×720) for all 15 kinds — quakes,
   EEW, tsunamis, volcanoes, weather warnings, tornado advisories,
   record-breaking short-duration heavy rain, linear rain bands,
@@ -71,7 +72,7 @@ inventory and the decision log.
 
 | Command | Description | Notes |
 |---|---|---|
-| `/subscribe` | Start notifications in this channel | Per-kind on/off (all 18 kinds) and minimum intensity. Requires the Manage Channel permission |
+| `/subscribe` | Start notifications in this channel | Per-kind on/off (all 19 kinds) and minimum intensity. Requires the Manage Channel permission |
 | `/unsubscribe` | Stop notifications in this channel | Requires the Manage Channel permission |
 | `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of all 9 master datasets (index re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
