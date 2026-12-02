@@ -27,6 +27,7 @@ import {
 import { dateValues } from "./core.js";
 import { pointInPolygon, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
 import { drawWorldMap, useWorldOverview } from "./world-map.js";
+import { drawRegionMap, regionForHypo } from "./region-maps.js";
 
 // 📍 震度観測点の座標索引（addr → 座標）
 export type StationCoordIndex = ReadonlyMap<string, { lat: number; lon: number }>;
@@ -289,17 +290,21 @@ export async function buildQuakeMapPng(
   const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
   const items = quakePanelItems(e);
   const title = quakeMapTitle(points.length > 0);
-  // 🌏 遠方の国外地震は、概観図をオリジナル世界地図（自前描画、
-  // 日本中心）に切り替えて「世界のどこか」を示す。日本周辺の
-  // 国外・国内は従来のタイル概観図のまま
-  const worldOverview = e.foreign && useWorldOverview(hypo);
+  // 🌏 遠方の国外地震は、概観図をオリジナル地図（自前描画）に
+  // 切り替える。震源が属する地域があれば地域詳細図、無ければ
+  // 世界地図で「世界のどこか」を示す。日本周辺の国外・国内は
+  // 従来のタイル概観図のまま
+  const farForeign = e.foreign && useWorldOverview(hypo);
+  const overviewRegion = farForeign && hypo ? regionForHypo(hypo.lat, hypo.lon) : null;
   return assembleReportMap({
     titleMain: title.titleMain,
     titleSub: title.titleSub,
     issueTime: e.announcedTime || e.time,
     viewCoords: points.length === 0 && hypo ? quakeHypoFrameAnchors(hypo) : undefined,
-    overviewDraw: worldOverview
-      ? (ctx, rect, h) => drawWorldMap(ctx, rect, h ?? hypo)
+    overviewDraw: farForeign
+      ? overviewRegion
+        ? (ctx, rect, h) => drawRegionMap(ctx, rect, overviewRegion, h ?? hypo, { labels: false })
+        : (ctx, rect, h) => drawWorldMap(ctx, rect, h ?? hypo)
       : undefined,
     points,
     hypo,
