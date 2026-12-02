@@ -126,6 +126,10 @@ the release procedure. Design decisions are recorded in
 
 MIT — see [LICENSE](LICENSE).
 
+Full attribution for every data source used by the self-drawn maps
+(world overview, regional overviews, and the simple administrative
+map) is listed in [CREDITS.md](CREDITS.md).
+
 The bundled fonts in `assets/fonts/` (Noto Sans JP, with Noto Sans TC as
 a Traditional-Chinese fallback for foreign place names) are licensed
 under the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
