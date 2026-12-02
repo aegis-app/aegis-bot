@@ -74,6 +74,87 @@ export function aggregateQuakes(events: QuakeEvent[]): QuakeStats {
   return { count: events.length, maxEvent, scaleCounts, strongCount, bigMagnitudeCount, latest };
 }
 
+// ------------------------------------------
+// 🌍 地震イベントの出自分類
+// ------------------------------------------
+// 📌 日刊サマリーの集計単位。国外地震の「震度」は国内の気象庁
+// 震度階級とは限らない（台湾 CWA の震度は中央気象署の階級で、
+// 同じ「震度」という語でも物差しが違う）ため、国内の震度集計へ
+// 混ぜない（2026-12-02 の本番サマリーで、国外分が「震度不明」
+// として数えられ、台湾の地震が「最大震度の地震」に選ばれた）。
+// - domestic: 国内電文（foreign=false）。震度は気象庁震度階級
+// - taiwan: 台湾 CWA 経路の国外地震。maxScale は CWA の震度階級
+// - foreign: それ以外の国外地震（USGS / EMSC / BMKG / Wolfx）。
+//   震度階級は持たず、マグニチュードのみで集計する
+export type QuakeOrigin = "domestic" | "taiwan" | "foreign";
+
+// 🌍 イベントの出自を返す。CWA が統合経路に含まれる国外地震は
+// CWA の震度を保持しているため taiwan として扱う（出典表記の
+// 経路判定と同じく、sources が空なら source へフォールバック）
+export function quakeOrigin(e: QuakeEvent): QuakeOrigin {
+  if (!e.foreign) return "domestic";
+  const ids = e.sources && e.sources.length > 0 ? e.sources : [e.source];
+  return ids.includes("cwa") ? "taiwan" : "foreign";
+}
+
+export interface QuakeDaySummary {
+  // 🗾 国内分（気象庁震度階級）の集計
+  domestic: QuakeStats;
+  // 🌍 国外分（台湾を含む）の件数
+  foreignCount: number;
+  // 🌍 国外分の M5.0 以上の件数
+  foreignBigMagnitudeCount: number;
+  // 🌍 国外分で最大のマグニチュードの地震。無ければ null
+  foreignLargest: QuakeEvent | null;
+  // 🇹🇼 台湾分の件数
+  taiwanCount: number;
+  // 🇹🇼 台湾分で最大の CWA 震度の地震。無ければ null
+  taiwanLargest: QuakeEvent | null;
+  // 🔢 全件数
+  total: number;
+}
+
+// 🔢 日刊サマリー用に、出自ごとに分けて集計する。見出しの件数
+// （件数・震度別・最大震度）は国内分だけで数え、国外分は
+// マグニチュード基準の別枠、台湾分は CWA 震度の別枠で返す
+export function aggregateQuakesByOrigin(events: QuakeEvent[]): QuakeDaySummary {
+  const domesticEvents: QuakeEvent[] = [];
+  const taiwanEvents: QuakeEvent[] = [];
+  let foreignCount = 0;
+  let foreignBigMagnitudeCount = 0;
+  let foreignLargest: QuakeEvent | null = null;
+  for (const e of events) {
+    const origin = quakeOrigin(e);
+    if (origin === "domestic") {
+      domesticEvents.push(e);
+      continue;
+    }
+    foreignCount++;
+    if (e.magnitude !== null && e.magnitude >= 5) foreignBigMagnitudeCount++;
+    if (
+      e.magnitude !== null &&
+      (foreignLargest === null ||
+        e.magnitude > (foreignLargest.magnitude ?? Number.NEGATIVE_INFINITY))
+    ) {
+      foreignLargest = e;
+    }
+    if (origin === "taiwan") taiwanEvents.push(e);
+  }
+  let taiwanLargest: QuakeEvent | null = null;
+  for (const e of taiwanEvents) {
+    if (taiwanLargest === null || e.maxScale > taiwanLargest.maxScale) taiwanLargest = e;
+  }
+  return {
+    domestic: aggregateQuakes(domesticEvents),
+    foreignCount,
+    foreignBigMagnitudeCount,
+    foreignLargest,
+    taiwanCount: taiwanEvents.length,
+    taiwanLargest,
+    total: events.length,
+  };
+}
+
 // 🔢 震度別の件数を1行にまとめる（震度の高い順。不明は末尾）
 export function scaleCountsLine(stats: QuakeStats): string {
   const entries = [...stats.scaleCounts.entries()].sort((a, b) => {
