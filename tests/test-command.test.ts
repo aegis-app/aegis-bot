@@ -10,19 +10,27 @@ import { buildNotificationEmbed } from "../src/notify.js";
 import {
   TEST_FOOTER_SUFFIX,
   TEST_NOTICE,
+  TEST_SAMPLE_KINDS,
   buildTestEmbed,
   markAsTest,
   sampleEewEvent,
+  sampleEventForKind,
   sampleEvents,
+  samplePowerOutageEvent,
+  sampleQuakeAdvisoryEvent,
   sampleQuakeEvent,
+  sampleTelecomOutageEvent,
+  sampleTelecomOutageRecoveredEvent,
   sampleTsunamiEvent,
+  sampleWeatherInfoEvent,
 } from "../src/samples.js";
 import { buildEewMapPng } from "../src/maps/eew-map.js";
 import { buildPrefStationIndex, resolveEewAreaPoints } from "../src/maps/eew-area-coords.js";
 import { buildQuakeMapPng, quakeMapPoints } from "../src/maps/quake-map.js";
 import { buildTsunamiMapPng } from "../src/maps/tsunami-map.js";
 import { resolveTsunamiAreaPoints } from "../src/maps/tsunami-zones.js";
-import type { MasterDatasetInfo } from "../src/types.js";
+import { EVENT_KINDS, isNotifiableEvent } from "../src/types.js";
+import type { A2sEventBase, MasterDatasetInfo } from "../src/types.js";
 
 test("masterCountLines: 全12データセットを表示名つきで並べ、件数は桁区切り", () => {
   const index: MasterDatasetInfo[] = [
@@ -57,14 +65,78 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は3種別すべて、kind 指定で1件になる", () => {
-  assert.equal(sampleEvents(null).length, 3);
-  assert.equal(sampleEvents(undefined).length, 3);
+test("sampleEvents: 既定は全19種別（種別順）、kind 指定でその種別だけになる", () => {
+  const all = sampleEvents(null);
+  // 📌 19種別＋通信障害の復旧側で20件。並びは EVENT_KINDS の定義順で、
+  // 通信障害だけ発生側（degraded）・復旧側（recovered）が続く
+  assert.equal(all.length, 20);
+  assert.deepEqual(
+    all.map((e) => e.kind),
+    EVENT_KINDS.flatMap((k) => (k === "telecom-outage" ? [k, k] : [k])),
+  );
+  assert.deepEqual(sampleEvents(undefined).map((e) => e.kind), all.map((e) => e.kind));
+  assert.deepEqual(sampleEvents("unknown-kind").map((e) => e.kind), all.map((e) => e.kind));
+  for (const kind of EVENT_KINDS) {
+    const events = sampleEvents(kind);
+    assert.ok(events.length >= 1, kind);
+    assert.ok(events.every((e) => e.kind === kind), kind);
+  }
   assert.equal(sampleEvents("quake").length, 1);
-  assert.equal(sampleEvents("quake")[0].kind, "quake");
-  assert.equal(sampleEvents("eew")[0].kind, "eew");
-  assert.equal(sampleEvents("tsunami")[0].kind, "tsunami");
-  assert.equal(sampleEvents("unknown-kind").length, 3);
+  assert.equal(sampleEvents("telecom-outage").length, 2);
+  assert.deepEqual(
+    sampleEvents("telecom-outage").map((e) => (e.kind === "telecom-outage" ? e.status : "")),
+    ["degraded", "recovered"],
+  );
+});
+
+test("サンプル: 全19種別が実経路の検証（JSON 往復＋通知対象判定）を通る", () => {
+  assert.deepEqual([...TEST_SAMPLE_KINDS], [...EVENT_KINDS]);
+  for (const kind of EVENT_KINDS) {
+    const fixture = sampleEventForKind(kind);
+    // 📌 日時は全種別とも架空（2099年）で、実在の日時を含まない
+    assert.ok(JSON.stringify(fixture).includes("2099"), kind);
+    assert.ok(!JSON.stringify(fixture).includes("2026"), kind);
+    // 📌 SSE の実経路と同じく JSON として届く前提で往復させる
+    const roundTripped = JSON.parse(JSON.stringify(fixture)) as A2sEventBase;
+    assert.equal(roundTripped.kind, kind);
+    assert.equal(typeof roundTripped.key, "string");
+    assert.ok(isNotifiableEvent(roundTripped), kind);
+    // 📌 実ビルダーで Embed 化でき、タイトルが付く
+    const embed = buildNotificationEmbed(fixture).toJSON();
+    assert.ok(embed.title, kind);
+  }
+});
+
+test("サンプル: 種別ごとの目玉フィールドを持つ", () => {
+  // 📳 EEW は予想長周期地震動（イベント最大＋区域別）
+  const eew = sampleEewEvent();
+  assert.deepEqual(eew.lgForecast, { from: 2, to: 3 });
+  assert.ok(eew.areaScales.some((a) => a.lgFrom != null));
+  // 📳 地震は観測長周期地震動（最大＋区域別）
+  const quake = sampleQuakeEvent();
+  assert.equal(quake.lg?.maxLgInt, 3);
+  assert.ok((quake.lg?.areas.length ?? 0) >= 2);
+  // 🌊 津波は予報区と観測値（沿岸・沖合の両方）
+  const tsunami = sampleTsunamiEvent();
+  assert.ok(tsunami.areas.length >= 2);
+  assert.ok(tsunami.observations?.some((o) => !o.offshore));
+  assert.ok(tsunami.observations?.some((o) => o.offshore));
+  // 🔌 停電は発生（occurred）で、市区町村と戸数を持つ
+  const outage = samplePowerOutageEvent();
+  assert.equal(outage.transition, "occurred");
+  assert.equal(outage.status, "ongoing");
+  assert.ok(outage.municipalities.length >= 2);
+  assert.ok(outage.totalHouseholds !== null && outage.totalHouseholds > 0);
+  // 📶 通信障害は楽天モバイルの degraded、復旧側は recovered で対になる
+  const telecom = sampleTelecomOutageEvent();
+  assert.equal(telecom.carrier, "rakuten");
+  assert.equal(telecom.status, "degraded");
+  const recovered = sampleTelecomOutageRecoveredEvent();
+  assert.equal(recovered.status, "recovered");
+  assert.ok(recovered.endedAt);
+  // 📢 南海トラフ臨時情報はキーワード付き、気象情報は大雨の分類
+  assert.equal(sampleQuakeAdvisoryEvent().keyword, "巨大地震警戒");
+  assert.equal(sampleWeatherInfoEvent().category, "大雨");
 });
 
 test("サンプル: 日時は架空（2099年）で、地震の観測点は複数県にまたがる", () => {
@@ -75,7 +147,7 @@ test("サンプル: 日時は架空（2099年）で、地震の観測点は複�
   assert.equal(q.points.length, 25);
 });
 
-test("buildTestEmbed: 3種別ともテスト表記が付き、出典は残る", () => {
+test("buildTestEmbed: 全種別ともテスト表記が付き、出典は残る", () => {
   for (const event of sampleEvents(null)) {
     const embed = buildTestEmbed(event).toJSON();
     assert.ok(embed.footer?.text.endsWith(TEST_FOOTER_SUFFIX), `${event.kind} のフッター`);
@@ -196,7 +268,7 @@ test("コマンド定義: 購読変更とテスト投稿は定義側でも Manag
   assert.equal(byName.get("help")?.default_member_permissions, undefined);
 });
 
-test("コマンド定義: /test が kind の選択肢つきで登録される", () => {
+test("コマンド定義: /test の kind 選択肢は「すべて」＋全19種別（種別順）", () => {
   const json = commandDefinitions.map((c) => c.toJSON());
   const testCmd = json.find((c) => c.name === "test");
   assert.ok(testCmd);
@@ -205,6 +277,6 @@ test("コマンド定義: /test が kind の選択肢つきで登録される", 
     | undefined;
   assert.deepEqual(
     (kindOption?.choices ?? []).map((c) => c.value),
-    ["all", "quake", "eew", "tsunami"],
+    ["all", ...EVENT_KINDS],
   );
 });
