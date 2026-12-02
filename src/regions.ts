@@ -2,12 +2,12 @@
 // 🌍 国外地震の地域分類
 // ==========================================
 // 📌 震源の緯度経度から大まかな地域名を引くための分類。
-// 枠の定義は Global Aegis Bot（global-aegis-bot/src/regions.ts）と
-// 揃えてある（変更する場合は両方を直すこと）。ただしアメリカ枠の
-// 日付変更線またぎ（アリューシャン列島の正経度側）だけは、
-// 2026-11-30 にこちらへ先行して直したため、あちらの表とは
-// その1点だけ異なる（向こうへの反映は別途）。A.A.S が取り込む
-// 4地域（カムチャツカ・千島／台湾／フィリピン／インドネシア）を
+// 枠の定義は旧 Global Aegis Bot（global-aegis-bot/src/regions.ts）
+// と二重管理だったが、統合（英語プロファイルの取り込み）で
+// この表が唯一の正本になった。アメリカ枠の日付変更線またぎ
+// （アリューシャン列島の正経度側）は 2026-11-30 に両者へ反映
+// 済みの形を引き継いでいる。A.A.S が取り込む4地域
+// （カムチャツカ・千島／台湾／フィリピン／インドネシア）を
 // 広い大陸の枠より先に判定する。
 // 📌 これは表示用の粗い近似であり、地理的な厳密さは持たない。
 // 国外地震の通知で「どのあたりの地震か」を伝えるためだけに使う
@@ -53,6 +53,22 @@ export const REGION_LABELS: Record<RegionId, string> = {
   europe: "ヨーロッパ",
   africa: "アフリカ",
   other: "その他",
+};
+
+// 📝 地域の英語表示名（英語プロファイル用。global-aegis-bot の
+// REGION_NAMES と同一）
+export const REGION_NAMES_EN: Record<RegionId, string> = {
+  "kamchatka-kuril": "Kamchatka & Kuril Islands",
+  taiwan: "Taiwan",
+  philippines: "Philippines",
+  indonesia: "Indonesia",
+  asia: "Asia (other)",
+  oceania: "Oceania",
+  pacific: "Pacific Ocean",
+  americas: "Americas",
+  europe: "Europe",
+  africa: "Africa",
+  other: "Other",
 };
 
 interface Box {

@@ -6,6 +6,7 @@ import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent } from "./type
 import { isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore } from "./store.js";
+import { describeError } from "./log.js";
 import { EventStateTracker, type TrackDecision } from "./state.js";
 import { buildQuakeEmbed, isQuakeDetailStage } from "./embeds/quake.js";
 import { buildEewEmbed } from "./embeds/eew.js";
@@ -214,7 +215,7 @@ export class Notifier {
         attachment = (await this.maps.generate(event)) ?? undefined;
       } catch (err) {
         this.log(
-          `地図の生成に失敗しました (kind=${event.kind}): ${err instanceof Error ? err.message : String(err)}`,
+          `地図の生成に失敗しました (kind=${event.kind}): ${describeError(err)}`,
         );
       }
       if (attachment) embed.setImage(`attachment://${attachment.name}`);
@@ -235,7 +236,7 @@ export class Notifier {
       await this.sender.send(channelId, message);
     } catch (err) {
       this.log(
-        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+        `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
     }
   }
@@ -256,7 +257,7 @@ export class Notifier {
         return;
       } catch (err) {
         this.log(
-          `EEW のメッセージ編集に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)} — 新規投稿に切り替えます`,
+          `EEW のメッセージ編集に失敗しました (channel=${channelId}): ${describeError(err)} — 新規投稿に切り替えます`,
         );
         // 📌 このまま新規投稿にフォールバックする
       }
@@ -268,7 +269,7 @@ export class Notifier {
       delivered = true;
     } catch (err) {
       this.log(
-        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+        `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
     }
     if (!delivered) return; // 📌 既存の記録はそのまま残し、次の報で編集を再試行する
@@ -335,7 +336,7 @@ export class Notifier {
         return;
       } catch (err) {
         this.log(
-          `地震のメッセージ編集に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)} — 新規投稿に切り替えます`,
+          `地震のメッセージ編集に失敗しました (channel=${channelId}): ${describeError(err)} — 新規投稿に切り替えます`,
         );
         // 📌 このまま新規投稿にフォールバックする
       }
@@ -347,7 +348,7 @@ export class Notifier {
       delivered = true;
     } catch (err) {
       this.log(
-        `通知の送信に失敗しました (channel=${channelId}): ${err instanceof Error ? err.message : String(err)}`,
+        `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
     }
     if (!delivered) return; // 📌 既存の記録はそのまま残し、次の更新で再試行する

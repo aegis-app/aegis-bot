@@ -18,7 +18,7 @@ import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
 import { handleInteraction } from "./commands.js";
 import { registerCommands } from "./deploy.js";
 import { startPresence } from "./presence.js";
-import { createLogger } from "./log.js";
+import { createLogger, describeError } from "./log.js";
 
 // 🌊 A.E.G.I.S のエントリポイント。
 // Discord にログインし、A.A.S（A2S）へ SSE で接続して、防災情報の
@@ -120,7 +120,7 @@ async function main(): Promise<void> {
     try {
       await handleInteraction(interaction, ctx);
     } catch (err) {
-      commandLog(`コマンド処理に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      commandLog(`コマンド処理に失敗しました: ${describeError(err)}`);
       // 📣 未応答なら利用者にも一般的なエラー文を返す（Aegis Bot
       // 共通仕様 §6）。deferred 済みなら editReply で返す
       if (!interaction.replied) {
@@ -147,7 +147,7 @@ async function main(): Promise<void> {
       .then((count) => commandLog(`スラッシュコマンドを ${count} 件登録しました`))
       .catch((err) =>
         commandLog(
-          `スラッシュコマンドの登録に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+          `スラッシュコマンドの登録に失敗しました: ${describeError(err)}`,
         ),
       );
     startPresence(client, a2s);

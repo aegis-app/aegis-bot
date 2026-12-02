@@ -1,0 +1,223 @@
+// ==========================================
+// 🧩 英語プロファイルの Embed 構築
+// ==========================================
+// 📌 Global Aegis Bot（global-aegis-bot/src/embeds.ts）の移植。
+// 純粋なビルダー群で、discord.js の EmbedBuilder を返す。文言は
+// 全て英語、時刻は UTC＋Discord 相対時刻で出す（読者のクライア
+// ント側で「x 分前」と表示される）。
+
+import { EmbedBuilder } from "discord.js";
+import { classifyRegion, REGION_NAMES_EN } from "../regions.js";
+import { DEFAULT_MIN_MAGNITUDE, type Subscription } from "../store.js";
+import type { QuakeEvent } from "../types.js";
+import { quakeOriginMs } from "./types.js";
+
+// 📌 警報以外の Embed（status・latest・help）のフッター
+export const FOOTER_TEXT = "Global Aegis | Data via A.A.S (Aegis Alert System)";
+
+// 📌 警報のフッター（共通仕様 §5）: ブランドだけでなく、その
+// イベントに実際に寄与した情報源機関と A.A.S 経由であることを
+// 名乗る
+export function alertFooterText(event: QuakeEvent): string {
+  return `Global Aegis | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert System)`;
+}
+
+// 🎨 マグニチュード帯による警報の色
+export function magnitudeColor(magnitude: number | null): number {
+  if (magnitude === null) return 0x95a5a6;
+  if (magnitude < 5.5) return 0x2ecc71;
+  if (magnitude < 6.5) return 0xf1c40f;
+  if (magnitude < 7.5) return 0xe67e22;
+  return 0xe74c3c;
+}
+
+// 🏷️ "M6.2" 形式のラベル。不明時は "M?"
+export function magnitudeLabel(magnitude: number | null): string {
+  return magnitude === null ? "M?" : `M${magnitude.toFixed(1)}`;
+}
+
+const SOURCE_NAMES: Record<string, string> = {
+  usgs: "USGS",
+  emsc: "EMSC",
+  bmkg: "BMKG",
+  cwa: "Taiwan CWA",
+  p2p: "JMA",
+  // 📌 DMDSS 経路は気象庁の電文を運ぶため、P2P 経路と同じ機関名
+  // にする（本体側の attribution と同じ扱い）。この項目が無いと
+  // 経路 ID がそのまま表示に出てしまった
+  dmdss: "JMA",
+};
+
+// 📡 Sources フィールド用の機関表示名。
+// 📌 情報源 ID は内部の経路識別子であり、表示名の無い ID は生で
+// 出さず、中立なラベルにフォールバックする
+export function sourceNames(sources: readonly string[]): string {
+  if (sources.length === 0) return "Unknown";
+  return sources.map((s) => SOURCE_NAMES[s.toLowerCase()] ?? "Unknown source").join(", ");
+}
+
+// 🌍 国外地震1件の警報 Embed
+export function buildAlertEmbed(event: QuakeEvent): EmbedBuilder {
+  const region = classifyRegion(event.lat, event.lon);
+  const title =
+    event.magnitude === null
+      ? `Earthquake — ${event.hypocenter}`
+      : `${magnitudeLabel(event.magnitude)} Earthquake — ${event.hypocenter}`;
+  const embed = new EmbedBuilder().setTitle(title).setColor(magnitudeColor(event.magnitude)).setFooter({ text: alertFooterText(event) });
+
+  const originMs = quakeOriginMs(event);
+  if (originMs !== null) {
+    const iso = new Date(originMs).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+    const unix = Math.floor(originMs / 1000);
+    embed.addFields({ name: "Origin Time", value: `${iso} (<t:${unix}:R>)`, inline: false });
+    embed.setTimestamp(new Date(originMs));
+  } else {
+    embed.addFields({ name: "Origin Time", value: event.originTime ?? event.time, inline: false });
+  }
+
+  embed.addFields({
+    name: "Depth",
+    value: event.depthKm === null ? "Unknown" : `${event.depthKm} km`,
+    inline: true,
+  });
+
+  if (event.lat !== null && event.lon !== null) {
+    const mapsUrl = `https://www.google.com/maps?q=${event.lat},${event.lon}`;
+    embed.addFields({
+      name: "Location",
+      value: `${event.lat.toFixed(2)}, ${event.lon.toFixed(2)} — [Google Maps](${mapsUrl})`,
+      inline: true,
+    });
+  }
+
+  embed.addFields({ name: "Region", value: REGION_NAMES_EN[region], inline: true });
+  embed.addFields({ name: "Sources", value: sourceNames(event.sources), inline: true });
+
+  if (event.tsunamiText) {
+    embed.addFields({ name: "Tsunami", value: event.tsunamiText, inline: false });
+  }
+
+  return embed;
+}
+
+// ------------------------------------------
+// ⌨️ コマンド応答 Embed（/help・/status・/latest）
+// ------------------------------------------
+
+// 🕐 /status 用の短い稼働時間表記（"3d 4h" / "5h 12m" / "42s"）
+export function formatUptime(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+// ❓ /help の Embed: Bot の役割と全コマンド
+export function buildHelpEmbed(): EmbedBuilder {
+  return new EmbedBuilder()
+    .setTitle("Global Aegis — Help")
+    .setDescription(
+      "Global Aegis posts worldwide earthquake alerts from A.A.S (Aegis Alert System) into subscribed channels. " +
+        "Alerts cover foreign (non-Japan) earthquakes only; Japan alerts are handled by the sister bot A.E.G.I.S.",
+    )
+    .addFields(
+      {
+        name: "/subscribe [min_magnitude] [region]",
+        value: "Subscribe this channel to worldwide earthquake alerts (defaults: M5.0+, all regions). Requires Manage Channels.",
+      },
+      { name: "/unsubscribe", value: "Remove this channel's subscription. Requires Manage Channels." },
+      { name: "/subscriptions", value: "List this server's subscriptions." },
+      { name: "/latest", value: "Show the most recent worldwide earthquakes seen." },
+      { name: "/status", value: "Show the A.A.S connection state, uptime and this channel's subscription." },
+      { name: "/test", value: "Post a labelled test alert to this channel. Requires Manage Channels." },
+    )
+    .setFooter({ text: FOOTER_TEXT });
+}
+
+export interface StatusInfo {
+  connected: boolean;
+  uptimeMs: number;
+  eventsReceived: number;
+  foreignSeen: number;
+  totalSubscriptions: number;
+  // 📌 このチャンネル自身の購読（あれば）。Bot を招待した直後に
+  // 運用者が最初に確認する項目
+  channelSubscription: Subscription | undefined;
+}
+
+// 📊 /status の Embed（共通の最小構成: 接続・稼働時間・この
+// チャンネルの購読状態）
+export function buildStatusEmbed(info: StatusInfo): EmbedBuilder {
+  const sub = info.channelSubscription;
+  const channel = sub
+    ? `Subscribed — M${(sub.minMagnitude ?? DEFAULT_MIN_MAGNITUDE).toFixed(1)}+, ${
+        (sub.region ?? "all") === "all"
+          ? "All regions"
+          : REGION_NAMES_EN[(sub.region ?? "all") as keyof typeof REGION_NAMES_EN]
+      }`
+    : "Not subscribed — run /subscribe here to receive alerts";
+  return new EmbedBuilder()
+    .setTitle("Global Aegis status")
+    .addFields(
+      { name: "A.A.S connection", value: info.connected ? "Connected" : "Reconnecting", inline: true },
+      { name: "Uptime", value: formatUptime(info.uptimeMs), inline: true },
+      { name: "Events received", value: String(info.eventsReceived), inline: true },
+      { name: "Foreign quakes seen", value: String(info.foreignSeen), inline: true },
+      { name: "Subscriptions", value: String(info.totalSubscriptions), inline: true },
+      { name: "This channel", value: channel, inline: false },
+    )
+    .setFooter({ text: FOOTER_TEXT });
+}
+
+// 📰 /latest の Embed: 新しい順の直近の国外地震
+export function buildLatestEmbed(events: QuakeEvent[]): EmbedBuilder {
+  const lines = events.map((e) => {
+    const originMs = quakeOriginMs(e);
+    const when = originMs !== null ? `<t:${Math.floor(originMs / 1000)}:R>` : (e.originTime ?? e.time);
+    const region = REGION_NAMES_EN[classifyRegion(e.lat, e.lon)];
+    return `**${magnitudeLabel(e.magnitude)}** — ${e.hypocenter} (${region}, ${when})`;
+  });
+  return new EmbedBuilder()
+    .setTitle("Latest worldwide earthquakes")
+    .setDescription(lines.join("\n"))
+    .setFooter({ text: FOOTER_TEXT });
+}
+
+// 🧪 /test 用の、テストと明示した合成イベント
+export function buildTestEvent(): QuakeEvent {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getUTCFullYear()}/${pad(now.getUTCMonth() + 1)}/${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
+  return {
+    kind: "quake",
+    key: "test:global-aegis",
+    source: "usgs",
+    sources: ["usgs"],
+    receivedAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    telegramId: "test",
+    time: stamp,
+    announcedTime: stamp,
+    originTime: now.toISOString(),
+    hypocenter: "TEST ALERT — Example Hypocenter (not a real earthquake)",
+    magnitude: 6.2,
+    depthKm: 35,
+    maxScale: -1,
+    tsunamiKind: "None",
+    tsunamiText: null,
+    foreign: true,
+    issueType: "Foreign",
+    issueCorrect: "",
+    lat: -15.5,
+    lon: -172.8,
+    topPoint: null,
+    topPointIsArea: false,
+    prefScales: [],
+    points: [],
+  };
+}

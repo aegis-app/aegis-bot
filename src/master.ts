@@ -3,6 +3,7 @@
 // ==========================================
 import type { A2sClient } from "./a2s/client.js";
 import type { MasterDatasetInfo } from "./types.js";
+import { describeError } from "./log.js";
 
 // 📦 A2S のマスターデータ（観測点・地理情報）の読み込み。
 // 起動時に索引と、基盤フェーズで参照するデータセット（震度観測点・
@@ -98,7 +99,7 @@ export class MasterCache {
         return data;
       } catch (err) {
         this.log(
-          `マスターデータ ${name} の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+          `マスターデータ ${name} の取得に失敗しました: ${describeError(err)}`,
         );
         return null;
       } finally {
@@ -126,20 +127,20 @@ export async function loadMasterData(
   try {
     data.index = await client.getMasterIndex();
   } catch (err) {
-    log(`マスターデータ索引の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+    log(`マスターデータ索引の取得に失敗しました: ${describeError(err)}`);
     return data;
   }
   try {
     const stations = await client.getMaster<{ stations: MasterData["stations"] }>("stations");
     data.stations = stations.stations ?? [];
   } catch (err) {
-    log(`震度観測点の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+    log(`震度観測点の取得に失敗しました: ${describeError(err)}`);
   }
   try {
     const prefs = await client.getMaster<{ prefs: Record<string, string> }>("station-prefs");
     data.stationPrefs = prefs.prefs ?? {};
   } catch (err) {
-    log(`観測点→都道府県の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+    log(`観測点→都道府県の取得に失敗しました: ${describeError(err)}`);
   }
   data.loadedAt = new Date().toISOString();
   log(

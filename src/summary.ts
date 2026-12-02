@@ -9,6 +9,7 @@ import type { SubscriptionStore } from "./store.js";
 import type { ChannelSender } from "./notify.js";
 import type { QuakeEvent } from "./types.js";
 import { scaleLabel, magnitudeLabel } from "./scale.js";
+import { describeError } from "./log.js";
 import { QUAKE_FOOTER } from "./embeds/quake.js";
 import {
   aggregateQuakes,
@@ -163,13 +164,13 @@ export class DailySummaryScheduler {
           saveLastPostedDate(this.deps.stateFile, today);
         } catch (err) {
           this.log(
-            `日刊サマリーの投稿済み日付の保存に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+            `日刊サマリーの投稿済み日付の保存に失敗しました: ${describeError(err)}`,
           );
         }
       }
     } catch (err) {
       this.log(
-        `日刊サマリーの投稿に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+        `日刊サマリーの投稿に失敗しました: ${describeError(err)}`,
       );
     } finally {
       this.running = false;
@@ -198,7 +199,7 @@ export class DailySummaryScheduler {
         await this.deps.sender.send(sub.channelId, { embed });
       } catch (err) {
         this.log(
-          `日刊サマリーの送信に失敗しました (channel=${sub.channelId}): ${err instanceof Error ? err.message : String(err)}`,
+          `日刊サマリーの送信に失敗しました (channel=${sub.channelId}): ${describeError(err)}`,
         );
       }
     }

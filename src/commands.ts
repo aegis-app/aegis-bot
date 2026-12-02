@@ -15,6 +15,7 @@ import { SubscriptionStore, kindEnabled, NOTIFY_KINDS, type NotifyKind } from ".
 import { scaleLabel } from "./scale.js";
 import type { MasterDatasetInfo, QuakeEvent } from "./types.js";
 import { buildQuakeEmbed } from "./embeds/quake.js";
+import { describeError } from "./log.js";
 import { aggregateQuakes, scaleCountsLine } from "./stats.js";
 import { isoToJstLabel } from "./embeds/common.js";
 import type { ChannelSender, MapProvider, OutgoingAttachment } from "./notify.js";
@@ -425,7 +426,7 @@ async function handleTest(
         attachment = (await ctx.maps.generate(event)) ?? undefined;
       } catch (err) {
         ctx.log?.(
-          `テスト通知の地図生成に失敗しました (kind=${event.kind}): ${err instanceof Error ? err.message : String(err)}`,
+          `テスト通知の地図生成に失敗しました (kind=${event.kind}): ${describeError(err)}`,
         );
       }
       if (attachment) embed.setImage(`attachment://${attachment.name}`);
@@ -435,7 +436,7 @@ async function handleTest(
       sent++;
     } catch (err) {
       ctx.log?.(
-        `テスト通知の送信に失敗しました (kind=${event.kind}): ${err instanceof Error ? err.message : String(err)}`,
+        `テスト通知の送信に失敗しました (kind=${event.kind}): ${describeError(err)}`,
       );
     }
   }

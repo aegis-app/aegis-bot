@@ -1,17 +1,86 @@
 // ==========================================
 // 📝 ログ出力（コンポーネント付き）
 // ==========================================
-// 📌 ログは `[<ISO時刻>] [<コンポーネント>] <本文>` の形式で出す
-// （Aegis Bot 共通仕様 §8）。モジュールごとにコンポーネント名を
-// 決めて createLogger でロガーを作り、依存先へ注入する。
-// 本文の言語は日本語のままとする。
+// 📌 形式は Aegis ファミリー標準（A.A.S ハブ src/util.ts と同一）:
+//   `2026-12-02 14:19:33 JST [WARN] [cwa] 本文`
+// - 時刻は JST の壁時計表記（UTC の ISO は運用時に読みにくいため）
+// - レベルタグ [INFO]/[WARN]/[ERROR] で grep と目視の両方をしやすくする
+// - ソースタグ（コンポーネント名）で発生元を一目で分かるようにする
+// モジュールごとにコンポーネント名を決めて createLogger で
+// ロガーを作り、依存先へ注入する。本文の言語はプロファイルの
+// 言語（日本語プロファイルは日本語、英語プロファイルは英語）。
+
+// 🕐 時刻を JST 壁時計表記にする（例: 2026-12-02 14:19:33 JST）
+export function formatLogTime(d: Date): string {
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} JST`;
+}
+
+export type LogLevel = "INFO" | "WARN" | "ERROR";
+
+// 📝 1行分のログ文字列を組み立てる
+export function formatLogLine(level: LogLevel, msg: string, tag?: string, date: Date = new Date()): string {
+  return `${formatLogTime(date)} [${level}]${tag ? ` [${tag}]` : ""} ${msg}`;
+}
+
+// 🧯 エラーを原因チェーン (cause) まで 1 行に展開する。
+// Node の fetch は本体の message が "fetch failed" しか言わず、
+// DNS なのか接続タイムアウトなのか TLS なのかが cause 側にしか
+// 無いため、そのままでは切り分けられない（2026-12-02 の CWA
+// 取得失敗で実際に困った）。例:
+//   fetch failed ← ConnectTimeoutError: Connect Timeout Error (UND_ERR_CONNECT_TIMEOUT)
+export function describeError(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let depth = 0; depth < 4 && cur != null; depth++) {
+    if (cur instanceof Error) {
+      const code = (cur as { code?: unknown }).code;
+      let s = cur.message || cur.name;
+      if (parts.length > 0 && cur.name && cur.name !== "Error" && !s.startsWith(cur.name)) {
+        s = `${cur.name}: ${s}`;
+      }
+      if (typeof code === "string" && code !== "" && !s.includes(code)) s += ` (${code})`;
+      parts.push(s);
+      cur = (cur as { cause?: unknown }).cause;
+    } else {
+      parts.push(String(cur));
+      break;
+    }
+  }
+  return parts.join(" ← ");
+}
 
 // 📝 ログ関数の型。各モジュールはこの型でロガーを受け取る
 export type LogFn = (message: string) => void;
 
-// 📝 指定コンポーネントのロガーを作る
+// 📝 指定コンポーネントのロガーを作る（INFO・標準出力）。
+// 従来の createLogger の出力先（console.log）は変えない
 export function createLogger(component: string): LogFn {
   return (message: string) => {
-    console.log(`[${new Date().toISOString()}] [${component}] ${message}`);
+    console.log(formatLogLine("INFO", message, component));
+  };
+}
+
+// 📝 警告レベルのロガーを作る（WARN・標準出力）
+export function createWarnLogger(component: string): LogFn {
+  return (message: string) => {
+    console.warn(formatLogLine("WARN", message, component));
+  };
+}
+
+// 📝 エラーレベルのロガーを作る（ERROR・標準エラー出力）
+export function createErrorLogger(component: string): LogFn {
+  return (message: string) => {
+    console.error(formatLogLine("ERROR", message, component));
   };
 }

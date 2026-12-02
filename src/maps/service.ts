@@ -51,7 +51,7 @@ import type { CoastlineMaster, TsunamiZonesMaster } from "./tsunami-zones.js";
 import { buildTyphoonMapPng } from "./typhoon-map.js";
 import { buildVolcanoMapPng, type VolcanoesMaster } from "./volcano-map.js";
 import { buildWarningMapPng } from "./warning-map.js";
-import type { LogFn } from "../log.js";
+import { describeError, type LogFn } from "../log.js";
 
 // 📡 地図生成サービス
 export class MapService implements MapProvider {
@@ -245,7 +245,7 @@ export class MapService implements MapProvider {
       }
       return null;
     } catch (err) {
-      this.log(`地図の生成に失敗しました (kind=${event.kind}): ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`地図の生成に失敗しました (kind=${event.kind}): ${describeError(err)}`);
       return null;
     }
   }
