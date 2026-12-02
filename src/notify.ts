@@ -8,7 +8,9 @@ import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore } from "./store.js";
 import { describeError } from "./log.js";
 import { formatPostLog } from "./post-log.js";
-import { EventStateTracker, type TrackDecision } from "./state.js";
+import { EventStateTracker, telecomOutageShouldNotify, type TrackDecision } from "./state.js";
+
+export { telecomOutageShouldNotify };
 import { buildQuakeEmbed, isQuakeDetailStage } from "./embeds/quake.js";
 import { buildEewEmbed } from "./embeds/eew.js";
 import { buildTsunamiEmbed } from "./embeds/tsunami.js";
@@ -27,9 +29,10 @@ import { buildEvacuationEmbed } from "./embeds/evacuation.js";
 import { buildQuakeAdvisoryEmbed } from "./embeds/quake-advisory.js";
 import { buildWeatherInfoEmbed } from "./embeds/weather-info.js";
 import { buildPowerOutageEmbed } from "./embeds/power-outage.js";
+import { buildTelecomOutageEmbed } from "./embeds/telecom-outage.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全18種別）。
+// 🔄 イベントを Embed に変換する（全19種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -72,6 +75,8 @@ export function buildNotificationEmbed(
       return buildWeatherInfoEmbed(event);
     case "power-outage":
       return buildPowerOutageEmbed(event);
+    case "telecom-outage":
+      return buildTelecomOutageEmbed(event);
   }
 }
 
@@ -79,6 +84,11 @@ export function buildNotificationEmbed(
 // 付ける transition で決める: 発生・拡大・全復旧は通知し、縮小
 // （部分復旧）と同戸数の内訳変化は日常のポーリング変動として
 // 抑える。transition が無いイベント（旧ハブ等）は従来どおり通知する
+// 📶 通信障害情報の通知要否（DESIGN.md の判断記録）は
+// telecomOutageShouldNotify（state.ts で定義し、本モジュールから
+// 再公開する）。ハブは通信障害に transition 注釈を付けないため、
+// 判定は前回状態との比較になり、状態保持と一体のトラッカー側に置く
+
 export function powerOutageShouldNotify(event: PowerOutageEvent): boolean {
   switch (event.transition) {
     case "shrank":
@@ -207,6 +217,10 @@ export class Notifier {
         return powerOutageShouldNotify(event)
           ? { type: "notify", change: "publish" }
           : { type: "skip" };
+      case "telecom-outage":
+        // 📶 通信障害はハブが transition を付けないため、前回状態を
+        // 保持するトラッカーで発生・悪化・復旧だけを通す
+        return this.state.applyTelecomOutage(event, replay);
       default:
         return { type: "notify", change: "publish" };
     }
