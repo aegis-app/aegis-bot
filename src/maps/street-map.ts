@@ -112,12 +112,12 @@ export interface StreetMapOptions {
 export interface StreetRect { x: number; y: number; w: number; h: number }
 
 const SEA = "#aad3df";
-const LAND = "#f2efe9";
-const URBAN = "#e3ddd3";
+const LAND = "#f7f4ee";
+const URBAN = "#e0d9cb";
 const ROAD_STYLE: Record<number, { fill: string; casing: string }> = {
-  0: { fill: "#e990a0", casing: "#c26174" },
-  1: { fill: "#fdd7a1", casing: "#d3ac6d" },
-  2: { fill: "#ffffff", casing: "#b5b5b5" },
+  0: { fill: "#e87f95", casing: "#bd4f68" },
+  1: { fill: "#f7c873", casing: "#cf9f45" },
+  2: { fill: "#ffffff", casing: "#989898" },
 };
 
 // 🖌️ rect 内に OSM 風ストリートマップを描く
@@ -177,8 +177,8 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   }
   ctx.fillStyle = LAND;
   ctx.fill("evenodd");
-  ctx.strokeStyle = "rgba(120,155,175,0.8)";
-  ctx.lineWidth = Math.max(1, 1.2 * scale);
+  ctx.strokeStyle = "rgba(96,138,163,0.95)";
+  ctx.lineWidth = Math.max(1.2, 2 * scale);
   ctx.stroke();
 
   // 🏙️ 市街地
@@ -197,34 +197,37 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   for (const w of [1, 2]) {
     ctx.beginPath();
     for (const r of data.rivers) if (r.v.w === w && hits(r)) traceLine(r.v.l);
-    ctx.strokeStyle = "#9cc8dc";
-    ctx.lineWidth = Math.max(1, (w === 2 ? 3 : 1.8) * scale);
+    ctx.strokeStyle = "#7fb6d5";
+    ctx.lineWidth = Math.max(1.2, (w === 2 ? 4.4 : 2.6) * scale);
     ctx.stroke();
   }
 
-  // 🚃 鉄道（白の下地＋グレーの破線）
+  // 🚃 鉄道（白の下地＋濃グレーの破線）
   ctx.beginPath();
   for (const r of data.railroads) if (hits(r)) traceLine(r.v);
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = Math.max(1.4, 3 * scale);
+  ctx.lineWidth = Math.max(1.8, 4.2 * scale);
   ctx.stroke();
   ctx.beginPath();
   for (const r of data.railroads) if (hits(r)) traceLine(r.v);
-  ctx.strokeStyle = "#8a8a8a";
-  ctx.lineWidth = Math.max(1, 1.6 * scale);
-  ctx.setLineDash([8 * scale, 6 * scale]);
+  ctx.strokeStyle = "#5f5f5f";
+  ctx.lineWidth = Math.max(1.2, 2.2 * scale);
+  ctx.setLineDash([9 * scale, 6 * scale]);
   ctx.stroke();
   ctx.setLineDash([]);
 
   // 🛣️ 道路（縁取り→塗りの順、一般→主要→幹線の順に重ねる）
+  // 📐 表示幅が狭い（拡大）ほど線を太くして、くっきり読めるように
+  // する（幅は px 固定だと縮小表示で埋もれるため）
+  const widthBoost = Math.min(2.2, Math.max(0.85, 1.7 / Math.max(0.3, lonSpan)));
   for (const pass of ["casing", "fill"] as const) {
     for (const cls of [2, 1, 0]) {
       const st = ROAD_STYLE[cls];
       ctx.beginPath();
       for (const r of data.roads) if (r.v.c === cls && hits(r)) traceLine(r.v.l);
       ctx.strokeStyle = pass === "casing" ? st.casing : st.fill;
-      const base = cls === 0 ? 8 : cls === 1 ? 5.5 : 3.6;
-      ctx.lineWidth = Math.max(1, base * scale * (pass === "casing" ? 1.35 : 1));
+      const base = cls === 0 ? 10.5 : cls === 1 ? 7.5 : 5;
+      ctx.lineWidth = Math.max(1.2, base * scale * widthBoost * (pass === "casing" ? 1.4 : 1));
       ctx.lineCap = "round";
       ctx.stroke();
     }
@@ -242,7 +245,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     for (const p of places) {
       const pt = project(p.lat, p.lon);
       const big = p.cap === 1 || p.pop >= 1_000_000;
-      const fontSize = Math.max(13, (big ? 30 : p.pop >= 100_000 ? 24 : 19) * scale);
+      const fontSize = Math.max(15, (big ? 36 : p.pop >= 100_000 ? 29 : 23) * scale);
       ctx.font = `${big ? "bold " : ""}${fontSize}px ${FONT}`;
       const tw = ctx.measureText(p.n).width;
       const lx = pt.x + fontSize * 0.55;
@@ -253,17 +256,17 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       placed.push(box);
       // 📍 地点ドット
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, Math.max(2, (big ? 5 : 3.5) * scale), 0, Math.PI * 2);
-      ctx.fillStyle = "#555555";
+      ctx.arc(pt.x, pt.y, Math.max(2.6, (big ? 6.5 : 4.5) * scale), 0, Math.PI * 2);
+      ctx.fillStyle = "#3d3d3d";
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = Math.max(1, 1.6 * scale);
+      ctx.lineWidth = Math.max(1.4, 2.2 * scale);
       ctx.stroke();
       // 🏷️ ラベル（白のハロー付き＝OSM 風）
-      ctx.lineWidth = Math.max(2, 3.5 * scale);
-      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = Math.max(2.6, 4.5 * scale);
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
       ctx.strokeText(p.n, lx, ly);
-      ctx.fillStyle = "#333333";
+      ctx.fillStyle = "#1f1f1f";
       ctx.fillText(p.n, lx, ly);
     }
   }
