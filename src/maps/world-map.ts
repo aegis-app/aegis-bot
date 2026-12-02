@@ -22,6 +22,7 @@ import { drawHypocenterMark, FONT } from "./core.js";
 export const WORLD_CENTER_LON = 140;
 // 🎌 ハイライトする国（日本）の Natural Earth 数値コード
 const JAPAN_ID = "392";
+export const JAPAN_COUNTRY_ID = JAPAN_ID;
 
 // 📍 概観図を世界地図に切り替える震源の範囲。日本周辺の広域
 // ビュー（従来の概観図）で位置関係が伝わる範囲はそちらを使い、
