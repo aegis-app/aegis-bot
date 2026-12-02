@@ -23,6 +23,12 @@ export interface A2sClientOptions {
   fetchFn?: typeof fetch;
   // 📡 イベント受信時のコールバック。replay=true は接続直後の再生分
   onEvent?: (event: A2sEventBase, opts: { replay: boolean }) => void | Promise<void>;
+  // 📡 初回接続で ready フレームより前に届く再生分（起動前の履歴）を
+  // 専用に受けるコールバック。指定した場合、初回接続の再生分は
+  // onEvent ではなくこちらへ渡る（Global Aegis の onReplay と同じ
+  // 意味論。2回目以降の接続の再生分は通常イベントとして onEvent
+  // へ渡る）。省略時は従来どおり全て onEvent へ渡る
+  onReplay?: (event: A2sEventBase) => void | Promise<void>;
   // 📡 接続状態が変わったときのコールバック
   onConnectionChange?: (connected: boolean) => void;
   // 📝 ログ出力先（省略時は無出力）
@@ -40,6 +46,7 @@ export class A2sClient {
   private readonly token: string;
   private readonly fetchFn: typeof fetch;
   private readonly onEvent?: A2sClientOptions["onEvent"];
+  private readonly onReplay?: A2sClientOptions["onReplay"];
   private readonly onConnectionChange?: A2sClientOptions["onConnectionChange"];
   private readonly log: (message: string) => void;
 
@@ -50,18 +57,32 @@ export class A2sClient {
   private lastUpdatedAt: string | null = null;
   // ⚠️ 解釈できなかったフレームの累計（ログの間引きに使う）
   private brokenFrames = 0;
+  // 🌱 seedFromRest で初回同期済みかどうか。済みの場合は start() の
+  // 初回ループでも REST 回収（catchUp）を先に行う
+  private seeded = false;
+  // 📡 初回接続の ready フレームをまだ見ていないかどうか。
+  // onReplay への振り分けはこの間だけ（Global Aegis と同じ意味論）
+  private replayPending = true;
+  // 📥 onEvent へ渡したイベントの累計（/status 等の診断用）
+  private deliveredEvents = 0;
 
   constructor(opts: A2sClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.token = opts.token;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.onEvent = opts.onEvent;
+    this.onReplay = opts.onReplay;
     this.onConnectionChange = opts.onConnectionChange;
     this.log = opts.log ?? (() => {});
   }
 
   get connected(): boolean {
     return this.connectedNow;
+  }
+
+  // 📥 onEvent へ渡したイベントの累計
+  get eventsReceived(): number {
+    return this.deliveredEvents;
   }
 
   get lastSeenUpdatedAt(): string | null {
@@ -106,6 +127,22 @@ export class A2sClient {
     return this.getJson<T>(`/v1/master/${encodeURIComponent(name)}`);
   }
 
+  // 🌱 初回同期: ハブが保持しているイベントを REST で取得し、
+  // 通知せずに既見として取り込むためのコールバックへ渡す。再起動で
+  // 履歴を再通知しないための土台作りで、onSeed へ渡した分は
+  // onEvent へは流れない（Global Aegis の seedFromRest と同じ）。
+  // start() の前に呼ぶと、初回ループでも since= 回収から始まる
+  async seedFromRest(
+    onSeed: (event: A2sEventBase) => void | Promise<void>,
+  ): Promise<void> {
+    const events = await this.getEvents({ limit: 200 });
+    for (const e of events) {
+      this.noteUpdatedAt(e);
+      await onSeed(e);
+    }
+    this.seeded = true;
+  }
+
   // 📡 SSE 購読を開始する（戻り値はループの完了 Promise。通常は終わらない）
   start(): void {
     if (this.running) return;
@@ -146,9 +183,10 @@ export class A2sClient {
     if (!this.lastUpdatedAt) return;
     try {
       const events = await this.getEvents({ since: this.lastUpdatedAt, limit: 200 });
-      const sorted = [...events].sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1));
+      const sorted = sortByUpdatedAt(events);
       for (const e of sorted) {
         this.noteUpdatedAt(e);
+        this.deliveredEvents++;
         await this.onEvent?.(e, { replay: false });
       }
       if (sorted.length > 0) this.log(`切断中の ${sorted.length} 件を REST で回収しました`);
@@ -162,7 +200,9 @@ export class A2sClient {
     let firstConnect = true;
     while (this.running) {
       try {
-        if (!firstConnect) await this.catchUp();
+        // 📌 seedFromRest 済みの場合は初回でも回収から始める
+        // （シード以降・接続開始前に届いた分を取りこぼさないため）
+        if (!firstConnect || this.seeded) await this.catchUp();
         await this.connectOnce();
         backoff = RECONNECT_MIN_MS;
       } catch (err) {
@@ -204,6 +244,8 @@ export class A2sClient {
       for (const frame of frames) {
         if (frame.event === "ready") {
           replay = false;
+          // 🏁 初回接続の ready で「起動前履歴」の区切りは終わる
+          this.replayPending = false;
           continue;
         }
         if (!frame.data) continue;
@@ -219,7 +261,14 @@ export class A2sClient {
           continue;
         }
         this.noteUpdatedAt(event);
-        await this.onEvent?.(event, { replay });
+        if (this.replayPending && this.onReplay) {
+          // 📥 起動前履歴: 通知せず土台記録に回す。updatedAt の
+          // 追跡は済んでいるため since= 回収の精度は保たれる
+          await this.onReplay(event);
+        } else {
+          this.deliveredEvents++;
+          await this.onEvent?.(event, { replay });
+        }
       }
     }
     throw new Error("SSE ストリームが終了しました");
@@ -228,4 +277,11 @@ export class A2sClient {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 🕐 イベントを updatedAt の昇順に並べ替える（入力は変更しない）。
+// REST 回収分はハブ側の記録順（古い更新から）に処理する必要がある
+// ため（Aegis Bot 共通仕様 B-3）
+export function sortByUpdatedAt<T extends { updatedAt: string }>(events: readonly T[]): T[] {
+  return [...events].sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0));
 }
