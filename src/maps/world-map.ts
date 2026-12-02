@@ -4,7 +4,7 @@
 // 📌 レポート図の概観図はタイル地図（OSM／国土地理院）を使って
 // きたが、遠方の国外地震では「世界のどこか」が伝わらない。
 // 本モジュールは同梱の国別ポリゴン（Natural Earth 110m、
-// パブリックドメイン。assets/world/countries-110m.json）から
+// パブリックドメイン。assets/world/countries-50m.json）から
 // 世界地図を自前で描く。タイル取得が不要で、出典も自前表記に
 // 統一できる。
 // 📐 投影は日本中心（中心経度 140°E）の正距円筒図法。大陸の
@@ -58,7 +58,7 @@ export function loadWorldCountries(): WorldCountry[] {
   try {
     // 📐 本モジュールは src/maps/ 配下のため、ルートまでは3階層
     const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-    const raw = readFileSync(join(root, "assets", "world", "countries-110m.json"), "utf8");
+    const raw = readFileSync(join(root, "assets", "world", "countries-50m.json"), "utf8");
     const data = JSON.parse(raw) as WorldDataFile;
     cachedCountries = Array.isArray(data.countries)
       ? data.countries.map((c) => ({ ...c, id: c.id == null ? null : String(c.id) }))
@@ -121,9 +121,10 @@ const DOT_JAPAN = "#f5a83c";
 const DOT_SEA = "rgba(190,220,235,0.05)";
 const GRATICULE_COLOR = "rgba(255,255,255,0.13)";
 
-// 🗂️ ラスタマスクの解像度（3px/度）
-const RASTER_W = 1080;
-const RASTER_H = 540;
+// 🗂️ ラスタマスクの解像度（6px/度。海岸線や小島の形を
+// ドットへ写すための細かさ）
+const RASTER_W = 2160;
+const RASTER_H = 1080;
 
 interface WorldMasks {
   land: Uint8Array;
@@ -199,8 +200,9 @@ function maskAt(mask: Uint8Array, lat: number, lon: number): boolean {
 
 // 📏 描画矩形の大きさに応じたドット間隔
 export function worldDotSpacing(rectW: number): number {
-  if (rectW >= 900) return 10;
-  if (rectW >= 500) return 8;
+  if (rectW >= 2000) return 9;
+  if (rectW >= 900) return 8;
+  if (rectW >= 500) return 7;
   if (rectW >= 260) return 5;
   return 4;
 }
@@ -251,13 +253,13 @@ export function drawWorldMap(
   ctx.setLineDash([]);
   // 🔢 大きな図では下端に経度ラベルを付ける（日本中心の明示）
   if (rect.w >= 500) {
-    ctx.font = `11px ${FONT}`;
+    ctx.font = `${rect.w >= 2000 ? 20 : 11}px ${FONT}`;
     ctx.fillStyle = "rgba(200,220,235,0.55)";
     ctx.textAlign = "center";
     for (let lon = -150; lon <= 180; lon += 30) {
       const p = project(-90, lon);
       // 📝 左下のクレジット表記と重なるラベルは省く
-      if (p.x < rect.x + 170) continue;
+      if (p.x < rect.x + rect.w * 0.14) continue;
       const label = lon === WORLD_CENTER_LON ? "東経140°（日本中心）" : lon > 0 ? `東経${lon}°` : lon < 0 ? `西経${-lon}°` : "0°";
       ctx.fillText(label, p.x, Math.min(rect.y + rect.h - 4, p.y + 14));
     }
@@ -298,10 +300,11 @@ export function drawWorldMap(
     const p = project(hypo.lat, hypo.lon);
     ctx.strokeStyle = "rgba(240,64,64,0.85)";
     ctx.lineWidth = 1.6;
+    const ringScale = rect.w >= 500 ? rect.w / 1200 : 0.55;
     for (const r of [10, 18, 26]) {
       ctx.globalAlpha = r === 10 ? 0.9 : r === 18 ? 0.55 : 0.3;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r * (rect.w >= 500 ? 1 : 0.55), 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, r * ringScale, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -309,7 +312,7 @@ export function drawWorldMap(
   }
   // 📝 出典（自前描画のため、自前表記にする）
   if (opts.credit !== false) {
-    ctx.font = `${rect.w >= 500 ? 10 : 9}px ${FONT}`;
+    ctx.font = `${rect.w >= 2000 ? 18 : rect.w >= 500 ? 10 : 9}px ${FONT}`;
     ctx.fillStyle = "rgba(223,233,245,0.75)";
     ctx.textAlign = "left";
     const base = project(-90, WORLD_CENTER_LON - 180);
@@ -327,24 +330,26 @@ export async function buildWorldMapPng(
   hypo: { lat: number; lon: number } | null,
   opts: { title?: string; subtitle?: string } = {},
 ): Promise<Buffer> {
-  const W = 1280;
-  const H = 720;
+  // 📐 単独図は 2560×1440 で描く。ドットが細かくなり、海岸線や
+  // 島の形が現実に近づく
+  const W = 2560;
+  const H = 1440;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#0b141b";
   ctx.fillRect(0, 0, W, H);
-  drawWorldMap(ctx, { x: 24, y: 84, w: W - 48, h: H - 120 }, hypo, {});
+  drawWorldMap(ctx, { x: 48, y: 168, w: W - 96, h: H - 240 }, hypo, {});
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "left";
-  ctx.font = `bold 30px ${FONT}`;
+  ctx.font = `bold 60px ${FONT}`;
   const title = opts.title ?? "世界地図";
-  ctx.fillText(title, 24, 48);
+  ctx.fillText(title, 48, 96);
   if (opts.subtitle) {
     // 📐 サブタイトルの開始位置は、タイトルのフォントのまま測る
     const titleW = ctx.measureText(title).width;
-    ctx.font = `16px ${FONT}`;
+    ctx.font = `32px ${FONT}`;
     ctx.fillStyle = "#b9c9d6";
-    ctx.fillText(opts.subtitle, 24 + titleW + 16, 48);
+    ctx.fillText(opts.subtitle, 48 + titleW + 32, 96);
   }
   return canvas.toBuffer("image/png");
 }
