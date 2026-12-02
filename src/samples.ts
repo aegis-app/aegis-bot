@@ -2,7 +2,30 @@
 // 📝 テスト通知用サンプル
 // ==========================================
 import { EmbedBuilder} from "discord.js";
-import type { EewEvent, NotifiableEvent, QuakeEvent, TsunamiEvent} from "./types.js";
+import type {
+DamEvent,
+EewEvent,
+EvacuationEvent,
+EventKind,
+FloodEvent,
+HeatEvent,
+LinearRainEvent,
+NotifiableEvent,
+PowerOutageEvent,
+QuakeAdvisoryEvent,
+QuakeEvent,
+RecordRainEvent,
+RiverEvent,
+SedimentEvent,
+TelecomOutageEvent,
+TornadoEvent,
+TsunamiEvent,
+TyphoonEvent,
+VolcanoEvent,
+WarningEvent,
+WeatherInfoEvent,
+} from "./types.js";
+import { EVENT_KINDS } from "./types.js";
 import { buildNotificationEmbed} from "./notify.js";
 
 // ⚠️ /test コマンド用のサンプルイベントと、テスト表記の適用。
@@ -25,9 +48,9 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別
-export type TestSampleKind = "quake" | "eew" | "tsunami";
-export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = ["quake", "eew", "tsunami"];
+// 📌 /test で選べる種別（A2S の全19種別）
+export type TestSampleKind = EventKind;
+export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
 const base = {
 source: "sample",
@@ -102,6 +125,18 @@ prefScales: [
 { pref: "山梨県", scale: 20},
 ],
 points: SAMPLE_POINTS.map((p) => ({...p})),
+lg: {
+maxLgInt: 3,
+category: 1,
+areas: [
+{ pref: "群馬県", name: "群馬県南部", maxLgInt: 3},
+{ pref: "埼玉県", name: "埼玉県北部", maxLgInt: 2},
+],
+stations: [
+{ name: "前橋市大手町", lgInt: 3},
+{ name: "深谷市仲町", lgInt: 2},
+],
+},
 };
 }
 
@@ -131,8 +166,8 @@ areaArrivals: [
 { pref: "埼玉県", arrivalTime: "2099/01/01 10:00:20"},
 ],
 areaScales: [
-{ pref: "群馬県", name: "群馬県南部", scale: 50, scaleTo: null},
-{ pref: "群馬県", name: "群馬県北部", scale: 45, scaleTo: null},
+{ pref: "群馬県", name: "群馬県南部", scale: 50, scaleTo: null, lgFrom: 2, lgTo: 3},
+{ pref: "群馬県", name: "群馬県北部", scale: 45, scaleTo: null, lgFrom: 2, lgTo: null},
 { pref: "埼玉県", name: "埼玉県北部", scale: 45, scaleTo: null},
 { pref: "埼玉県", name: "埼玉県南部", scale: 30, scaleTo: null},
 { pref: "栃木県", name: "栃木県南部", scale: 40, scaleTo: null},
@@ -142,6 +177,7 @@ areaScales: [
 { pref: "東京都", name: "東京都２３区", scale: 20, scaleTo: null},
 { pref: "山梨県", name: "山梨県中・西部", scale: 20, scaleTo: null},
 ],
+lgForecast: { from: 2, to: 3},
 };
 }
 
@@ -154,7 +190,7 @@ time: "2099/01/01 10:05:00",
 cancelled: false,
 grade: "Warning",
 areas: [
-{ name: "岩手県沿岸", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: null, firstHeightCondition: null},
+{ name: "岩手県沿岸", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: "10:45", firstHeightCondition: null},
 { name: "宮城県沿岸", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: null, firstHeightCondition: null},
 { name: "福島県沿岸", grade: "Warning", maxHeightLabel: "3m", maxHeightValue: 3, arrivalLabel: null, firstHeightCondition: null},
 { name: "茨城県沿岸", grade: "Watch", maxHeightLabel: "1m", maxHeightValue: 1, arrivalLabel: null, firstHeightCondition: null},
@@ -162,22 +198,412 @@ areas: [
 { name: "相模湾・三浦半島", grade: "Watch", maxHeightLabel: "1m", maxHeightValue: 1, arrivalLabel: null, firstHeightCondition: null},
 { name: "静岡県沿岸", grade: "Watch", maxHeightLabel: "1m", maxHeightValue: 1, arrivalLabel: null, firstHeightCondition: null},
 ],
+observations: [
+{ station: "大船渡", observedAt: "2099/01/01 10:31:00", height: 0.4, heightLabel: "0.4m", offshore: false},
+{ station: "三陸沖GPS波浪計", observedAt: "2099/01/01 10:17:00", height: 0.7, heightLabel: "0.7m", offshore: true},
+],
 };
 }
 
-// 📌 kind オプション（quake / eew / tsunami / all）から投稿する
-// サンプルイベントの列を返す。「すべて」でも最大3件に収まる
-export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
+export function sampleWarningEvent(): WarningEvent {
+return {
+...base,
+kind: "warning",
+key: "sample:warning",
+officeCode: "441000",
+prefName: "群馬県",
+areaCode: "200010",
+areaName: "南部",
+reportDatetime: "2099-01-01T10:00:00+09:00",
+headline: "大雨警報が発表されました",
+warnings: [
+{ code: "03", name: "大雨警報", status: "発表", severity: 3},
+{ code: "10", name: "洪水注意報", status: "継続", severity: 2},
+],
+maxSeverity: 3,
+time: "2099/01/01 10:00:00",
+released: false,
+};
+}
+
+export function sampleTyphoonEvent(): TyphoonEvent {
+return {
+...base,
+kind: "typhoon",
+key: "sample:typhoon",
+number: "12",
+name: "第12号",
+englishName: "KROSA",
+lines: [
+"台風第12号（KROSA）は、10時現在、沖縄の南にあって、北へ毎時15キロの速さで進んでいます。",
+"中心気圧は950ヘクトパスカル、中心付近の最大風速は40メートルです。",
+],
+fields: {},
+time: "2099/01/01 10:00:00",
+lat: 25.5,
+lon: 128.0,
+pressureHpa: 950,
+maxWindMs: 40,
+forecast: [
+{ validTime: "2099-01-01T10:00:00+09:00", advancedHours: 0, lat: 25.5, lon: 128.0, circleRadiusKm: null, pressureHpa: 950, maxWindMs: 40, stormWarning: [{ area: "北東側", rangeKm: 220}, { area: "南西側", rangeKm: 165}], galeWarning: [{ area: "北東側", rangeKm: 390}, { area: "南西側", rangeKm: 330}]},
+{ validTime: "2099-01-02T10:00:00+09:00", advancedHours: 24, lat: 28.6, lon: 129.4, circleRadiusKm: 95, pressureHpa: 960, maxWindMs: 35, stormWarning: [{ area: "北東側", rangeKm: 200}, { area: "南西側", rangeKm: 150}], galeWarning: []},
+{ validTime: "2099-01-03T10:00:00+09:00", advancedHours: 48, lat: 31.8, lon: 131.2, circleRadiusKm: 185, pressureHpa: 975, maxWindMs: 30, stormWarning: [{ area: "北東側", rangeKm: 170}, { area: "南西側", rangeKm: 130}], galeWarning: []},
+],
+};
+}
+
+export function sampleFloodEvent(): FloodEvent {
+return {
+...base,
+kind: "flood",
+key: "sample:flood",
+office: "気象庁・国土交通省",
+river: "利根川",
+rivers: ["利根川"],
+area: "利根川上流",
+category: "氾濫警戒情報",
+categoryCode: "03",
+severity: 3,
+cancelled: false,
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+title: "利根川氾濫警戒情報",
+headline: "利根川の水位が上昇しています",
+text: "利根川の八斗島水位観測所では、水位が上昇し、氾濫注意水位を超えています。河川の水位情報に注意してください。",
+stations: [
+{ name: "八斗島", waterLevel: "3.42", condition: "氾濫注意水位超過"},
+{ name: "川俣", waterLevel: "2.87", condition: null},
+],
+};
+}
+
+export function sampleSedimentEvent(): SedimentEvent {
+return {
+...base,
+kind: "sediment",
+key: "sample:sediment",
+prefName: "群馬県",
+cityName: "前橋市",
+cityCode: "1020100",
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+headline: "土砂災害警戒情報が発表されました",
+released: false,
+};
+}
+
+export function sampleTornadoEvent(): TornadoEvent {
+return {
+...base,
+kind: "tornado",
+key: "sample:tornado",
+office: "前橋地方気象台",
+areas: ["群馬県南部"],
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+validUntil: "2099/01/01 11:00:00",
+headline: "竜巻注意情報が発表されました",
+text: "群馬県南部では、竜巻などの激しい突風が発生しやすい気象状況になっています。空の様子に注意してください。",
+witnessed: true,
+};
+}
+
+export function sampleRecordRainEvent(): RecordRainEvent {
+return {
+...base,
+kind: "record-rain",
+key: "sample:record-rain",
+office: "前橋地方気象台",
+areas: ["群馬県"],
+station: "前橋",
+rainfallMm: 112,
+rainfallLabel: "112ミリ",
+rainfallType: "analysis",
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+headline: "記録的短時間大雨情報が発表されました",
+text: "群馬県では、10時までの1時間に約112ミリの猛烈な雨が降りました。土砂災害や河川の増水に警戒してください。",
+};
+}
+
+export function sampleLinearRainEvent(): LinearRainEvent {
+return {
+...base,
+kind: "linear-rain",
+key: "sample:linear-rain",
+office: "気象庁",
+title: "線状降水帯に関する情報",
+areas: ["群馬県"],
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+headline: "線状降水帯が発生しています",
+text: "群馬県では、線状降水帯による非常に激しい雨が同じ場所で降り続いています。土砂災害や河川の増水に厳重に警戒してください。",
+};
+}
+
+export function sampleVolcanoEvent(): VolcanoEvent {
+return {
+...base,
+kind: "volcano",
+key: "sample:volcano",
+volcanoName: "浅間山",
+category: "噴火警報",
+level: 2,
+levelName: "火口周辺規制",
+areas: ["嬬恋村", "軽井沢町"],
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099/01/01 10:00:00",
+title: "火口周辺警報",
+headline: "噴火警報が発表されました",
+text: "浅間山では、火口から概ね2kmの範囲では、噴火に伴う大きな噴石に警戒してください。",
+lat: 36.41,
+lon: 138.52,
+};
+}
+
+export function sampleRiverEvent(): RiverEvent {
+return {
+...base,
+kind: "river",
+key: "sample:river",
+metric: "level",
+stationCode: "1",
+stationName: "八斗島",
+riverName: "利根川",
+systemName: "利根川水系",
+value: 3.2,
+rain10m: null,
+observedAt: "2099/01/01 10:00",
+time: "2099/01/01 10:10:00",
+levelState: "氾濫注意水位",
+stateSeverity: 2,
+thresholds: { standby: 2.0, caution: 3.0, refuge: 4.2, danger: 5.0, flood: 5.8},
+};
+}
+
+export function sampleDamEvent(): DamEvent {
+return {
+...base,
+kind: "dam",
+key: "sample:dam",
+damCode: "1",
+name: "下久保ダム",
+riverName: "神流川",
+systemName: "利根川水系",
+storageLevel: 100.5,
+storageRate: 82.1,
+inflow: 12.3,
+outflow: 45.6,
+discharging: true,
+observedAt: "2099/01/01 10:00",
+time: "2099/01/01 10:10:00",
+};
+}
+
+export function sampleHeatEvent(): HeatEvent {
+return {
+...base,
+kind: "heat",
+key: "sample:heat",
+areaCode: "100000",
+areaName: "群馬県",
+prefName: "群馬県",
+level: 1,
+levelName: "熱中症警戒アラート",
+target1: { date: "2099-01-01", flag: 1},
+target2: { date: "2099-01-02", flag: 0},
+maxWbgt: 31.2,
+maxWbgtStation: "前橋",
+stations: [
+{ name: "前橋", wbgt: 31.2},
+{ name: "館林", wbgt: 30.8},
+{ name: "伊勢崎", wbgt: 30.1},
+],
+reportDatetime: "2099-01-01T05:00:00+09:00",
+time: "2099/01/01 05:00:00",
+released: false,
+};
+}
+
+export function sampleEvacuationEvent(): EvacuationEvent {
+return {
+...base,
+kind: "evacuation",
+key: "sample:evacuation",
+prefCode: "10",
+prefName: "群馬県",
+cityCode: "10201",
+cityName: "前橋市",
+status: "issued",
+maxLevel: 4,
+headline: "大雨に伴う土砂災害",
+announcedAt: "2099/01/01 10:30",
+time: "2099/01/01 10:30",
+districts: [
+{ name: "富士見地区", category: "避難指示", level: 4, status: "issued", issuedAt: "2099/01/01 10:30", households: 963, people: 1849},
+{ name: "大胡地区", category: "高齢者等避難", level: 3, status: "issued", issuedAt: "2099/01/01 09:45", households: 412, people: 890},
+],
+totalHouseholds: 1375,
+totalPeople: 2739,
+official: true,
+sourceUrl: "https://example.com/evacuation",
+};
+}
+
+export function sampleQuakeAdvisoryEvent(): QuakeAdvisoryEvent {
+return {
+...base,
+kind: "quake-advisory",
+key: "sample:quake-advisory",
+category: "nankai-temporary",
+keyword: "巨大地震警戒",
+office: "気象庁",
+title: "南海トラフ地震臨時情報（巨大地震警戒）",
+headline: "南海トラフ地震臨時情報（巨大地震警戒）が発表されました",
+text: "南海トラフ沿いで大規模地震が発生しました。今後の政府や自治体などからの呼びかけに応じた行動をとってください。",
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099-01-01T10:00:00+09:00",
+};
+}
+
+export function sampleWeatherInfoEvent(): WeatherInfoEvent {
+return {
+...base,
+kind: "weather-info",
+key: "sample:weather-info",
+office: "前橋地方気象台",
+title: "大雨に関する気象情報",
+category: "大雨",
+areas: ["群馬県"],
+reportDatetime: "2099-01-01T10:00:00+09:00",
+time: "2099-01-01T10:00:00+09:00",
+headline: "大雨に関する気象情報が発表されました",
+text: "群馬県では、1日夜遅くにかけて、雷を伴った非常に激しい雨が降り、大雨となるおそれがあります。土砂災害、低い土地の浸水、河川の増水や氾濫に警戒してください。",
+};
+}
+
+export function samplePowerOutageEvent(): PowerOutageEvent {
+return {
+...base,
+kind: "power-outage",
+key: "sample:power-outage",
+utilityId: "tepco-pg",
+utilityName: "東京電力パワーグリッド",
+prefCode: "10",
+prefName: "群馬県",
+status: "ongoing",
+municipalities: [
+{ name: "高崎市", households: 1200, householdsLabel: "約1,200軒", lessThan: false, districts: [
+{ name: "倉渕町", households: 300, householdsLabel: "約300軒", lessThan: false},
+]},
+{ name: "前橋市", households: 300, householdsLabel: "約300軒", lessThan: false},
+],
+totalHouseholds: 1500,
+totalHouseholdsLabel: "約1,500軒",
+reportedAt: "2099-01-01T10:00:00+09:00",
+time: "2099-01-01T10:00:00+09:00",
+sourceUrl: "https://teideninfo.tepco.co.jp/",
+transition: "occurred",
+};
+}
+
+export function sampleTelecomOutageEvent(): TelecomOutageEvent {
+return {
+...base,
+kind: "telecom-outage",
+key: "sample:telecom-outage",
+carrier: "rakuten",
+carrierName: "楽天モバイル",
+status: "degraded",
+areas: [
+{ name: "東京都の一部"},
+{ name: "神奈川県の一部"},
+{ name: "群馬県の一部"},
+],
+startedAt: "2099-01-01T09:30:00+09:00",
+endedAt: null,
+detail: "一部のエリアで通信サービスがご利用しづらい状況が発生しています。復旧に向けて対応中です。",
+reportedAt: "2099-01-01T10:05:00+09:00",
+time: "2099-01-01T09:30:00+09:00",
+sourceUrl: "https://network.mobile.rakuten.co.jp/information/failure/",
+};
+}
+
+// 📶 通信障害の復旧側サンプル。発生側と対で出し、状態で
+// 見た目（タイトル・色）が変わることを1回で確認できるようにする
+export function sampleTelecomOutageRecoveredEvent(): TelecomOutageEvent {
+return {
+...sampleTelecomOutageEvent(),
+key: "sample:telecom-outage:recovered",
+status: "recovered",
+endedAt: "2099-01-01T11:45:00+09:00",
+detail: "通信サービスは復旧しました。ご利用のお客さまにはご迷惑をおかけしました。",
+reportedAt: "2099-01-01T11:50:00+09:00",
+};
+}
+
+// 📌 種別ごとの代表サンプル1件
+export function sampleEventForKind(kind: EventKind): NotifiableEvent {
 switch (kind) {
 case "quake":
-return [sampleQuakeEvent()];
+return sampleQuakeEvent();
 case "eew":
-return [sampleEewEvent()];
+return sampleEewEvent();
 case "tsunami":
-return [sampleTsunamiEvent()];
-default:
-return [sampleQuakeEvent(), sampleEewEvent(), sampleTsunamiEvent()];
+return sampleTsunamiEvent();
+case "warning":
+return sampleWarningEvent();
+case "typhoon":
+return sampleTyphoonEvent();
+case "flood":
+return sampleFloodEvent();
+case "sediment":
+return sampleSedimentEvent();
+case "tornado":
+return sampleTornadoEvent();
+case "record-rain":
+return sampleRecordRainEvent();
+case "linear-rain":
+return sampleLinearRainEvent();
+case "volcano":
+return sampleVolcanoEvent();
+case "river":
+return sampleRiverEvent();
+case "dam":
+return sampleDamEvent();
+case "heat":
+return sampleHeatEvent();
+case "evacuation":
+return sampleEvacuationEvent();
+case "quake-advisory":
+return sampleQuakeAdvisoryEvent();
+case "weather-info":
+return sampleWeatherInfoEvent();
+case "power-outage":
+return samplePowerOutageEvent();
+case "telecom-outage":
+return sampleTelecomOutageEvent();
 }
+}
+
+// 📌 種別指定で投稿するサンプルの列。通信障害だけは発生側
+// （degraded）に続けて復旧側も出す
+export function sampleEventsForKind(kind: EventKind): NotifiableEvent[] {
+if (kind === "telecom-outage") {
+return [sampleTelecomOutageEvent(), sampleTelecomOutageRecoveredEvent()];
+}
+return [sampleEventForKind(kind)];
+}
+
+// 📌 kind オプション（全19種別のいずれか / all）から投稿する
+// サンプルイベントの列を返す。「すべて」は種別の定義順
+// （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を加えた
+// 2件になるため、合計は20件）
+export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
+if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
+return sampleEventsForKind(kind as EventKind);
+}
+return EVENT_KINDS.flatMap((k) => sampleEventsForKind(k));
 }
 
 // ------------------------------------------
