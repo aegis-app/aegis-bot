@@ -19,6 +19,7 @@ import { A2sClient } from "../a2s/client.js";
 import { DedupeTracker } from "../a2s/dedupe.js";
 import type { Config } from "../config.js";
 import { createErrorLogger, createLogger, describeError, type LogFn } from "../log.js";
+import { formatPostLog } from "../post-log.js";
 import { REGION_NAMES_EN, type RegionId } from "../regions.js";
 import {
   DEFAULT_MIN_MAGNITUDE,
@@ -51,6 +52,7 @@ export class GlobalNotifier {
   readonly journal = new QuakeJournal();
   private foreignSeen = 0;
   private readonly errorLog: LogFn;
+  private readonly postLog: LogFn;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -58,8 +60,11 @@ export class GlobalNotifier {
     errorLog?: LogFn,
     // 🕐 ガード判定の現在時刻（テストで差し替える）
     private readonly now: () => number = Date.now,
+    // 📬 投稿記録用ロガー（[notify] タグ。未指定なら標準ロガー）
+    postLog?: LogFn,
   ) {
     this.errorLog = errorLog ?? createErrorLogger("notify");
+    this.postLog = postLog ?? createLogger("notify");
   }
 
   // 📊 これまでに見た国外地震の件数（/status 用）
@@ -76,9 +81,16 @@ export class GlobalNotifier {
     this.foreignSeen++;
     this.journal.record(quake);
     if (this.guard.apply(quake, this.now()) !== "notify") return;
-    for (const sub of this.store.targetsForForeignQuake(quake)) {
-      void this.deliver(sub, quake);
-    }
+    const targets = this.store.targetsForForeignQuake(quake);
+    if (targets.length === 0) return;
+    // 📬 全チャンネルへの配信を待ち合わせ、成功したチャンネル数で
+    // イベントごとに1行だけ投稿記録を残す（配信時間の実測用）
+    void Promise.all(targets.map((sub) => this.deliver(sub, quake))).then((results) => {
+      const channels = results.filter(Boolean).length;
+      if (channels > 0) {
+        this.postLog(formatPostLog(quake, channels, this.now()));
+      }
+    });
   }
 
   // 🌱 起動時シード用の土台記録（通知はしない）
@@ -90,12 +102,14 @@ export class GlobalNotifier {
     this.journal.record(quake);
   }
 
-  // 📣 購読チャンネル1件へ警報 Embed を届ける
-  private async deliver(sub: Subscription, event: QuakeEvent): Promise<void> {
+  // 📣 購読チャンネル1件へ警報 Embed を届ける。戻り値は投稿の成否
+  private async deliver(sub: Subscription, event: QuakeEvent): Promise<boolean> {
     try {
       await this.send(sub.channelId, buildAlertEmbed(event));
+      return true;
     } catch (err) {
       this.errorLog(`failed to post to channel ${sub.channelId}: ${describeError(err)}`);
+      return false;
     }
   }
 }
@@ -129,7 +143,13 @@ export class GlobalBot {
         await channel.send({ embeds: [embed] });
       }
     };
-    this.notifier = new GlobalNotifier(this.store, send);
+    this.notifier = new GlobalNotifier(
+      this.store,
+      send,
+      undefined,
+      undefined,
+      createLogger("notify"),
+    );
 
     this.a2s = new A2sClient({
       baseUrl: config.a2sBaseUrl,
