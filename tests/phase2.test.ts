@@ -227,8 +227,9 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["quake-advisory", { ...BASE, kind: "quake-advisory", key: "k", category: "nankai-temporary", keyword: "巨大地震注意", office: "気象庁", title: "南海トラフ地震臨時情報", headline: "見出し", text: "本文", reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00" }],
     ["weather-info", { ...BASE, kind: "weather-info", key: "k", office: "気象庁", title: "気象情報", category: "大雨", areas: ["群馬県"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", headline: "見出し", text: "本文" }],
     ["power-outage", { ...BASE, kind: "power-outage", key: "k", utilityId: "tepco-pg", utilityName: "東京電力パワーグリッド", prefCode: "10", prefName: "群馬県", status: "ongoing", municipalities: [], totalHouseholds: 100, totalHouseholdsLabel: "約100軒", reportedAt: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com", transition: "occurred" }],
+    ["telecom-outage", { ...BASE, kind: "telecom-outage", key: "k", carrier: "softbank", carrierName: "ソフトバンク", status: "down", areas: [{ name: "東京都" }], startedAt: "2026-11-28T07:00:00+09:00", endedAt: null, detail: "概要", reportedAt: "2026-11-28T07:05:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com" }],
   ];
-  assert.equal(kinds.length, 18);
+  assert.equal(kinds.length, 19);
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
     assert.ok(embed.title, `${kind} の Embed にタイトルがある`);
