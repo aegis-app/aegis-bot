@@ -1,7 +1,15 @@
 // ==========================================
 // 📌 有効集合・遷移の状態トラッカー
 // ==========================================
-import type { HeatEvent, QuakeEvent, RiverEvent, SedimentEvent, WarningEvent } from "./types.js";
+import type {
+  HeatEvent,
+  QuakeEvent,
+  RiverEvent,
+  SedimentEvent,
+  TelecomOutageEvent,
+  TelecomOutageStatus,
+  WarningEvent,
+} from "./types.js";
 
 // 🔄 有効集合型・遷移型の種別について、Bot 側で前回状態を保持して
 // 「通知すべき変化か」を判定するトラッカー。
@@ -22,6 +30,11 @@ import type { HeatEvent, QuakeEvent, RiverEvent, SedimentEvent, WarningEvent } f
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への遷移と、
 //   そこから平常側（0〜1）への回復だけを通知する。雨量観測所は
 //   levelState の概念が無く（平常/欠測のみ）、結果として通知されない
+// - telecom-outage: 発生（初回検知）・悪化（degraded → down）・
+//   復旧（recovered）だけを通知し、状態不変の更新（エリアだけの
+//   変動を含む）と復旧に届かない改善（down → degraded）は抑える。
+//   ハブは停電情報のような transition 注釈を通信障害には付けない
+//   ため、前回状態は Bot 側で保持して比較する
 // - quake: 発生から60分以上経ったイベントは、初回検知では通知せず
 //   記録だけし、更新は記録済みの最大震度を上回った場合だけ通知する
 //   （古い電文の再配信が updatedAt を進めて届いても、新規通知として
@@ -33,6 +46,26 @@ export type TrackDecision =
   | { type: "all-released" };
 
 const SKIP: TrackDecision = { type: "skip" };
+
+// 📶 通信障害の深刻度（状態比較用。recovered は配信専用の終端で
+// 深刻度比較の対象にしない）
+const TELECOM_SEVERITY: Record<"degraded" | "down", number> = { degraded: 1, down: 2 };
+
+// 📶 通信障害情報の通知要否（DESIGN.md の判断記録）。前回状態
+// （previousStatus、初回検知では undefined / null）との比較で決める:
+// - 復旧（recovered）は常に通知する
+// - 初回検知（発生）と、復旧後に同じキーで再び現れた場合は通知する
+// - 悪化（degraded → down）は通知する
+// - 状態不変の更新（エリアだけの変動を含む）と、復旧に届かない
+//   改善（down → degraded）は通知しない
+export function telecomOutageShouldNotify(
+  event: Pick<TelecomOutageEvent, "status">,
+  previousStatus?: TelecomOutageStatus | null,
+): boolean {
+  if (event.status === "recovered") return true;
+  if (previousStatus === undefined || previousStatus === null || previousStatus === "recovered") return true;
+  return TELECOM_SEVERITY[event.status] > TELECOM_SEVERITY[previousStatus];
+}
 
 // 🕐 地震の古さガードの境界（発生からこの時間以上経ったイベントは
 // 「古いイベント」として扱う。ちょうど60分は古い側に倒す）
@@ -75,6 +108,9 @@ export class EventStateTracker {
   private sediments = new Set<string>();
   private heats = new Map<string, number>();
   private rivers = new Map<string, number>();
+  // 📶 通信障害キーごとの前回状態（通知要否の比較基準。復旧を
+  // 取り込んだら消し、同じキーの再発生を初回として扱えるようにする）
+  private telecoms = new Map<string, TelecomOutageStatus>();
   // 🌍 地震キーごとの「取り込み済みの最大震度」（古さガードの比較基準。
   // 通知したものも、古くて記録だけにしたものも同じ基準で数える）
   private quakes = new Map<string, number>();
@@ -131,6 +167,17 @@ export class EventStateTracker {
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     return prev !== e.level ? { type: "notify", change: "change" } : SKIP;
+  }
+
+  applyTelecomOutage(e: TelecomOutageEvent, replay: boolean): TrackDecision {
+    const prev = this.telecoms.get(e.key);
+    // 📌 比較基準は取り込むたびに更新する。復旧は終端なので記録を
+    // 消す（保持集合からも外れたイベントであり、同じキーが再び
+    // 現れたら新規の発生として扱う）
+    if (e.status === "recovered") this.telecoms.delete(e.key);
+    else this.telecoms.set(e.key, e.status);
+    if (replay) return SKIP;
+    return telecomOutageShouldNotify(e, prev) ? { type: "notify", change: "publish" } : SKIP;
   }
 
   applyRiver(e: RiverEvent, replay: boolean): TrackDecision {
