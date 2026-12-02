@@ -6,17 +6,25 @@ import { placeNameJa } from "../src/maps/place-names-ja.js";
 test("street data: 全データセットが読み込める", () => {
   const counts = streetDataCounts();
   assert.ok(counts.land > 100, `land=${counts.land}`);
-  assert.ok(counts.roads > 1000, `roads=${counts.roads}`);
-  assert.ok(counts.railroads > 1000, `railroads=${counts.railroads}`);
-  assert.ok(counts.rivers > 1000, `rivers=${counts.rivers}`);
   assert.ok(counts.lakes > 100, `lakes=${counts.lakes}`);
-  assert.ok(counts.urban > 100, `urban=${counts.urban}`);
+  assert.ok(counts.admin1 > 1000, `admin1=${counts.admin1}`);
+  assert.ok(counts.admin2 > 1000, `admin2=${counts.admin2}`);
   assert.ok(counts.places > 1000, `places=${counts.places}`);
-  assert.ok(counts.parks > 10, `parks=${counts.parks}`);
-  assert.ok(counts.glaciers > 100, `glaciers=${counts.glaciers}`);
   assert.ok(counts.marineLabels > 100, `marineLabels=${counts.marineLabels}`);
   assert.ok(counts.regionLabels > 100, `regionLabels=${counts.regionLabels}`);
-  assert.ok(counts.airports > 100, `airports=${counts.airports}`);
+});
+
+test("street data: 行政界は日本語名付きで、日本は都道府県・台湾は県市が最細", () => {
+  const d = loadStreetData();
+  // 📌 NE 10m の admin_2 は米国の郡のみで日本・台湾には無い。
+  // 日本の最細は admin_1 の都道府県、台湾は admin_1 の県・市
+  const nagano = d.admin1.find((u) => u.v.n === "長野県");
+  assert.ok(nagano, "長野県が見つからない");
+  assert.ok(nagano.v.p.length > 0, "長野県に境界リングが無い");
+  const taipei = d.admin1.find((u) => u.v.n === "台北市");
+  assert.ok(taipei, "台北市が見つからない");
+  const la = d.admin2.find((u) => u.v.n === "ロサンゼルス郡");
+  assert.ok(la, "ロサンゼルス郡が見つからない");
 });
 
 test("placeNameJa: 主要都市は日本語表記、同名都市は緯度で判別", () => {
