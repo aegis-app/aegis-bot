@@ -28,13 +28,13 @@ export interface RegionDef {
 
 export const WORLD_REGIONS: RegionDef[] = [
   { id: "east-asia", nameJa: "東アジア", nameEn: "East Asia", latMin: 18, latMax: 55, lonMin: 100, lonMax: 150 },
-  { id: "southeast-asia", nameJa: "東南アジア", nameEn: "Southeast Asia", latMin: -12, latMax: 22, lonMin: 92, lonMax: 142 },
-  { id: "north-pacific", nameJa: "北太平洋", nameEn: "North Pacific", latMin: 40, latMax: 72, lonMin: 135, lonMax: -150 },
+  { id: "southeast-asia", nameJa: "東南アジア", nameEn: "Southeast Asia", latMin: -12, latMax: 22, lonMin: 92, lonMax: 152 },
+  { id: "north-pacific", nameJa: "北太平洋", nameEn: "North Pacific", latMin: 38, latMax: 78, lonMin: 135, lonMax: -150 },
   { id: "oceania", nameJa: "オセアニア", nameEn: "Oceania", latMin: -50, latMax: 10, lonMin: 110, lonMax: -120 },
   { id: "south-asia", nameJa: "南アジア", nameEn: "South Asia", latMin: 5, latMax: 38, lonMin: 60, lonMax: 100 },
   { id: "middle-east", nameJa: "中東", nameEn: "Middle East", latMin: 10, latMax: 45, lonMin: 25, lonMax: 60 },
   { id: "central-asia", nameJa: "中央アジア・シベリア", nameEn: "Central Asia & Siberia", latMin: 38, latMax: 72, lonMin: 45, lonMax: 135 },
-  { id: "europe", nameJa: "ヨーロッパ", nameEn: "Europe", latMin: 35, latMax: 72, lonMin: -25, lonMax: 45 },
+  { id: "europe", nameJa: "ヨーロッパ", nameEn: "Europe", latMin: 34, latMax: 72, lonMin: -25, lonMax: 48 },
   { id: "africa", nameJa: "アフリカ", nameEn: "Africa", latMin: -35, latMax: 38, lonMin: -20, lonMax: 52 },
   { id: "north-america", nameJa: "北アメリカ", nameEn: "North America", latMin: 5, latMax: 72, lonMin: -170, lonMax: -50 },
   { id: "south-america", nameJa: "南アメリカ", nameEn: "South America", latMin: -55, latMax: 12, lonMin: -82, lonMax: -33 },
@@ -319,9 +319,16 @@ export function drawRegionMap(
     }
   }
   // 🏷️ 国名ラベル（大きな図のみ。国の最大ポリゴンの中心付近）
+  // 📌 読みやすさのため太字＋濃い角丸の背地にし、背地が地図の
+  // 端からはみ出すラベルは出さない（端で途切れて見えるため）。
+  // 震源マーカーと重なる場合は上へ逃がす
   if (opts.labels !== false && rect.w >= 900) {
-    ctx.font = `${Math.max(13, Math.round(rect.w / 110))}px ${FONT}`;
+    const fontSize = Math.max(15, Math.round(rect.w / 92));
+    ctx.font = `bold ${fontSize}px ${FONT}`;
     ctx.textAlign = "center";
+    const hypoPx = hypo ? project(hypo.lat, hypo.lon) : null;
+    // 📌 ラベル同士の重なり回避（置いた背地の矩形を記録する）
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
     for (const idx of countryIndex()) {
       if (idx.latMax < region.latMin || idx.latMin > region.latMax) continue;
       const spanLon = idx.lonMax - idx.lonMin;
@@ -341,12 +348,33 @@ export function drawRegionMap(
       if (clat < region.latMin || clat > region.latMax) continue;
       if (!lonInRange(clon > 180 ? clon - 360 : clon, region.lonMin, region.lonMax)) continue;
       const p = project(clat, clon);
-      ctx.fillStyle = "rgba(10,20,28,0.55)";
       const label = countryNameJa(idx.country.name);
       const tw = ctx.measureText(label).width;
-      ctx.fillRect(p.x - tw / 2 - 4, p.y - 10, tw + 8, 20);
-      ctx.fillStyle = "rgba(238,246,250,0.92)";
-      ctx.fillText(label, p.x, p.y + 5);
+      const padX = 10;
+      const boxH = fontSize * 1.55;
+      // 📌 背地が地図の端からはみ出すなら出さない
+      if (p.x - tw / 2 - padX < proj.x0 + 2 || p.x + tw / 2 + padX > proj.x0 + mapW - 2) continue;
+      if (p.y - boxH / 2 < proj.y0 + 2 || p.y + boxH / 2 > proj.y0 + mapH - 2) continue;
+      // 📌 震源と重なる場合は上へ逃がす
+      if (hypoPx && Math.abs(p.x - hypoPx.x) < tw / 2 + 30 && Math.abs(p.y - hypoPx.y) < fontSize * 1.6) {
+        p.y -= fontSize * 1.9;
+        if (p.y - boxH / 2 < proj.y0 + 2) continue;
+      }
+      // 📌 他のラベルと重なる場合は下へずらし、それでも重なれば省く
+      const overlaps = (cy: number): boolean =>
+        placed.some((b) => p.x - tw / 2 - padX < b.x1 && p.x + tw / 2 + padX > b.x0 && cy - boxH / 2 < b.y1 && cy + boxH / 2 > b.y0);
+      if (overlaps(p.y)) {
+        const shifted = p.y + boxH * 1.15;
+        if (shifted + boxH / 2 <= proj.y0 + mapH - 2 && !overlaps(shifted)) p.y = shifted;
+        else continue;
+      }
+      placed.push({ x0: p.x - tw / 2 - padX, y0: p.y - boxH / 2, x1: p.x + tw / 2 + padX, y1: p.y + boxH / 2 });
+      ctx.fillStyle = "rgba(6,14,20,0.78)";
+      ctx.beginPath();
+      ctx.roundRect(p.x - tw / 2 - padX, p.y - boxH / 2, tw + padX * 2, boxH, 6);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(label, p.x, p.y + fontSize * 0.36);
     }
   }
   ctx.restore();
