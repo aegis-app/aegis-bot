@@ -24,8 +24,12 @@ import { buildRiverEmbed } from "./embeds/river.js";
 import { buildDamEmbed } from "./embeds/dam.js";
 import { buildHeatEmbed, buildHeatAllReleasedEmbed } from "./embeds/heat.js";
 import { buildEvacuationEmbed } from "./embeds/evacuation.js";
+import { buildQuakeAdvisoryEmbed } from "./embeds/quake-advisory.js";
+import { buildWeatherInfoEmbed } from "./embeds/weather-info.js";
+import { buildPowerOutageEmbed } from "./embeds/power-outage.js";
+import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全15種別）。
+// 🔄 イベントを Embed に変換する（全18種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -62,6 +66,26 @@ export function buildNotificationEmbed(
       return buildHeatEmbed(event);
     case "evacuation":
       return buildEvacuationEmbed(event);
+    case "quake-advisory":
+      return buildQuakeAdvisoryEmbed(event);
+    case "weather-info":
+      return buildWeatherInfoEmbed(event);
+    case "power-outage":
+      return buildPowerOutageEmbed(event);
+  }
+}
+
+// 🔌 停電情報の通知要否（DESIGN.md の判断記録）。ハブが配信時に
+// 付ける transition で決める: 発生・拡大・全復旧は通知し、縮小
+// （部分復旧）と同戸数の内訳変化は日常のポーリング変動として
+// 抑える。transition が無いイベント（旧ハブ等）は従来どおり通知する
+export function powerOutageShouldNotify(event: PowerOutageEvent): boolean {
+  switch (event.transition) {
+    case "shrank":
+    case "changed":
+      return false;
+    default:
+      return true;
   }
 }
 
@@ -179,6 +203,10 @@ export class Notifier {
         return this.state.applyHeat(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
+      case "power-outage":
+        return powerOutageShouldNotify(event)
+          ? { type: "notify", change: "publish" }
+          : { type: "skip" };
       default:
         return { type: "notify", change: "publish" };
     }
