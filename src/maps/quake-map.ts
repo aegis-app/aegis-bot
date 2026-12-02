@@ -244,6 +244,34 @@ export function fitPanelItems(items: ReportPanelItem[]): ReportPanelItem[] {
   return result;
 }
 
+// 📋 レポート図のタイトル。震度観測点が1つでも描ける場合は
+// 「各地域の震度情報」。震源のみ（国外地震で国内の震度観測が
+// 無い場合など）は震度情報が図に存在しないため「震源情報」と
+// する（2026-12-02 カムチャツカ・千島列島 M5.0 の実図で確認:
+// 震度点ゼロなのに「各地域の震度情報」と題していた）
+export function quakeMapTitle(hasIntensityPoints: boolean): { titleMain: string; titleSub: string } {
+  return hasIntensityPoints
+    ? { titleMain: "各地域の震度情報", titleSub: "Seismic Intensity Area Report" }
+    : { titleMain: "震源情報", titleSub: "Epicenter Report" };
+}
+
+// 📐 震源のみの図の画角アンカー（震源を中心とする枠の四隅）。
+// 点群が無いと最小スパン（0.8°×1.0°）で最大ズームまで寄って
+// しまい、周辺の地形がほぼ入らず「どこの地震か」がメイン図から
+// 分からない（同上の実図: 千島列島が画面端に切れて大半が海）。
+// 周辺の島・海岸線が入る広さ（緯度±1.7°・経度±2.1°）を最低限の
+// 画角として確保する
+export const QUAKE_HYPO_FRAME_HALF_LAT = 1.7;
+export const QUAKE_HYPO_FRAME_HALF_LON = 2.1;
+export function quakeHypoFrameAnchors(hypo: { lat: number; lon: number }): { lat: number; lon: number }[] {
+  return [
+    { lat: hypo.lat - QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon - QUAKE_HYPO_FRAME_HALF_LON },
+    { lat: hypo.lat - QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon + QUAKE_HYPO_FRAME_HALF_LON },
+    { lat: hypo.lat + QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon - QUAKE_HYPO_FRAME_HALF_LON },
+    { lat: hypo.lat + QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon + QUAKE_HYPO_FRAME_HALF_LON },
+  ];
+}
+
 /**
  * 🗾 地震レポート形式マップの PNG を生成する。
  * 震度点も震源も無い場合は null（描く意味がないため）。
@@ -259,10 +287,12 @@ export async function buildQuakeMapPng(
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
   const items = quakePanelItems(e);
+  const title = quakeMapTitle(points.length > 0);
   return assembleReportMap({
-    titleMain: "各地域の震度情報",
-    titleSub: "Seismic Intensity Area Report",
+    titleMain: title.titleMain,
+    titleSub: title.titleSub,
     issueTime: e.announcedTime || e.time,
+    viewCoords: points.length === 0 && hypo ? quakeHypoFrameAnchors(hypo) : undefined,
     points,
     hypo,
     panelItems: items,

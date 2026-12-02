@@ -19,7 +19,13 @@ import {
   panelLayout,
   projectInView,
 } from "../src/maps/core.js";
-import { buildQuakeMapPng, quakePanelItems, reportTsunamiText } from "../src/maps/quake-map.js";
+import {
+  buildQuakeMapPng,
+  quakeHypoFrameAnchors,
+  quakeMapTitle,
+  quakePanelItems,
+  reportTsunamiText,
+} from "../src/maps/quake-map.js";
 import { classifyRegion, REGION_LABELS, regionLabel } from "../src/regions.js";
 import { coordsLabel, TSUNAMI_KIND_TEXTS } from "../src/scale.js";
 import type { QuakeEvent } from "../src/types.js";
@@ -396,6 +402,23 @@ test("回帰: アリューシャン M7.5（NonEffective）は津波が両面に�
   assert.equal(items.find((i) => i.label === "津波")?.values[0], "若干の海面変動（心配なし）");
   assert.equal(items.find((i) => i.label === "地域")?.values[0], "アメリカ");
   assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+});
+
+test("レポート図タイトル: 震度点がある場合だけ「各地域の震度情報」、震源のみは「震源情報」", () => {
+  assert.equal(quakeMapTitle(true).titleMain, "各地域の震度情報");
+  assert.equal(quakeMapTitle(false).titleMain, "震源情報");
+  assert.equal(quakeMapTitle(false).titleSub, "Epicenter Report");
+});
+
+test("震源のみの画角アンカー: 震源を中心に緯度±1.7°・経度±2.1°の枠になる", () => {
+  const anchors = quakeHypoFrameAnchors({ lat: 49.154, lon: 156.201 });
+  assert.equal(anchors.length, 4);
+  const lats = anchors.map((a) => a.lat);
+  const lons = anchors.map((a) => a.lon);
+  assert.ok(Math.abs(Math.min(...lats) - (49.154 - 1.7)) < 1e-9);
+  assert.ok(Math.abs(Math.max(...lats) - (49.154 + 1.7)) < 1e-9);
+  assert.ok(Math.abs(Math.min(...lons) - (156.201 - 2.1)) < 1e-9);
+  assert.ok(Math.abs(Math.max(...lons) - (156.201 + 2.1)) < 1e-9);
 });
 
 test("国外地震レポート図: 震度観測なしでも震源のみで PNG が生成できる", async () => {
