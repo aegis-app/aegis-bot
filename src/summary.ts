@@ -12,7 +12,7 @@ import { scaleLabel, magnitudeLabel } from "./scale.js";
 import { describeError } from "./log.js";
 import { QUAKE_FOOTER } from "./embeds/quake.js";
 import {
-  aggregateQuakes,
+  aggregateQuakesByOrigin,
   jstDateString,
   jstMidnightEpochMs,
   quakeDayKey,
@@ -41,27 +41,64 @@ export function filterYesterdayQuakes(events: QuakeEvent[], yesterday: string): 
 // ------------------------------------------
 export function buildDailySummaryEmbed(events: QuakeEvent[], yesterday: string): EmbedBuilder {
   const [, m, d] = yesterday.split("/").map(Number);
-  const stats = aggregateQuakes(events);
+  const summary = aggregateQuakesByOrigin(events);
   const embed = new EmbedBuilder()
     .setTitle(`昨日の地震まとめ（${m}月${d}日）`)
     .setColor(0x42a5f5)
     .setFooter({ text: QUAKE_FOOTER });
-  if (stats.count === 0) {
+  if (summary.total === 0) {
     embed.setDescription("昨日、記録された地震情報はありませんでした。");
     return embed;
   }
-  embed.addFields(
-    { name: "地震の件数", value: `${stats.count}件`, inline: true },
-    { name: "震度5弱以上", value: `${stats.strongCount}件`, inline: true },
-    { name: "M5.0以上", value: `${stats.bigMagnitudeCount}件`, inline: true },
-    { name: "震度別の件数", value: scaleCountsLine(stats) },
-  );
-  if (stats.maxEvent) {
-    const e = stats.maxEvent;
+  // 🗾 国内分: 見出しの件数はすべて国内分（気象庁震度階級）だけ
+  // で数える。国外分を混ぜると、震度階級を持たない国外地震が
+  // 「震度不明」に積まれ、CWA の震度を持つ台湾の地震が国内の
+  // 「最大震度」に選ばれてしまう（2026-12-02 の本番で発生）
+  const domestic = summary.domestic;
+  if (domestic.count > 0) {
+    embed.addFields(
+      { name: "地震の件数", value: `${domestic.count}件`, inline: true },
+      { name: "震度5弱以上", value: `${domestic.strongCount}件`, inline: true },
+      { name: "M5.0以上", value: `${domestic.bigMagnitudeCount}件`, inline: true },
+      { name: "震度別の件数", value: scaleCountsLine(domestic) },
+    );
+    // 📌 最大震度は震度を持つ国内分からだけ選ぶ（震度不明だけの
+    // 日は「最大震度 不明」と出さず、欄自体を省く）
+    if (domestic.maxEvent && domestic.maxEvent.maxScale >= 0) {
+      const e = domestic.maxEvent;
+      embed.addFields({
+        name: "最大震度の地震",
+        value: `${e.hypocenter}（最大震度 ${scaleLabel(e.maxScale)} / ${magnitudeLabel(e.magnitude)} / ${e.time}）`,
+      });
+    }
+  } else {
     embed.addFields({
-      name: "最大震度の地震",
-      value: `${e.hypocenter}（最大震度 ${scaleLabel(e.maxScale)} / ${magnitudeLabel(e.magnitude)} / ${e.time}）`,
+      name: "国内の地震",
+      value: "昨日、国内の地震情報はありませんでした。",
     });
+  }
+  // 🌍 国外分: 震度階級が国内と異なるため独立した節で出し、
+  // 集計はマグニチュード基準にする
+  if (summary.foreignCount > 0) {
+    const lines = [`全${summary.foreignCount}件（M5.0以上 ${summary.foreignBigMagnitudeCount}件）`];
+    if (summary.foreignLargest) {
+      const e = summary.foreignLargest;
+      lines.push(`最大の地震: ${e.hypocenter}（${magnitudeLabel(e.magnitude)} / ${e.time}）`);
+    }
+    embed.addFields({ name: "国外の地震", value: lines.join("\n") });
+  }
+  // 🇹🇼 台湾分: 震度は中央気象署（CWA）の階級であり、気象庁の
+  // 震度階級とは物差しが違うため、その旨が分かる形で別枠で出す
+  if (summary.taiwanLargest) {
+    const e = summary.taiwanLargest;
+    const lines: string[] = [];
+    if (summary.taiwanCount > 1) lines.push(`全${summary.taiwanCount}件`);
+    const scalePart = e.maxScale >= 0 ? `台湾の震度 ${scaleLabel(e.maxScale)} / ` : "";
+    const prefix = summary.taiwanCount > 1 ? "最大: " : "";
+    lines.push(
+      `${prefix}${e.hypocenter}（${scalePart}${magnitudeLabel(e.magnitude)} / ${e.time}）`,
+    );
+    embed.addFields({ name: "台湾の地震", value: lines.join("\n") });
   }
   return embed;
 }
