@@ -1,6 +1,7 @@
 // ==========================================
 // 📌 有効集合・遷移の状態トラッカー
 // ==========================================
+import { eventIdentity } from "./types.js";
 import type {
   HeatEvent,
   QuakeEvent,
@@ -111,8 +112,9 @@ export class EventStateTracker {
   // 📶 通信障害キーごとの前回状態（通知要否の比較基準。復旧を
   // 取り込んだら消し、同じキーの再発生を初回として扱えるようにする）
   private telecoms = new Map<string, TelecomOutageStatus>();
-  // 🌍 地震キーごとの「取り込み済みの最大震度」（古さガードの比較基準。
-  // 通知したものも、古くて記録だけにしたものも同じ基準で数える）
+  // 🌍 地震の同一性ごとの「取り込み済みの最大震度」（古さガードの比較
+  // 基準。通知したものも、古くて記録だけにしたものも同じ基準で数える。
+  // 同一性は安定 ID を正とする。types.ts の eventIdentity 参照）
   private quakes = new Map<string, number>();
 
   // 🕐 現在時刻の供給元（テストで時計を固定するために差し替え可能にする）
@@ -129,13 +131,13 @@ export class EventStateTracker {
 
   applyWarning(e: WarningEvent, replay: boolean): TrackDecision {
     if (e.released) {
-      const had = this.warnings.delete(e.key);
+      const had = this.warnings.delete(eventIdentity(e));
       if (!replay && had && this.warnings.size === 0) return { type: "all-released" };
       return SKIP;
     }
-    const prev = this.warnings.get(e.key);
+    const prev = this.warnings.get(eventIdentity(e));
     const next: WarningState = { maxSeverity: e.maxSeverity, alertSet: alertSetOf(e) };
-    this.warnings.set(e.key, next);
+    this.warnings.set(eventIdentity(e), next);
     if (replay) return SKIP;
     if (!prev) return { type: "notify", change: "publish" };
     if (prev.maxSeverity !== next.maxSeverity || prev.alertSet !== next.alertSet) {
@@ -146,43 +148,43 @@ export class EventStateTracker {
 
   applySediment(e: SedimentEvent, replay: boolean): TrackDecision {
     if (e.released) {
-      const had = this.sediments.delete(e.key);
+      const had = this.sediments.delete(eventIdentity(e));
       if (!replay && had && this.sediments.size === 0) return { type: "all-released" };
       return SKIP;
     }
-    const isNew = !this.sediments.has(e.key);
-    this.sediments.add(e.key);
+    const isNew = !this.sediments.has(eventIdentity(e));
+    this.sediments.add(eventIdentity(e));
     if (replay) return SKIP;
     return isNew ? { type: "notify", change: "publish" } : SKIP;
   }
 
   applyHeat(e: HeatEvent, replay: boolean): TrackDecision {
     if (e.released || e.level <= 0) {
-      const had = this.heats.delete(e.key);
+      const had = this.heats.delete(eventIdentity(e));
       if (!replay && had && this.heats.size === 0) return { type: "all-released" };
       return SKIP;
     }
-    const prev = this.heats.get(e.key);
-    this.heats.set(e.key, e.level);
+    const prev = this.heats.get(eventIdentity(e));
+    this.heats.set(eventIdentity(e), e.level);
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     return prev !== e.level ? { type: "notify", change: "change" } : SKIP;
   }
 
   applyTelecomOutage(e: TelecomOutageEvent, replay: boolean): TrackDecision {
-    const prev = this.telecoms.get(e.key);
+    const prev = this.telecoms.get(eventIdentity(e));
     // 📌 比較基準は取り込むたびに更新する。復旧は終端なので記録を
     // 消す（保持集合からも外れたイベントであり、同じキーが再び
     // 現れたら新規の発生として扱う）
-    if (e.status === "recovered") this.telecoms.delete(e.key);
-    else this.telecoms.set(e.key, e.status);
+    if (e.status === "recovered") this.telecoms.delete(eventIdentity(e));
+    else this.telecoms.set(eventIdentity(e), e.status);
     if (replay) return SKIP;
     return telecomOutageShouldNotify(e, prev) ? { type: "notify", change: "publish" } : SKIP;
   }
 
   applyRiver(e: RiverEvent, replay: boolean): TrackDecision {
-    const prev = this.rivers.get(e.key) ?? 0;
-    this.rivers.set(e.key, e.stateSeverity);
+    const prev = this.rivers.get(eventIdentity(e)) ?? 0;
+    this.rivers.set(eventIdentity(e), e.stateSeverity);
     if (replay) return SKIP;
     const sev = e.stateSeverity;
     // ⚠️ 氾濫注意水位超過以上への遷移（新規・悪化・横ばい移動）
@@ -198,12 +200,12 @@ export class EventStateTracker {
   // （2026-11-28 に 11/26 発生の地震で実際に発生）。発生時刻を基準に
   // Bot 側でも二重にガードする（判断記録は DESIGN.md §8）。
   applyQuake(e: QuakeEvent, replay: boolean): TrackDecision {
-    const prev = this.quakes.get(e.key);
+    const prev = this.quakes.get(eventIdentity(e));
     // 📌 比較基準は「これまでに取り込んだ最大震度」に保つ。最後の値で
     // 保つと、下げ訂正の後に元の震度へ戻る更新が「上回った」ことに
     // なって再通知してしまうため、最大値で保持する
     if (prev === undefined || e.maxScale > prev) {
-      this.quakes.set(e.key, e.maxScale);
+      this.quakes.set(eventIdentity(e), e.maxScale);
     }
     // 📡 再生分は通知しないが、比較基準の構築には使う（再起動後に
     // 届く再配信を初回検知と誤認しないため）
