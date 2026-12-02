@@ -151,9 +151,30 @@ export interface AccurateView {
   usedTwn: boolean;
 }
 
-// 📐 高精度レイヤーを出す最大の表示幅（経度°）。これより広域では
-// NE の行政界の方が見やすく、データ量も妥当
-export const ACCURATE_MAX_SPAN = 4.0;
+// 📐 高精度レイヤーを出す最大の表示幅（経度°）。これより広域
+// （全国表示、ズーム5〜6相当）では NE の行政界のままとする:
+// 偏差は最大でも 1〜2px に収まり、データ量も妥当なため。
+// 📌 以前は 4.0° までだったが、中ズーム（ズーム7〜8、幅 5〜11°）
+// のレポート図では、重ねる塗り・マーカー・海岸線（気象庁の
+// 区域ポリゴンや国土数値情報など公式データ由来）が正確な地理
+// に従う一方、下地の NE 境界線・海岸線だけが一般化で最大
+// 約 0.04°（約4km、実測）ずれるため、塗りが県境を越えて
+// 見える「ズレ」が生じていた（2026-12-03 実測: 群馬県北端で
+// NE admin_1 の北限 37.039° に対し正確な境界は 37.0586°。
+// 東京湾岸の海岸線でも中央値 594m / p90 1.9km）。そのため
+// 陸地の描き直しと日本の都道府県境（prefLines）については
+// レポート図の実用域である 12° まで高精度側に寄せる。
+// 市区町村単位の境界線の描画は従来どおり狭い範囲だけに残す
+// （ACCURATE_UNIT_STROKE_MAX_SPAN。中ズームで全市区町村の
+// 線を引くと密になりすぎ、都道府県境は prefLines が担う）
+export const ACCURATE_MAX_SPAN = 12.0;
+
+// 📐 高精度レイヤーの単位境界線（市区町村・郡の線）を引く
+// 最大の表示幅（経度°）。これより広い範囲では、陸地の描き
+// 直しと都道府県境（prefLines）だけを高精度化し、単位境界
+// 線は引かない（他国の単位境界線も同様。広域側の行政界は
+// NE admin_1 が担う）
+export const ACCURATE_UNIT_STROKE_MAX_SPAN = 4.0;
 
 let cachedAccurateIndex: Record<string, AccurateEntry> | null = null;
 const accurateCountryCache = new Map<string, AccurateCountry | null>();
@@ -443,7 +464,8 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.lineWidth = Math.max(1.2, 2 * scale);
   ctx.stroke();
 
-  // 🎯 高精度ポリゴンを陸地として描き直す（範囲が狭いときだけ）。
+  // 🎯 高精度ポリゴンを陸地として描き直す（ACCURATE_MAX_SPAN
+  // 以下の範囲）。
   // NE の海岸線は正確な行政界から中央値で数百 m ずれるため、NE の
   // 陸地の上に境界線だけ重ねると線が海岸から浮いて見える。そこで
   // (1) 境界リングを太い海色の帯（±2.2km、NE 誤差 p90 ≒ 1.9km を
@@ -561,17 +583,26 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       }
     }
   };
+  // 📌 高精度データのある国は原則として NE の境界線を描かないが、
+  // 単位境界線を引かない広さ（ACCURATE_UNIT_STROKE_MAX_SPAN 超）
+  // では、日本以外の国は NE admin_1 の境界線が唯一の手がかりに
+  // なるため抑止しない（日本の都道府県境は prefLines が担うので、
+  // 日本は全範囲で抑止する）
+  const unitStrokes = lonSpan <= ACCURATE_UNIT_STROKE_MAX_SPAN;
   const neSkip = (u: BBoxed<StreetAdminUnit>): boolean =>
-    u.v.cc !== undefined && acc.countries.has(u.v.cc);
+    u.v.cc !== undefined && acc.countries.has(u.v.cc) && (unitStrokes || u.v.cc === "JPN");
   traceAdmin(data.admin2.filter((u) => !neSkip(u)));
   ctx.strokeStyle = "rgba(133,122,110,0.55)";
   ctx.lineWidth = Math.max(1, 1.5 * scale);
   ctx.stroke();
-  // 🎯 高精度の市区町村・郡界（細く）
-  traceAdmin(acc.units);
-  ctx.strokeStyle = "rgba(133,122,110,0.55)";
-  ctx.lineWidth = Math.max(1, 1.5 * scale);
-  ctx.stroke();
+  // 🎯 高精度の市区町村・郡界（細く。狭い範囲のときだけ引く。
+  // 広い範囲では陸地の描き直しと都道府県境だけを高精度化する）
+  if (unitStrokes) {
+    traceAdmin(acc.units);
+    ctx.strokeStyle = "rgba(133,122,110,0.55)";
+    ctx.lineWidth = Math.max(1, 1.5 * scale);
+    ctx.stroke();
+  }
   traceAdmin(data.admin1.filter((u) => !neSkip(u)));
   ctx.strokeStyle = "rgba(105,95,88,0.8)";
   ctx.lineWidth = Math.max(1.3, 2.3 * scale);
