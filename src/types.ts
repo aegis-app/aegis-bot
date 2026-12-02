@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の全18種別を定義し、フェーズ2で扱いを広げられる
+// 種別そのものは A2S の全19種別を定義し、フェーズ2で扱いを広げられる
 // ようにしておく。
 
 // ------------------------------------------
@@ -28,7 +28,8 @@ export type EventKind =
   | "evacuation"
   | "quake-advisory"
   | "weather-info"
-  | "power-outage";
+  | "power-outage"
+  | "telecom-outage";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -49,6 +50,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "quake-advisory",
   "weather-info",
   "power-outage",
+  "telecom-outage",
 ];
 
 // ------------------------------------------
@@ -739,7 +741,7 @@ export interface EvacuationEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全18種別）
+// 📡 自動通知の対象になるイベント（A2S の全19種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -759,7 +761,8 @@ export type NotifiableEvent =
   | EvacuationEvent
   | QuakeAdvisoryEvent
   | WeatherInfoEvent
-  | PowerOutageEvent;
+  | PowerOutageEvent
+  | TelecomOutageEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
@@ -878,6 +881,52 @@ export interface PowerOutageEvent extends A2sEventBase {
   sourceUrl: string;
   // 🔄 遷移の注記（ハブが配信時にだけ付ける）
   transition?: PowerOutageTransition;
+}
+
+// ------------------------------------------
+// 📶 通信障害情報
+// ------------------------------------------
+// 📶 通信事業者の識別子（ハブの TelecomCarrierId と同値集合。
+// 楽天モバイルの識別子はハブ側の値どおり "rakuten"）
+export type TelecomCarrierId =
+  | "docomo"
+  | "rakuten"
+  | "softbank";
+
+// 📶 通信障害の状態（ハブの TelecomOutageStatus と同値集合。
+// degraded = ご利用しづらい、down = ご利用いただけない、
+// recovered = 復旧で配信専用）
+export type TelecomOutageStatus = "degraded" | "down" | "recovered";
+
+export interface TelecomOutageArea {
+  // 📍 エリア表記（docomo は都道府県名、それ以外は詳細ページの行）
+  name: string;
+  // 📶 県単位の状態（docomo のみが持つ）
+  status?: "degraded" | "down";
+}
+
+export interface TelecomOutageEvent extends A2sEventBase {
+  kind: "telecom-outage";
+  // 📶 通信事業者識別子
+  carrier: TelecomCarrierId;
+  // 📶 事業者名（表示用）
+  carrierName: string;
+  // 📶 状態（recovered は配信専用）
+  status: TelecomOutageStatus;
+  // 📍 影響エリア（影響があるものだけ）
+  areas: TelecomOutageArea[];
+  // 🕐 障害の発生時刻（ISO 8601）。出典に無い場合は null
+  startedAt: string | null;
+  // 🕐 復旧時刻（ISO 8601。復旧イベントでのみ）。無ければ null
+  endedAt: string | null;
+  // 📝 概要（事実のみの短い抜粋。ハブ側で上限300字）
+  detail: string;
+  // 🕐 出典の掲載・更新日（ISO 8601）。docomo では null
+  reportedAt: string | null;
+  // 🕐 代表時刻（= startedAt。無い場合は reportedAt、それも無ければ ""）
+  time: string;
+  // 🌐 出典ページの URL
+  sourceUrl: string;
 }
 
 // ------------------------------------------
