@@ -301,12 +301,13 @@ export class Notifier {
   // どおり投稿する（共通仕様 §4 は詳細到着前に限って生きる）
   private async deliverQuake(channelId: string, event: QuakeEvent, message: OutgoingMessage): Promise<void> {
     this.sweepQuakeMessages();
-    // 🌍 国外地震は最初から震源・規模が揃って届くため、差し替えも
-    // 抑制も対象にしない（従来どおり常に新規投稿）
-    if (event.foreign) {
-      await this.trySend(channelId, message);
-      return;
-    }
+    // 🌍 国外地震も系列の追跡対象にする。国外は複数機関の統合で
+    // 更新される: 先に届いた機関の版を投稿した直後、ハブが別機関を
+    // 統合して同じ系列を再配信するため、無条件の新規投稿では同じ
+    // 地震が二重に並ぶ（2026-12-02 台湾 M4.5: CWA 版の投稿直後に
+    // CWA+EMSC 統合版が別投稿になった）。国外には速報→詳細の段階が
+    // 無く初版が完成形のため、初版を「詳細適用済み」として記録し、
+    // 以後の同程度以下の更新は国内の詳細適用済み系列と同じく抑える
     const key = `${channelId}\n${quakeSeriesKey(event)}`;
     const existing = this.quakeMessages.get(key);
     // 📌 詳細適用済みの系列で、表示中の最大震度を超えない更新は
@@ -361,11 +362,12 @@ export class Notifier {
       // 場合は適用済みになり、逆に詳細適用済みの系列へ速報段階の
       // 上昇が届いた場合は、その投稿は詳細を含まないため未適用に
       // 戻し、後続の詳細報で再び差し替えられるようにする
-      // （Issue #17 / #22）
+      // （Issue #17 / #22）。国外地震は段階が無く初版が完成形の
+      // ため、常に適用済みとして記録する（統合更新の二重投稿防止）
       this.quakeMessages.set(key, {
         messageId,
         maxScale: event.maxScale,
-        detailApplied: isQuakeDetailStage(event),
+        detailApplied: isQuakeDetailStage(event) || event.foreign,
         at: this.now(),
       });
     }
