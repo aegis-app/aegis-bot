@@ -5,11 +5,11 @@
 // （1280×720）の共通描画エンジン。
 // 構成: 左に詳細地図（960×720）、右に黒パネル（320px）へ
 // 項目表示、その下に全国概観図を置く。
-// 🗾 地図タイルは国土地理院の淡色地図（pale）を使い、取得できない
-// 環境では濃紺＋緯線経線のフォールバック背景で描画を継続する。
-// 🌏 ただし GSI pale は日本の陸地しか持たないため、日本の実用
-// カバー範囲の外が中心になるビュー（国外地震など）では OpenStreetMap
-// の標準タイルへ切り替える（Issue #28）。
+// 🗾 下地は自前描画の簡易行政地図（street-map.ts）を使う。
+// 境界データ（国土数値情報・台湾公式・geoBoundaries・Natural
+// Earth）から陸地・行政界・地名・陰影起伏を描くため、外部タイル
+// への依存は無い（2026-12-02 の家族移行で旧来の地理院 pale /
+// OpenStreetMap タイル取得を撤去した）。
 // 📍 遠方地域（南西諸島・小笠原）は、対象が本土と混在する場合に
 // だけ左下へ差し込み図（インセット）を分離する。全て遠方なら分離
 // しない。
@@ -19,9 +19,10 @@
 // ⚠️ マーカーの重なり回避は「描画位置」だけをずらすもので、
 // 座標データそのものは一切変更しない（座標の改変は誤情報になる）。
 
-import { createCanvas, loadImage, type Canvas, type Image, type SKRSContext2D } from "@napi-rs/canvas";
+import { createCanvas, type Canvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { FONT_STACK } from "../fonts.js";
 import { drawRegionFill, type RegionPolygons } from "./region-fill.js";
+import { drawStreetMap, type StreetProjector } from "./street-map.js";
 
 // ------------------------------------------
 // 🗾 寸法とレイアウト
@@ -47,17 +48,7 @@ export const INSET_LABEL_OVERFLOW = "離れた地域";
 export const MAX_INSETS = 2;
 
 export const TILE_SIZE = 256;
-const TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/pale";
-const OSM_TILE_URL = "https://tile.openstreetmap.org";
-const TILE_TIMEOUT_MS = 4000;
-const TILE_USER_AGENT = "aegis-bot/0.2 (+https://github.com/aegis-app/aegis-bot)";
-export const MAX_TILES_PER_REGION = 24;
-const SEA_COLOR = "#bed2ff";
-// 🌏 OSM 標準タイルの海色（読み込めなかったタイルの隙間用）
-const OSM_SEA_COLOR = "#aad3df";
 const FALLBACK_BG = "#0d2138";
-const GRID_COLOR = "#26436b";
-const TILE_ZOOM_FALLBACK_STEPS = 2;
 export const MIN_ZOOM = 5;
 export const MAX_ZOOM = 9;
 
@@ -648,153 +639,70 @@ export function planPointLabels(
 }
 
 // ------------------------------------------
-// 🌏 タイルソースの選択（国内=GSI / 国外=OSM）
+// 🗾 下地（自前描画の簡易行政地図）
 // ------------------------------------------
-// 📌 GSI pale の実用カバー範囲。ビューの中心がこの範囲の外に
-// ある場合は、GSI に陸地データが無い地域（台湾など）が真っ白な
-// 海だけになるため、OpenStreetMap の標準タイルへ切り替える
-// （Issue #28）。範囲は日本全域（概観図・沖縄・小笠原の差し込み
-// 図を含む）が確実に内側に入る値にしてある
-export const GSI_COVERAGE = { latMin: 20, latMax: 46, lonMin: 122, lonMax: 150 };
-
-export type TileSource = "gsi" | "osm";
-
 /**
- * 📌 ビューの中心座標からタイルソースを決める（純粋関数）。
- * 中心が GSI_COVERAGE の内側なら "gsi"、外側なら "osm"。
+ * 📝 クレジットの地図帰属を、実際に描いた境界データの出典に
+ * 合わせて差し替える（純粋関数）。家族のクレジット方式
+ * （COMMON-SPEC §7）に従い、ライセンス必須の出典だけを短い
+ * 名前で ・ 連結して「地図: …」の部分に入れる。データ出典の
+ * 部分（「震度: 気象庁…」など）はそのまま残す。ライセンス必須
+ * の出典が何も描かれていない場合（Natural Earth のみ）は、
+ * 地図帰属の部分自体を出さない。
+ * 📌 ビルダー側のクレジット文字列は従来どおり「地図: 国土地理院」
+ * の部分を含んで渡され、ここで実描画に合わせて書き換える
+ * （旧タイル時代の OSM 切替と同じ位置づけ）。
  */
-export function tileSourceForView(view: MapView, w: number, h: number): TileSource {
-  const centerLon = worldXToLon(view.left + w / 2, view.zoom);
-  const centerLat = worldYToLat(view.top + h / 2, view.zoom);
-  const inside =
-    centerLat >= GSI_COVERAGE.latMin &&
-    centerLat <= GSI_COVERAGE.latMax &&
-    centerLon >= GSI_COVERAGE.lonMin &&
-    centerLon <= GSI_COVERAGE.lonMax;
-  return inside ? "gsi" : "osm";
-}
-
-// 📌 タイル URL の組み立て（純粋関数）
-export function tileUrlFor(source: TileSource, zoom: number, tx: number, ty: number): string {
-  const base = source === "osm" ? OSM_TILE_URL : TILE_URL;
-  return `${base}/${zoom}/${tx}/${ty}.png`;
-}
-
-/**
- * 📝 クレジットの地図帰属をタイルソースに合わせて差し替える
- * （純粋関数）。データ出典の部分（「震度: 気象庁…」など）は
- * そのまま残し、「地図: 国土地理院」の部分だけを OSM の帰属
- * 表記にする。
- */
-export function mapCreditForSource(credit: string, source: TileSource): string {
-  if (source === "gsi") return credit;
-  if (credit.includes("地図: 国土地理院")) {
-    return credit.replace("地図: 国土地理院", "地図: © OpenStreetMap contributors");
+export function mapCreditForSources(credit: string, sources: string[]): string {
+  if (!credit.includes("地図: 国土地理院")) return credit;
+  if (sources.length === 0) {
+    return credit.replace("地図: 国土地理院 / ", "").replace("地図: 国土地理院", "");
   }
-  return `地図: © OpenStreetMap contributors / ${credit}`;
+  return credit.replace("地図: 国土地理院", `地図: ${sources.join("・")}`);
 }
 
-// ------------------------------------------
-// 🌐 タイルの取得（キャッシュ付き）
-// ------------------------------------------
-const tileCache = new Map<string, Promise<Image | null>>();
-
-async function fetchTile(source: TileSource, zoom: number, tx: number, ty: number): Promise<Image | null> {
-  const key = `${source}/${zoom}/${tx}/${ty}`;
-  const cached = tileCache.get(key);
-  if (cached) return cached;
-  const promise = (async (): Promise<Image | null> => {
-    try {
-      const res = await fetch(tileUrlFor(source, zoom, tx, ty), {
-        headers: { "User-Agent": TILE_USER_AGENT },
-        signal: AbortSignal.timeout(TILE_TIMEOUT_MS),
-      });
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      return await loadImage(buf);
-    } catch {
-      return null;
-    }
-  })();
-  tileCache.set(key, promise);
-  return promise;
-}
-
-function tileJobsForView(view: MapView, w: number, h: number): { tx: number; ty: number }[] {
-  const jobs: { tx: number; ty: number }[] = [];
-  const x0 = Math.floor(view.left / TILE_SIZE);
-  const x1 = Math.floor((view.left + w) / TILE_SIZE);
-  const y0 = Math.floor(view.top / TILE_SIZE);
-  const y1 = Math.floor((view.top + h) / TILE_SIZE);
-  const maxTile = 2 ** view.zoom - 1;
-  for (let tx = x0; tx <= x1; tx++) {
-    for (let ty = y0; ty <= y1; ty++) {
-      if (tx < 0 || ty < 0 || tx > maxTile || ty > maxTile) continue;
-      jobs.push({ tx, ty });
-    }
-  }
-  return jobs;
-}
-
-// 🗾 地図の下地（タイル or フォールバック）を描く。
-// 戻り値は実際に使ったタイルソース（クレジット表記の切替用）
-async function drawBase(
+// 🗾 地図の下地を自前描画の簡易行政地図で描く。core の Web
+// メルカトル投影を street-map へ注入し、下地の陸地・境界と
+// この後の重畳（マーカー・区域塗り）の位置を一致させる。
+// 戻り値は実際に描いたライセンス必須の出典名（クレジット用）
+function drawBase(
   ctx: SKRSContext2D,
-  view0: MapView,
+  view: MapView,
   ox: number,
   oy: number,
   w: number,
   h: number,
-): Promise<TileSource> {
-  // 🌏 ソースは元のビューの中心で決める（ズームのフォールバックで
-  // 原点を半分にしても地理的な中心は変わらない）
-  const source = tileSourceForView(view0, w, h);
-  let view = view0;
-  let jobs = tileJobsForView(view, w, h);
-  for (let step = 0; step < TILE_ZOOM_FALLBACK_STEPS && jobs.length > MAX_TILES_PER_REGION && view.zoom > MIN_ZOOM; step++) {
-    view = { zoom: view.zoom - 1, left: view.left / 2, top: view.top / 2 };
-    jobs = tileJobsForView(view, w, h);
-  }
-  const tiles = await Promise.all(
-    jobs.map(async (j) => ({ ...j, img: await fetchTile(source, view.zoom, j.tx, j.ty) })),
-  );
-  const loaded = tiles.filter((t) => t.img !== null);
-  if (loaded.length === 0) {
-    drawFallbackBase(ctx, view, ox, oy, w, h);
-    return source;
-  }
-  ctx.fillStyle = source === "osm" ? OSM_SEA_COLOR : SEA_COLOR;
-  ctx.fillRect(ox, oy, w, h);
-  for (const t of loaded) {
-    const dx = ox + t.tx * TILE_SIZE - view.left;
-    const dy = oy + t.ty * TILE_SIZE - view.top;
-    ctx.drawImage(t.img as Image, dx, dy);
-  }
-  return source;
-}
-
-// 📌 タイルが1枚も取れない場合の背景（濃紺＋緯線経線）
-function drawFallbackBase(ctx: SKRSContext2D, view: MapView, ox: number, oy: number, w: number, h: number): void {
-  ctx.fillStyle = FALLBACK_BG;
-  ctx.fillRect(ox, oy, w, h);
+): string[] {
   const minLon = worldXToLon(view.left, view.zoom);
   const maxLon = worldXToLon(view.left + w, view.zoom);
   const maxLat = worldYToLat(view.top, view.zoom);
   const minLat = worldYToLat(view.top + h, view.zoom);
-  ctx.strokeStyle = GRID_COLOR;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let lon = Math.ceil(minLon); lon <= Math.floor(maxLon); lon++) {
-    const { x } = projectInView(view, minLat, lon);
-    ctx.moveTo(ox + x, oy);
-    ctx.lineTo(ox + x, oy + h);
-  }
-  for (let lat = Math.ceil(minLat); lat <= Math.floor(maxLat); lat++) {
-    const { y } = projectInView(view, lat, minLon);
-    ctx.moveTo(ox, oy + y);
-    ctx.lineTo(ox + w, oy + y);
-  }
-  ctx.stroke();
+  const projector: StreetProjector = {
+    project: (lat, lon) => {
+      const p = projectInView(view, lat, lon);
+      return { x: ox + p.x, y: oy + p.y };
+    },
+    inverse: (x, y) => ({
+      lat: worldYToLat(view.top + (y - oy), view.zoom),
+      lon: worldXToLon(view.left + (x - ox), view.zoom),
+    }),
+    bbox: { minLon, minLat, maxLon, maxLat },
+    lonSpanDeg: maxLon - minLon,
+  };
+  return drawStreetMap(
+    ctx,
+    { x: ox, y: oy, w, h },
+    {
+      centerLat: (minLat + maxLat) / 2,
+      centerLon: (minLon + maxLon) / 2,
+      spanLonDeg: maxLon - minLon,
+      labels: true,
+      relief: true,
+      projector,
+      // 🏷️ 地図内クレジットはレポート図のクレジット帯が担う
+      credit: false,
+    },
+  );
 }
 
 // ------------------------------------------
@@ -1245,18 +1153,18 @@ export function polygonBlockRect(
 }
 
 // 📌 戻り値: filled=この地域で実際に描いた区域塗りの件数
-// （クレジットへの区域出典の追記要否に使う）、source=この地域の
-// 下地に使ったタイルソース（クレジットの地図帰属の切替に使う）
+// （クレジットへの区域出典の追記要否に使う）、sources=この地域の
+// 下地で実際に描いた境界データの出典名（クレジット用）
 async function drawRegion(
   ctx: SKRSContext2D,
   region: MapRegion,
   opts: DrawRegionOptions,
-): Promise<{ filled: number; source: TileSource }> {
+): Promise<{ filled: number; sources: string[] }> {
   ctx.save();
   ctx.beginPath();
   ctx.rect(region.x, region.y, region.w, region.h);
   ctx.clip();
-  const baseSource = await drawBase(ctx, region.view, region.x, region.y, region.w, region.h);
+  const baseSources = drawBase(ctx, region.view, region.x, region.y, region.w, region.h);
   if (opts.underlay) {
     opts.underlay(ctx, (lat, lon) => {
       const p = projectInView(region.view, lat, lon);
@@ -1378,7 +1286,7 @@ async function drawRegion(
     ctx.fillStyle = "#ffffff";
     ctx.fillText(region.label, region.x + 6, region.y + 16);
   }
-  return { filled: filledCount, source: baseSource };
+  return { filled: filledCount, sources: baseSources };
 }
 
 // 📍 震源の × 印を描く（白の下地＋赤の本線）。s は半辺の長さ、
@@ -1527,7 +1435,7 @@ async function drawOverview(
   overviewLines: OverviewLineSpec | null = null,
   overviewDraw: AssembleReportMapOptions["overviewDraw"] = undefined,
 ): Promise<void> {
-  // 🌏 自前描画の指定があれば、タイル概観図の代わりにそちらを
+  // 🌏 自前描画の指定があれば、通常の概観図の代わりにそちらを
   // 描く（枠線だけ共通。クレジットは描画側が担う）
   if (overviewDraw) {
     ctx.save();
@@ -1547,7 +1455,7 @@ async function drawOverview(
   ctx.beginPath();
   ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.clip();
-  const source = await drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
+  const sources = drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   // 🗺️ 対象の線（河川線など）は点・マーカーより先に引く。
   // 枠外へ出る部分はクリップで切り落とされる
   if (overviewLines && overviewLines.lines.length > 0) {
@@ -1591,24 +1499,28 @@ async function drawOverview(
   ctx.strokeStyle = "rgba(255,255,255,0.5)";
   ctx.lineWidth = 1;
   ctx.strokeRect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
-  // 📝 クレジットはタイルの上に直接描くと読みにくいため、
-  // 背後にヘッダーと同じ半透明の濃色パネルを敷く（Issue #34）
-  const overviewCredit =
-    source === "osm" ? "出典：© OpenStreetMap contributors" : "出典：国土地理院";
-  ctx.font = `11px ${FONT}`;
-  const creditTextW = ctx.measureText(overviewCredit).width;
-  drawOverviewCreditPanel(ctx, creditTextW);
-  ctx.fillStyle = "#dfe9f5";
-  // 📐 文字はパネルの左端＋内側余白から左寄せで描く。右寄せで
-  // パネルの右端に揃えると余白が左側へ全て寄り、最後の文字が
-  // パネルの右端（角丸）に重なってはみ出して見えるため
-  ctx.textAlign = "left";
-  const creditPos = overviewCreditTextPos(
-    creditTextW,
-    OVERVIEW_X + OVERVIEW_W - 6,
-    OVERVIEW_Y + OVERVIEW_H,
-  );
-  ctx.fillText(overviewCredit, creditPos.x, creditPos.baselineY);
+  // 📝 クレジットは下地の上に直接描くと読みにくいため、
+  // 背後にヘッダーと同じ半透明の濃色パネルを敷く（Issue #34）。
+  // 📌 家族のクレジット方式（COMMON-SPEC §7）に従い、実際に
+  // 描いたライセンス必須の出典だけを出す。何も描かれていない
+  // 場合（Natural Earth のみ）は出典行自体を出さない
+  if (sources.length > 0) {
+    const overviewCredit = `出典：${sources.join("・")}`;
+    ctx.font = `11px ${FONT}`;
+    const creditTextW = ctx.measureText(overviewCredit).width;
+    drawOverviewCreditPanel(ctx, creditTextW);
+    ctx.fillStyle = "#dfe9f5";
+    // 📐 文字はパネルの左端＋内側余白から左寄せで描く。右寄せで
+    // パネルの右端に揃えると余白が左側へ全て寄り、最後の文字が
+    // パネルの右端（角丸）に重なってはみ出して見えるため
+    ctx.textAlign = "left";
+    const creditPos = overviewCreditTextPos(
+      creditTextW,
+      OVERVIEW_X + OVERVIEW_W - 6,
+      OVERVIEW_Y + OVERVIEW_H,
+    );
+    ctx.fillText(overviewCredit, creditPos.x, creditPos.baselineY);
+  }
 }
 
 // ------------------------------------------
@@ -1663,8 +1575,8 @@ export function headerPanelRect(
 // ------------------------------------------
 // 📝 クレジットの背景（帯・パネル）
 // ------------------------------------------
-// 📌 クレジットはタイルの上に直接描くと、市街地などの busy な
-// タイル上で読みにくくなる。ヘッダーと同じ半透明の濃色
+// 📌 クレジットは下地の上に直接描くと、陸地などの busy な
+// 下地の上で読みにくくなる。ヘッダーと同じ半透明の濃色
 // （HEADER_PANEL_BG）を背後に敷いて可読性を確保する
 // （Issue #34、DESIGN.md §8）。クレジットを描く箇所はメイン
 // クレジットと概観図クレジットの2か所だけで、どちらもこの
@@ -1793,8 +1705,8 @@ export interface AssembleReportMapOptions {
   // 🗺️ 全国概観図に描く線群（任意。河川線など、点を持たない
   // 種別が概観図でも対象を示すために使う）
   overviewLines?: OverviewLineSpec | null;
-  // 🌏 概観図の自前描画（任意。タイル概観図の代わりに使う。
-  // 世界地図など、タイルで表せない概観に使う。クレジット表記は
+  // 🌏 概観図の自前描画（任意。通常の概観図の代わりに使う。
+  // 世界地図など、行政地図で表せない概観に使う。クレジット表記は
   // 描画側が担う）
   overviewDraw?: (
     ctx: SKRSContext2D,
@@ -1828,17 +1740,17 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   const underlay = opts.underlayFor?.();
   let filledRegions = 0;
-  // 🌏 メイン地図（先頭の地域）のタイルソースでクレジットの地図
-  // 帰属を決める。差し込み図（沖縄・小笠原）は常に国内＝GSI
-  let mainSource: TileSource = "gsi";
-  for (const [i, region] of regions.entries()) {
+  // 🗾 クレジットの地図帰属は、全地域（メイン図＋差し込み図）の
+  // 下地で実際に描いた境界データの出典の和集合で決める
+  const baseSources: string[] = [];
+  for (const region of regions) {
     const drawn = await drawRegion(ctx, region, {
       labelMode: opts.labelMode,
       underlay,
       regionFill: opts.regionFill ?? null,
     });
     filledRegions += drawn.filled;
-    if (i === 0) mainSource = drawn.source;
+    for (const s of drawn.sources) if (!baseSources.includes(s)) baseSources.push(s);
   }
   // 📝 区域を実際に塗った場合だけ、クレジットへ区域データの出典
   // （表示義務）を追記する。出典は塗りの指定が持つ表記に従う
@@ -1846,10 +1758,10 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     filledRegions > 0
       ? `${opts.credit}${opts.regionFill?.creditSuffix ?? EEW_REGION_CREDIT_SUFFIX}`
       : opts.credit;
-  const credit = mapCreditForSource(creditWithRegions, mainSource);
+  const credit = mapCreditForSources(creditWithRegions, baseSources);
 
   // 📝 タイトルと発行時刻（地図左上）。白文字＋薄い影だけでは明るい
-  // タイル（海・市街地）の上で洗い出されるため、背後に半透明の濃色
+  // 下地（海・陸地）の上で洗い出されるため、背後に半透明の濃色
   // パネルを敷いて可読性を確保する（Issue #8、DESIGN.md §8）
   ctx.font = `bold 28px ${FONT}`;
   const titleMainW = ctx.measureText(opts.titleMain).width;

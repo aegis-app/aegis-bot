@@ -327,6 +327,20 @@ export function elevationAt(lat: number, lon: number): number {
 // ------------------------------------------
 // 🎨 描画
 // ------------------------------------------
+// 🎯 外部投影の注入（レポート図の下地として使う場合）。
+// 呼び出し側（core.ts）の Web メルカトル投影に一致させ、下地の
+// 陸地・境界と呼び出し側の重畳（マーカー・区域塗り）の位置を
+// ぴったり揃える。未指定なら従来の局地正距円筒で描く
+export interface StreetProjector {
+  project: (lat: number, lon: number) => { x: number; y: number };
+  inverse: (x: number, y: number) => { lat: number; lon: number };
+  // 📐 表示範囲（緯度経度）。データの絞り込みと高精度レイヤーの
+  // 出し分けに使う
+  bbox: { minLon: number; minLat: number; maxLon: number; maxLat: number };
+  // 📐 横方向の表示幅（経度°）。ラベルの出し分けに使う
+  lonSpanDeg: number;
+}
+
 export interface StreetMapOptions {
   centerLat: number;
   centerLon: number;
@@ -336,6 +350,13 @@ export interface StreetMapOptions {
   labels?: boolean;
   // ⛰️ 陰影起伏を重ねるか（既定 true、標高グリッドがある場合のみ）
   relief?: boolean;
+  // 🎯 外部投影（任意）。指定時は centerLat/centerLon/spanLonDeg
+  // より projector 側の射影・範囲が優先される
+  projector?: StreetProjector;
+  // 🏷️ 地図内クレジット（出典: …）を描くか（既定 true）。
+  // レポート図の下地として使う場合は呼び出し側のクレジット帯が
+  // 担うため false にし、戻り値の出典名だけを受け取る
+  credit?: boolean;
 }
 
 export interface StreetRect { x: number; y: number; w: number; h: number }
@@ -343,22 +364,40 @@ export interface StreetRect { x: number; y: number; w: number; h: number }
 const SEA = "#aad3df";
 const LAND = "#f7f4ee";
 
-// 🖌️ rect 内にシンプル地図（行政界＋地名）を描く
-export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: StreetMapOptions): void {
+// 🖌️ rect 内にシンプル地図（行政界＋地名）を描く。
+// 戻り値は実際に描いたライセンス必須の出典の短い名前（クレジット
+// 方式: COMMON-SPEC §7）。何も描かれていなければ空配列
+export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: StreetMapOptions): string[] {
   const data = loadStreetData();
   const cosLat = Math.max(0.2, Math.cos((opts.centerLat * Math.PI) / 180));
   // 📐 1km あたりの px を両軸で揃える（正距円筒の局地版）
-  const pxPerKm = rect.w / (opts.spanLonDeg * 111.32 * cosLat);
-  const project = (lat: number, lon: number): { x: number; y: number } => ({
-    x: rect.x + rect.w / 2 + (lon - opts.centerLon) * 111.32 * cosLat * pxPerKm,
-    y: rect.y + rect.h / 2 - (lat - opts.centerLat) * 110.57 * pxPerKm,
+  const pxPerKmLocal = rect.w / (opts.spanLonDeg * 111.32 * cosLat);
+  const projectLocal = (lat: number, lon: number): { x: number; y: number } => ({
+    x: rect.x + rect.w / 2 + (lon - opts.centerLon) * 111.32 * cosLat * pxPerKmLocal,
+    y: rect.y + rect.h / 2 - (lat - opts.centerLat) * 110.57 * pxPerKmLocal,
   });
-  const lonSpan = opts.spanLonDeg;
-  const latSpan = rect.h / (110.57 * pxPerKm);
-  const view = {
-    minLon: opts.centerLon - lonSpan / 2 - 0.1, maxLon: opts.centerLon + lonSpan / 2 + 0.1,
-    minLat: opts.centerLat - latSpan / 2 - 0.1, maxLat: opts.centerLat + latSpan / 2 + 0.1,
-  };
+  // 🎯 外部投影が注入された場合はそちらを使う（射影・範囲・
+  // pxPerKm は全て注入側に一致させる）
+  const ext = opts.projector;
+  const project = ext ? ext.project : projectLocal;
+  const pxPerKm = ext
+    ? (ext.project(opts.centerLat, opts.centerLon + 0.01).x -
+        ext.project(opts.centerLat, opts.centerLon).x) /
+      (0.01 * 111.32 * cosLat)
+    : pxPerKmLocal;
+  const lonSpan = ext ? ext.lonSpanDeg : opts.spanLonDeg;
+  const latSpan = ext
+    ? ext.bbox.maxLat - ext.bbox.minLat
+    : rect.h / (110.57 * pxPerKmLocal);
+  const view = ext
+    ? {
+        minLon: ext.bbox.minLon - 0.1, maxLon: ext.bbox.maxLon + 0.1,
+        minLat: ext.bbox.minLat - 0.1, maxLat: ext.bbox.maxLat + 0.1,
+      }
+    : {
+        minLon: opts.centerLon - lonSpan / 2 - 0.1, maxLon: opts.centerLon + lonSpan / 2 + 0.1,
+        minLat: opts.centerLat - latSpan / 2 - 0.1, maxLat: opts.centerLat + latSpan / 2 + 0.1,
+      };
   const hits = <T>(b: BBoxed<T>): boolean =>
     b.maxX >= view.minLon && b.minX <= view.maxLon && b.maxY >= view.minLat && b.minY <= view.maxLat;
   const scale = rect.w / 2560;
@@ -449,9 +488,15 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     const ALT = (45 * Math.PI) / 180;
     const flat = Math.sin(ALT);
     for (let py = 0; py < sh; py++) {
-      const latC = opts.centerLat + latSpan / 2 - ((py + 0.5) / sh) * latSpan;
       for (let px = 0; px < sw; px++) {
-        const lonC = opts.centerLon - lonSpan / 2 + ((px + 0.5) / sw) * lonSpan;
+        // 🎯 外部投影時は逆射影でサンプル点の緯度経度を取る
+        // （線形補間だとメルカトルの緯度圧縮とずれる）
+        const { lat: latC, lon: lonC } = ext
+          ? ext.inverse(rect.x + (px + 0.5) * step, rect.y + (py + 0.5) * step)
+          : {
+              lat: opts.centerLat + latSpan / 2 - ((py + 0.5) / sh) * latSpan,
+              lon: opts.centerLon - lonSpan / 2 + ((px + 0.5) / sw) * lonSpan,
+            };
         const o = (py * sw + px) * 4;
         if (elevationAt(latC, lonC) <= 0) {
           sImg.data[o] = sImg.data[o + 1] = sImg.data[o + 2] = 128;
@@ -670,7 +715,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   if (acc.usedJp) creditParts.push("国土数値情報");
   if (acc.usedTwn) creditParts.push("内政部国土測繪中心");
   if (acc.usedGb) creditParts.push("geoBoundaries");
-  if (creditParts.length > 0) {
+  if (creditParts.length > 0 && opts.credit !== false) {
     ctx.font = `${Math.max(11, 17 * scale)}px ${FONT}`;
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(70,90,100,0.9)";
@@ -678,6 +723,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   }
 
   ctx.restore();
+  return creditParts;
 }
 
 // 🖼️ 単体確認用: 見出し付き 2560×1440 のシンプル地図画像
