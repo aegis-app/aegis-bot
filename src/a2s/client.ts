@@ -10,6 +10,7 @@
 
 import type { A2sEventBase, A2sStatus, MasterDatasetInfo } from "../types.js";
 import { parseSseFrames } from "./sse.js";
+import { describeError } from "../log.js";
 
 // ------------------------------------------
 // 📡 クライアント設定
@@ -191,7 +192,7 @@ export class A2sClient {
       }
       if (sorted.length > 0) this.log(`切断中の ${sorted.length} 件を REST で回収しました`);
     } catch (err) {
-      this.log(`REST 回収に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`REST 回収に失敗しました: ${describeError(err)}`);
     }
   }
 
@@ -207,7 +208,7 @@ export class A2sClient {
         backoff = RECONNECT_MIN_MS;
       } catch (err) {
         if (this.running) {
-          this.log(`接続が切れました: ${err instanceof Error ? err.message : String(err)}`);
+          this.log(`接続が切れました: ${describeError(err)}`);
         }
       }
       this.setConnected(false);

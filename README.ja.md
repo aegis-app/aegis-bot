@@ -50,6 +50,16 @@ npm start              # 起動
 
 Windows では `build.bat` が同じことを行う。
 
+### Global Aegis（英語プロファイル）
+
+このリポジトリには、国外地震専用の英語プロファイル（旧・独立リポジトリ `global-aegis-bot`）も含まれる（2026-12-02 に統合。単一コードベース・2プロセス構成）。日本語プロファイルとは別の Discord アプリケーション・別の A.A.S トークン・別の購読ファイルで動き、専用の .env を使って起動する:
+
+```bash
+node --env-file=.env dist/src/index-global.js   # または npm run start:global
+```
+
+実装は `src/global/` 配下、仕様上の例外は [docs/COMMON-SPEC.md](docs/COMMON-SPEC.md) §9 を参照。
+
 地図の日本語描画には同梱フォント（`assets/fonts/` の Noto Sans JP、OFL ライセンス）を使い、繁体字の地名向けに Noto Sans TC をフォールバックとして併せて登録する。タイルは国内が中心のビューでは国土地理院の淡色地図、国外が中心のビューでは OpenStreetMap の標準タイルを取得し、取得できない場合はフォールバック背景で描画する。
 
 ## 通知仕様

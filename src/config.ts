@@ -37,6 +37,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     discordGuildId: env.DISCORD_GUILD_ID?.trim() || null,
     a2sBaseUrl: (env.A2S_BASE_URL?.trim() || "http://localhost:8730").replace(/\/+$/, ""),
     a2sToken: required(env, "A2S_TOKEN"),
-    subscriptionsFile: env.SUBSCRIPTIONS_FILE?.trim() || "data/subscriptions.json",
+    // 📌 SUBSCRIPTIONS_FILE が正名。旧名 SUBSCRIPTIONS_PATH は
+    // Global Aegis 側の既存デプロイ互換のため、正名が無い場合に
+    // だけ読む（共通仕様 B-5）
+    subscriptionsFile:
+      env.SUBSCRIPTIONS_FILE?.trim() || env.SUBSCRIPTIONS_PATH?.trim() || "data/subscriptions.json",
   };
 }
