@@ -12,14 +12,16 @@ import { DEFAULT_MIN_MAGNITUDE, type Subscription } from "../store.js";
 import type { QuakeEvent } from "../types.js";
 import { quakeOriginMs } from "./types.js";
 
-// 📌 警報以外の Embed（status・latest・help）のフッター
-export const FOOTER_TEXT = "Global Aegis | Data via A.A.S (Aegis Alert System)";
+// 📌 警報以外の Embed（status・latest・help）のフッター。
+// 提供名は Aegis Global Alert Service（A.G.A.S、2026-12-02 に
+// 旧称 "Global Aegis" から改称）
+export const FOOTER_TEXT = "A.G.A.S (Aegis Global Alert Service) | Data via A.A.S (Aegis Alert Service)";
 
 // 📌 警報のフッター（共通仕様 §5）: ブランドだけでなく、その
 // イベントに実際に寄与した情報源機関と A.A.S 経由であることを
 // 名乗る
 export function alertFooterText(event: QuakeEvent): string {
-  return `Global Aegis | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert System)`;
+  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert Service)`;
 }
 
 // 🎨 マグニチュード帯による警報の色
@@ -120,9 +122,9 @@ export function formatUptime(ms: number): string {
 // ❓ /help の Embed: Bot の役割と全コマンド
 export function buildHelpEmbed(): EmbedBuilder {
   return new EmbedBuilder()
-    .setTitle("Global Aegis — Help")
+    .setTitle("Aegis Global Alert Service (A.G.A.S) — Help")
     .setDescription(
-      "Global Aegis posts worldwide earthquake alerts from A.A.S (Aegis Alert System) into subscribed channels. " +
+      "A.G.A.S posts worldwide earthquake alerts from A.A.S (Aegis Alert Service) into subscribed channels. " +
         "Alerts cover foreign (non-Japan) earthquakes only; Japan alerts are handled by the sister bot A.E.G.I.S.",
     )
     .addFields(
@@ -162,7 +164,7 @@ export function buildStatusEmbed(info: StatusInfo): EmbedBuilder {
       }`
     : "Not subscribed — run /subscribe here to receive alerts";
   return new EmbedBuilder()
-    .setTitle("Global Aegis status")
+    .setTitle("A.G.A.S status")
     .addFields(
       { name: "A.A.S connection", value: info.connected ? "Connected" : "Reconnecting", inline: true },
       { name: "Uptime", value: formatUptime(info.uptimeMs), inline: true },

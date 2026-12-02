@@ -55,9 +55,10 @@ inventory and the decision log.
 - **Daily quake summary** for the previous day, posted at 07:00 JST
 - **Master data served by the hub** — no dataset files bundled with
   the bot
-- **Global Aegis (English profile)** — this repository also contains
-  the English, worldwide-earthquakes-only profile formerly developed
-  as the separate `global-aegis-bot` repository (integrated
+- **Aegis Global Alert Service (A.G.A.S) (English profile)** — this
+  repository also contains the English, worldwide-earthquakes-only
+  profile formerly presented as "Global Aegis" and developed as the
+  separate `global-aegis-bot` repository (integrated
   2026-12-02: single codebase, two processes). It runs as its own
   Discord application with its own A.A.S token and subscription
   file, and is started with its own env file:

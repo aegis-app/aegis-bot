@@ -19,6 +19,16 @@ test("command JSON yields the 7 global commands", () => {
   );
 });
 
+// 🏷️ 提供名は Aegis Global Alert Service（A.G.A.S）。コマンド説明文
+// でも旧称 "Global Aegis" を名乗らないことを固定する
+test("command descriptions use the A.G.A.S brand", () => {
+  const json = buildCommandsJson() as { name: string; description: string }[];
+  const byName = new Map(json.map((c) => [c.name, c.description]));
+  assert.equal(byName.get("latest"), "Show the most recent worldwide earthquakes seen by A.G.A.S");
+  assert.equal(byName.get("help"), "Show how to use A.G.A.S");
+  for (const c of json) assert.ok(!c.description.includes("Global Aegis"), `${c.name} description still uses the old name`);
+});
+
 // 🔐 Definition side of the double gate (B-4): subscribe,
 // unsubscribe and test carry Manage Channels (16); the read-only
 // commands carry no default member permission restriction.
