@@ -349,19 +349,52 @@ test("再生分は投稿も編集もせず、実配信の詳細報が新規投�
   }
 });
 
-test("国外地震は常に新規投稿し、差し替えの対象にしない", async () => {
+test("国外地震の同程度の更新は二重投稿しない（2026-12-02 台湾 M4.5 の CWA+EMSC 統合更新）", async () => {
   const { notifier, sender, cleanup } = makeNotifier();
   try {
-    const foreign = (updatedAt: string): QuakeEvent =>
+    // 📌 先に CWA 版が届いて投稿され、その直後にハブが EMSC を
+    // 統合した同じ系列が再配信される（震度は同じ 4）
+    const cwaOnly = detailQuake({
+      foreign: true,
+      issueType: "Foreign",
+      originTime: "2026/12/02 13:32:19",
+      hypocenter: "宜蘭縣政府南南東方 38.8 公里（位於臺灣東部海域）",
+      source: "cwa",
+      sources: ["cwa"],
+      updatedAt: "2026-12-02T04:41:30.000Z",
+    });
+    const merged = detailQuake({
+      foreign: true,
+      issueType: "Foreign",
+      originTime: "2026/12/02 13:32:19",
+      hypocenter: "TAIWAN",
+      source: "emsc",
+      sources: ["cwa", "emsc"],
+      updatedAt: "2026-12-02T04:41:59.000Z",
+    });
+    await notifier.handleEvent(cwaOnly, { replay: false });
+    await notifier.handleEvent(merged, { replay: false });
+    assert.equal(sender.sends.length, 1);
+    assert.equal(sender.edits.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("国外地震でも最大震度が上がれば新規投稿する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    const foreign = (maxScale: number, updatedAt: string): QuakeEvent =>
       detailQuake({
         foreign: true,
         issueType: "Foreign",
         originTime: "2026/11/29 21:48:00",
         hypocenter: "インドネシア付近",
+        maxScale,
         updatedAt,
       });
-    await notifier.handleEvent(foreign("2026-11-29T12:53:00.000Z"), { replay: false });
-    await notifier.handleEvent(foreign("2026-11-29T12:56:00.000Z"), { replay: false });
+    await notifier.handleEvent(foreign(30, "2026-11-29T12:53:00.000Z"), { replay: false });
+    await notifier.handleEvent(foreign(40, "2026-11-29T12:56:00.000Z"), { replay: false });
     assert.equal(sender.sends.length, 2);
     assert.equal(sender.edits.length, 0);
   } finally {
