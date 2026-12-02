@@ -49,6 +49,14 @@ export function tsunamiAreaLines(e: TsunamiEvent, limit = 15): string[] {
   });
 }
 
+// 🌊 観測値の行（地点・沖合/沿岸・高さ・観測時刻）。上位15件まで
+export function tsunamiObservationLines(e: TsunamiEvent, limit = 15): string[] {
+  return (e.observations ?? []).slice(0, limit).map((o) => {
+    const place = o.offshore ? `${o.station}（沖合）` : `${o.station}（沿岸）`;
+    return `${place}: ${o.heightLabel} / ${o.observedAt}`;
+  });
+}
+
 // ------------------------------------------
 // 🌊 津波 Embed の構築
 // ------------------------------------------
@@ -63,6 +71,14 @@ export function buildTsunamiEmbed(e: TsunamiEvent): EmbedBuilder {
     const rest = e.areas.length - lines.length;
     const body = lines.join("\n") + (rest > 0 ? `\nほか${rest}区域` : "");
     embed.addFields({ name: "対象区域", value: body });
+  }
+  // 🌊 観測値（沿岸・沖合の観測情報がある場合のみ）。地点・高さ・
+  // 観測時刻を出し、沖合観測はその旨を明示する
+  const obs = tsunamiObservationLines(e);
+  if (obs.length > 0) {
+    const rest = (e.observations?.length ?? 0) - obs.length;
+    const body = obs.join("\n") + (rest > 0 ? `\nほか${rest}地点` : "");
+    embed.addFields({ name: "観測値", value: body });
   }
   if (e.cancelled) embed.setDescription("津波警報・注意報は解除されました。");
   setEventTimestamp(embed, e.time);
