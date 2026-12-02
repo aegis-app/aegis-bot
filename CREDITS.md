@@ -1,0 +1,62 @@
+# CREDITS — 地図データの出典と帰属
+
+本リポジトリが同梱し、自前描画地図（世界概況図・地域概況図・
+シンプル行政地図）に使うデータの正式な帰属表示をここに集約する。
+地図上のフッターには、ライセンスで掲示が必須の出典だけを短い
+名前で表示する方針（`docs/COMMON-SPEC.md` §7）のため、正式な
+出典・利用条件は本ファイルが正である。
+
+## 国土数値情報（国土交通省）
+
+- データ: 国土数値情報 行政区域データ（N03、2026 年版）の
+  全市区町村ポリゴン（1,905 市区町村）
+- 提供: 国土交通省 国土数値情報ダウンロードサービス
+  （https://nlftp.mlit.go.jp/ksj/）
+- 利用条件: 国土数値情報の利用約款に基づき、出典を明示すれば
+  利用・加工・再配布が可能（CC BY 4.0 と互換の条件）。
+- 帰属表示: 「国土数値情報（行政区域データ）（国土交通省）を
+  加工して作成」
+
+## geoBoundaries
+
+- データ: geoBoundaries（gbOpen）の ADM2（無い国は ADM1）、
+  200 か国分
+- 提供: geoBoundaries（https://www.geoboundaries.org/）
+- 利用条件: Creative Commons Attribution 4.0 International
+  （CC BY 4.0）
+- 帰属表示: "geoBoundaries"
+
+## 内政部国土測繪中心（台湾）
+
+- データ: 郷鎮市區界線（368 件、TWD97）
+- 提供: 内政部国土測繪中心。政府資料開放平臺（data.gov.tw）
+  データセット 7441（https://data.gov.tw/dataset/7441）
+- 利用条件: 政府資料開放授權條款 第 1 版（Open Government Data
+  License version 1.0、CC BY 4.0 と互換）
+- 帰属表示: 「内政部国土測繪中心」
+
+## Natural Earth
+
+- データ:
+  - world-atlas countries-50m（国別ポリゴン）— 世界概況図・
+    地域概況図の描画データ（`assets/world/`）
+  - Natural Earth 10m ベクタ（陸地・湖沼・行政界 admin_1 /
+    admin_2・地名・海域名 / 地域名ラベル）— シンプル行政地図の
+    土台（`assets/osmstyle/`）
+- 提供: Natural Earth（https://www.naturalearthdata.com/）
+- 利用条件: パブリックドメイン（帰属表示はライセンス上不要。
+  本ファイルに記録として記載する）
+
+## 標高データ（陰影起伏用）
+
+- データ: 世界標高グリッド（0.05°、緯度 84〜−60、int16）を
+  シンプル行政地図の陰影起伏に使用（`assets/osmstyle/elev.json`
+  と `elev-*.bin.gz`）
+- 出典: AWS Terrain Tiles（terrarium 形式）を再サンプリング
+  したもの。terrarium の基データは SRTM（NASA / USGS）、
+  GMTED2010（USGS）等の公開標高データの合成である
+  （`assets/osmstyle/README.md` の記載による）
+- 利用条件: AWS Terrain Tiles は Amazon Web Services の
+  Registry of Open Data で公開され、各基データの公開条件に
+  従う。地図上への帰属掲示は行わない（COMMON-SPEC §7 の
+  クレジット方式）。
