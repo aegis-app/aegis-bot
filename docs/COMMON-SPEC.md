@@ -14,7 +14,7 @@
 
 ## 0. 適用範囲と製品差
 
-- 本仕様は、A.A.S（Aegis Alert System）からイベントを受けて表示・
+- 本仕様は、A.A.S（Aegis Alert Service）からイベントを受けて表示・
   通知する全コンポーネントに適用する: aegis-bot、global-aegis-bot、
   bosai、aegis（Python）、aegis-java、aegis-android、aegis-windows、
   aegis-windows-cs、およびデータ契約の提供側である A.A.S ハブ。

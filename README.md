@@ -2,7 +2,7 @@
 
 A Discord bot that delivers Japanese disaster information — earthquakes,
 Earthquake Early Warnings (EEW), tsunamis, weather warnings, and more —
-from [A.A.S (Aegis Alert System)](https://github.com/aegis-app/aegis-alert-system)
+from [A.A.S (Aegis Alert Service)](https://github.com/aegis-app/aegis-alert-system)
 to Discord channels.
 
 [日本語版 README](README.ja.md)

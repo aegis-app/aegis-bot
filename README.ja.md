@@ -9,7 +9,7 @@
 | 稼働先 | 台2 mabu |
 | 実装 | TypeScript / discord.js v14 / Node.js 20 以上 |
 
-A.A.S（Aegis Alert System）から受け取った防災情報を Discord に届ける防災 Bot。情報源は A.A.S のみで、イベントは SSE＋REST、マスターデータは A2S の `/v1/master/*` から取得する（P2P / Wolfx への直結はしない）。
+A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に届ける防災 Bot。情報源は A.A.S のみで、イベントは SSE＋REST、マスターデータは A2S の `/v1/master/*` から取得する（P2P / Wolfx への直結はしない）。
 
 本リポジトリは、2026-11-27 から本番稼働してきた aegis-bot を、フリート全体の作り直し方針に合わせて新規実装したもの（バージョンは v1.0.0 にリセット）。確立済みの仕様・表記ルール・購読モデル・保存形式はそのまま引き継ぐ。パリティ一覧と判断記録は [DESIGN.md](DESIGN.md)、変更履歴は [CHANGELOG.md](CHANGELOG.md) を参照。
 
