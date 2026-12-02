@@ -78,7 +78,7 @@ inventory and the decision log.
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
 | `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
 | `/stats` | Show quake statistics for the retention window (up to 72 hours) | Counts, maximum intensity, per-intensity counts |
-| `/test` | Post sample notifications to this channel (display check) | Kind: quake / EEW / tsunami / all (up to 3 posts). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
+| `/test` | Post sample notifications to this channel (display check) | Kind: any of the 19 kinds / all (20 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
 | `/help` | Show usage | |
 
 ## Requirements
