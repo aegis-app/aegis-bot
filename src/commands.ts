@@ -13,7 +13,7 @@ import type { A2sClient } from "./a2s/client.js";
 import { masterCountLines, type MasterData } from "./master.js";
 import { SubscriptionStore, kindEnabled, NOTIFY_KINDS, type NotifyKind } from "./store.js";
 import { scaleLabel } from "./scale.js";
-import type { MasterDatasetInfo, QuakeEvent } from "./types.js";
+import { EVENT_KINDS, type MasterDatasetInfo, type QuakeEvent } from "./types.js";
 import { buildQuakeEmbed } from "./embeds/quake.js";
 import { describeError } from "./log.js";
 import { aggregateQuakes, scaleCountsLine } from "./stats.js";
@@ -132,9 +132,7 @@ export const commandDefinitions = [
         .setDescription("投稿するテスト通知の種類")
         .addChoices(
           { name: "すべて", value: "all" },
-          { name: "地震", value: "quake" },
-          { name: "EEW", value: "eew" },
-          { name: "津波", value: "tsunami" },
+          ...EVENT_KINDS.map((kind) => ({ name: KIND_LABELS[kind], value: kind })),
         ),
     ),
 ];
