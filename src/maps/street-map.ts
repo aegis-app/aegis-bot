@@ -6,12 +6,20 @@
 // 道路・鉄道・河川などの線引きは一切描かない。残すのは
 // 海・陸・湖沼の塗り、陰影起伏、行政界の線、行政名と地名、
 // 海域名・地域名、震源マーカー、出典のみ。
-// データはすべて Natural Earth 10m（パブリックドメイン。
+// ベースデータは Natural Earth 10m（パブリックドメイン。
 // assets/osmstyle/）で、OSM のデータ自体は使わない。
 // 行政界は admin_1（州・県・都道府県）と admin_2（郡）。
 // ⚠️ NE 10m の admin_2 は米国の郡のみ収録で、日本・台湾には
 // 無い。日本は admin_1 の 47 都道府県、台湾は admin_1 の
 // 県・市（21）が最細レベルになる。
+// 🎯 精度向上レイヤー（admin-accurate）: 表示範囲が狭いときは、
+// 公式データ由来の高精度な行政界に切り替える。
+// - 日本: 国土数値情報 行政区域データ（N03, 国土交通省）の
+//   全市区町村ポリゴン＋都道府県境ライン。
+// - その他の国々: geoBoundaries (gbOpen) の ADM2（無い国は
+//   ADM1）。国ごとに bbox で選択的に読み込む。
+// 高精度データのある国については NE の行政界（境界線）を描かず、
+// 行政名ラベルだけ NE admin_1 から補う。
 import { createCanvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,7 +36,9 @@ export interface StreetPlace { n: string; lat: number; lon: number; pop: number;
 export interface StreetLabel { n: string; lat: number; lon: number; rank: number; cla?: string }
 // 🏛️ 行政単位: 名前（日本語優先）＋ラベル点＋境界リング群
 // （リングは塗りではなく境界線のストローク専用に平坦化してある）
-export interface StreetAdminUnit { n: string; lat: number; lon: number; rank: number; p: [number, number][][] }
+// cc は国コード (ISO 3166-1 alpha-3、NE データのみ)、pr は
+// 日本の都道府県コード (N03 由来データのみ)
+export interface StreetAdminUnit { n: string; lat: number; lon: number; rank: number; p: [number, number][][]; cc?: string; pr?: string }
 
 interface BBoxed<T> { v: T; minX: number; minY: number; maxX: number; maxY: number }
 
@@ -107,7 +117,114 @@ export function streetDataCounts(): Record<string, number> {
     admin1: d.admin1.length, admin2: d.admin2.length,
     places: d.places.length,
     marineLabels: d.marineLabels.length, regionLabels: d.regionLabels.length,
+    adminJp: loadAccurateCountry("JPN")?.units.length ?? 0,
+    adminAccurateCountries: Object.keys(loadAccurateIndex()).length,
   };
+}
+
+// ------------------------------------------
+// 🎯 高精度行政界（admin-accurate）の選択的読み込み
+// ------------------------------------------
+// 📌 index.json の "admin-accurate" に国ごとのファイル一覧と
+// bbox が登録されている。表示範囲と重なる国だけを読み込むので、
+// 日本の表示で欧州のデータを読み込むような無駄は無い。
+interface AccurateEntry { files: string[]; prefFiles?: string[]; bbox: [number, number, number, number]; level: string }
+export interface AccurateCountry {
+  units: BBoxed<StreetAdminUnit>[];
+  prefLines: BBoxed<[number, number][]>[];
+}
+export interface AccurateView {
+  units: BBoxed<StreetAdminUnit>[];
+  prefLines: BBoxed<[number, number][]>[];
+  countries: Set<string>;
+  usedJp: boolean;
+  usedGb: boolean;
+}
+
+// 📐 高精度レイヤーを出す最大の表示幅（経度°）。これより広域では
+// NE の行政界の方が見やすく、データ量も妥当
+export const ACCURATE_MAX_SPAN = 4.0;
+
+let cachedAccurateIndex: Record<string, AccurateEntry> | null = null;
+const accurateCountryCache = new Map<string, AccurateCountry | null>();
+
+function streetAssetsBase(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "osmstyle");
+}
+
+function loadAccurateIndex(): Record<string, AccurateEntry> {
+  if (cachedAccurateIndex) return cachedAccurateIndex;
+  try {
+    const index = JSON.parse(readFileSync(join(streetAssetsBase(), "index.json"), "utf8")) as Record<string, unknown>;
+    cachedAccurateIndex = (index["admin-accurate"] as Record<string, AccurateEntry>) ?? {};
+  } catch {
+    cachedAccurateIndex = {};
+  }
+  return cachedAccurateIndex;
+}
+
+// 🏛️ 1 国分の高精度行政界を読む（失敗したら null。地図は止めない）
+export function loadAccurateCountry(iso: string): AccurateCountry | null {
+  const hit = accurateCountryCache.get(iso);
+  if (hit !== undefined) return hit;
+  let result: AccurateCountry | null = null;
+  try {
+    const entry = loadAccurateIndex()[iso];
+    if (entry) {
+      const base = streetAssetsBase();
+      const readAll = <T>(files: string[]): T[] => {
+        const out: T[] = [];
+        for (const f of files) {
+          // 高精度データのチャンクは gzip 圧縮 JSON（座標データは
+          // 圧縮がよく効く。標高グリッドと同じ流儀）
+          const raw = readFileSync(join(base, f));
+          const text = f.endsWith(".gz") ? gunzipSync(raw).toString("utf8") : raw.toString("utf8");
+          out.push(...(JSON.parse(text) as T[]));
+        }
+        return out;
+      };
+      const units = readAll<StreetAdminUnit>(entry.files).map((v) => {
+        v.cc = iso;
+        return { v, ...bboxOfAdmin(v) };
+      });
+      const prefLines = (entry.prefFiles ? readAll<[number, number][]>(entry.prefFiles) : [])
+        .map((v) => ({ v, ...bboxOfPoly([v]) }));
+      result = { units, prefLines };
+    }
+  } catch {
+    result = null;
+  }
+  accurateCountryCache.set(iso, result);
+  return result;
+}
+
+// 🗺️ 表示範囲と重なる国の高精度行政界を集める
+export function loadAccurateAdmin(
+  view: { minLon: number; minLat: number; maxLon: number; maxLat: number },
+  spanLonDeg: number,
+): AccurateView {
+  const out: AccurateView = { units: [], prefLines: [], countries: new Set(), usedJp: false, usedGb: false };
+  if (spanLonDeg > ACCURATE_MAX_SPAN) return out;
+  for (const [iso, entry] of Object.entries(loadAccurateIndex())) {
+    const [minLon, minLat, maxLon, maxLat] = entry.bbox;
+    if (maxLon < view.minLon || minLon > view.maxLon || maxLat < view.minLat || minLat > view.maxLat) continue;
+    const country = loadAccurateCountry(iso);
+    if (!country) continue;
+    // 📌 push(...arr) は要素数が多いと引数上限で落ちるためループで
+    for (const u of country.units) out.units.push(u);
+    for (const l of country.prefLines) out.prefLines.push(l);
+    out.countries.add(iso);
+    // 出典の出し分けは「実際に表示範囲へ描かれるデータがある国」
+    // で判定する（ロシアやフランスのように bbox が地球規模の国を
+    // 読み込んだだけで出典に出さない）
+    const hitsView = (b: { minX: number; minY: number; maxX: number; maxY: number }): boolean =>
+      b.maxX >= view.minLon && b.minX <= view.maxLon && b.maxY >= view.minLat && b.minY <= view.maxLat;
+    if (country.units.some(hitsView) || country.prefLines.some(hitsView)) {
+      if (iso === "JPN") out.usedJp = true;
+      else out.usedGb = true;
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------
@@ -304,9 +421,13 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.fillStyle = SEA;
   ctx.fill("evenodd");
 
+  // 🎯 高精度行政界（範囲が狭いときだけ。国ごとに選択読込）
+  const acc = loadAccurateAdmin(view, lonSpan);
+
   // 🏛️ 行政界（境界線のみ。塗りはしない）。細かい階層（admin_2）
   // を細く薄く、先に描き、admin_1 を少し強く重ねる。隣接単位同士
-  // で共有する境界は二重に描かれるが同色なので見た目は変わらない
+  // で共有する境界は二重に描かれるが同色なので見た目は変わらない。
+  // 高精度データのある国は NE の境界線を描かず、高精度側に任せる
   const traceAdmin = (units: BBoxed<StreetAdminUnit>[]): void => {
     ctx.beginPath();
     for (const u of units) {
@@ -317,14 +438,29 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       }
     }
   };
-  traceAdmin(data.admin2);
+  const neSkip = (u: BBoxed<StreetAdminUnit>): boolean =>
+    u.v.cc !== undefined && acc.countries.has(u.v.cc);
+  traceAdmin(data.admin2.filter((u) => !neSkip(u)));
   ctx.strokeStyle = "rgba(133,122,110,0.55)";
   ctx.lineWidth = Math.max(1, 1.5 * scale);
   ctx.stroke();
-  traceAdmin(data.admin1);
+  // 🎯 高精度の市区町村・郡界（細く）
+  traceAdmin(acc.units);
+  ctx.strokeStyle = "rgba(133,122,110,0.55)";
+  ctx.lineWidth = Math.max(1, 1.5 * scale);
+  ctx.stroke();
+  traceAdmin(data.admin1.filter((u) => !neSkip(u)));
   ctx.strokeStyle = "rgba(105,95,88,0.8)";
   ctx.lineWidth = Math.max(1.3, 2.3 * scale);
   ctx.stroke();
+  // 🎯 日本の都道府県境（高精度データ由来。少し強く重ねる）
+  if (acc.prefLines.length > 0) {
+    ctx.beginPath();
+    for (const l of acc.prefLines) if (hits(l)) traceLine(l.v);
+    ctx.strokeStyle = "rgba(105,95,88,0.8)";
+    ctx.lineWidth = Math.max(1.3, 2.3 * scale);
+    ctx.stroke();
+  }
 
   // 🌊⛰️ 海域名・地域名ラベル（広域表示のときだけ。斜体で
   // 水域名は青、地域名はグレー）
@@ -424,7 +560,18 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       }
     };
     drawAdminLabels(data.admin1, 6, 21);
-    drawAdminLabels(data.admin2, 1.6, 18);
+    drawAdminLabels(data.admin2.filter((u) => !neSkip(u)), 1.6, 18);
+    // 🎯 高精度側の市区町村・郡名（面積の大きい順に優先して配置。
+    // 日本の市区町村は密度が高いので面積順の優先付けが効く）
+    if (lonSpan <= 1.6 && acc.units.length > 0) {
+      const cands = acc.units
+        .filter((u) => hits(u) && u.v.n &&
+          u.v.lon >= view.minLon && u.v.lon <= view.maxLon &&
+          u.v.lat >= view.minLat && u.v.lat <= view.maxLat)
+        .sort((a, b) => (b.maxX - b.minX) * (b.maxY - b.minY) - (a.maxX - a.minX) * (a.maxY - a.minY))
+        .slice(0, 120);
+      drawAdminLabels(cands, 1.6, 18);
+    }
   }
 
   // 📌 震源マーカー（ファミリー共通の様式）
@@ -435,11 +582,15 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     }
   }
 
-  // 🏷️ 出典
+  // 🏷️ 出典（表示に使ったデータセットに応じて出し分ける。
+  // 日本の市区町村データがあるときは国土数値情報の指定表記を含める）
+  const creditParts = ["Natural Earth・標高データ"];
+  if (acc.usedJp) creditParts.push("国土数値情報（行政区域データ）（国土交通省）を加工");
+  if (acc.usedGb) creditParts.push("geoBoundaries");
   ctx.font = `${Math.max(11, 17 * scale)}px ${FONT}`;
   ctx.textAlign = "left";
   ctx.fillStyle = "rgba(70,90,100,0.9)";
-  ctx.fillText("出典: Natural Earth・標高データ より作成", rect.x + 10 * scale, rect.y + rect.h - 10 * scale);
+  ctx.fillText(`出典: ${creditParts.join("、")} より作成`, rect.x + 10 * scale, rect.y + rect.h - 10 * scale);
 
   ctx.restore();
 }
