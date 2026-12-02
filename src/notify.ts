@@ -7,6 +7,7 @@ import { isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore } from "./store.js";
 import { describeError } from "./log.js";
+import { formatPostLog } from "./post-log.js";
 import { EventStateTracker, type TrackDecision } from "./state.js";
 import { buildQuakeEmbed, isQuakeDetailStage } from "./embeds/quake.js";
 import { buildEewEmbed } from "./embeds/eew.js";
@@ -201,8 +202,12 @@ export class Notifier {
       const targets = this.store.targetsForKind(kind);
       if (targets.length === 0) return;
       const embed = allReleasedEmbed(kind);
+      let postedChannels = 0;
       for (const sub of targets) {
-        await this.trySend(sub.channelId, { embed });
+        if (await this.trySend(sub.channelId, { embed })) postedChannels++;
+      }
+      if (postedChannels > 0) {
+        this.log(formatPostLog(event, postedChannels, this.now()));
       }
       return;
     }
@@ -220,30 +225,47 @@ export class Notifier {
       }
       if (attachment) embed.setImage(`attachment://${attachment.name}`);
     }
+    // 📬 新規投稿が成功したチャンネル数を数え、イベントごとに
+    // 1行だけ投稿記録を残す（編集は数えない。配信時間の実測用）
+    let postedChannels = 0;
     for (const sub of targets) {
       if (event.kind === "eew") {
-        await this.deliverEew(sub.channelId, event, { embed, attachment });
+        if ((await this.deliverEew(sub.channelId, event, { embed, attachment })) === "posted") {
+          postedChannels++;
+        }
       } else if (event.kind === "quake") {
-        await this.deliverQuake(sub.channelId, event, { embed, attachment });
+        if ((await this.deliverQuake(sub.channelId, event, { embed, attachment })) === "posted") {
+          postedChannels++;
+        }
       } else {
-        await this.trySend(sub.channelId, { embed, attachment });
+        if (await this.trySend(sub.channelId, { embed, attachment })) postedChannels++;
       }
+    }
+    if (postedChannels > 0) {
+      this.log(formatPostLog(event, postedChannels, this.now()));
     }
   }
 
-  private async trySend(channelId: string, message: OutgoingMessage): Promise<void> {
+  private async trySend(channelId: string, message: OutgoingMessage): Promise<boolean> {
     try {
       await this.sender.send(channelId, message);
+      return true;
     } catch (err) {
       this.log(
         `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
+      return false;
     }
   }
 
   // ✏️ EEW の1報分を届ける。第2報以降は第1報のメッセージを編集し、
-  // 編集に失敗したら新規投稿にフォールバックする（報を取りこぼさない）
-  private async deliverEew(channelId: string, event: EewEvent, message: OutgoingMessage): Promise<void> {
+  // 編集に失敗したら新規投稿にフォールバックする（報を取りこぼさない）。
+  // 戻り値は投稿記録用: 新規投稿="posted" / 編集="edited" / 失敗="failed"
+  private async deliverEew(
+    channelId: string,
+    event: EewEvent,
+    message: OutgoingMessage,
+  ): Promise<"posted" | "edited" | "failed"> {
     this.sweepEewMessages();
     const key = `${channelId}\n${event.baseKey}`;
     // 📌 最終報・取消報を届けたら系列は終わりなので記録を残さない
@@ -254,7 +276,7 @@ export class Notifier {
         await this.sender.edit(channelId, existing.messageId, message);
         if (done) this.eewMessages.delete(key);
         else existing.at = this.now();
-        return;
+        return "edited";
       } catch (err) {
         this.log(
           `EEW のメッセージ編集に失敗しました (channel=${channelId}): ${describeError(err)} — 新規投稿に切り替えます`,
@@ -272,7 +294,7 @@ export class Notifier {
         `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
     }
-    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の報で編集を再試行する
+    if (!delivered) return "failed"; // 📌 既存の記録はそのまま残し、次の報で編集を再試行する
     if (done || messageId === null) {
       // 📌 系列の終了、またはメッセージ ID を得られず追跡できない場合は
       // 記録を残さない（次報は従来どおり新規投稿になる）
@@ -280,6 +302,7 @@ export class Notifier {
     } else {
       this.eewMessages.set(key, { messageId, at: this.now() });
     }
+    return "posted";
   }
 
   // 🧹 終わらなかった系列の記録が溜まり続けないよう、最終更新から
@@ -299,8 +322,14 @@ export class Notifier {
   // 編集に失敗したら新規投稿にフォールバックする（Issue #18 と同じ）。
   // 詳細が適用済みの系列では、最大震度が上がらない後続更新は段階を
   // 問わず投稿も編集もしない（Issue #22）。詳細到着前の更新は従来
-  // どおり投稿する（共通仕様 §4 は詳細到着前に限って生きる）
-  private async deliverQuake(channelId: string, event: QuakeEvent, message: OutgoingMessage): Promise<void> {
+  // どおり投稿する（共通仕様 §4 は詳細到着前に限って生きる）。
+  // 戻り値は投稿記録用: 新規投稿="posted" / 編集="edited" /
+  // 抑制="suppressed" / 失敗="failed"
+  private async deliverQuake(
+    channelId: string,
+    event: QuakeEvent,
+    message: OutgoingMessage,
+  ): Promise<"posted" | "edited" | "suppressed" | "failed"> {
     this.sweepQuakeMessages();
     // 🌍 国外地震も系列の追跡対象にする。国外は複数機関の統合で
     // 更新される: 先に届いた機関の版を投稿した直後、ハブが別機関を
@@ -316,7 +345,7 @@ export class Notifier {
     // が積み上がるのを防ぐための抑制で、日常の配信をログに残さない
     // 既存の作法に合わせ、抑制自体はログに出さない（Issue #22）
     if (existing?.detailApplied && event.maxScale <= existing.maxScale) {
-      return;
+      return "suppressed";
     }
     // 📌 詳細報が「そのチャンネルで表示中の最大震度」を上回らない
     // 場合だけ編集する。上回る場合は下の新規投稿に進み、その投稿が
@@ -333,7 +362,7 @@ export class Notifier {
           detailApplied: true,
           at: this.now(),
         });
-        return;
+        return "edited";
       } catch (err) {
         this.log(
           `地震のメッセージ編集に失敗しました (channel=${channelId}): ${describeError(err)} — 新規投稿に切り替えます`,
@@ -351,7 +380,7 @@ export class Notifier {
         `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
     }
-    if (!delivered) return; // 📌 既存の記録はそのまま残し、次の更新で再試行する
+    if (!delivered) return "failed"; // 📌 既存の記録はそのまま残し、次の更新で再試行する
     if (messageId === null) {
       // 📌 メッセージ ID を得られず追跡できない場合は記録を残さない
       // （次は従来どおり新規投稿になる）
@@ -372,6 +401,7 @@ export class Notifier {
         at: this.now(),
       });
     }
+    return "posted";
   }
 
   // 🧹 系列の記録（詳細適用済みのものを含む）が溜まり続けないよう、
