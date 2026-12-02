@@ -100,11 +100,11 @@ export function quakeOrigin(e: QuakeEvent): QuakeOrigin {
 export interface QuakeDaySummary {
   // 🗾 国内分（気象庁震度階級）の集計
   domestic: QuakeStats;
-  // 🌍 国外分（台湾を含む）の件数
+  // 🌍 国外分（台湾を除く）の件数
   foreignCount: number;
-  // 🌍 国外分の M5.0 以上の件数
+  // 🌍 国外分（台湾を除く）の M5.0 以上の件数
   foreignBigMagnitudeCount: number;
-  // 🌍 国外分で最大のマグニチュードの地震。無ければ null
+  // 🌍 国外分（台湾を除く）で最大のマグニチュードの地震。無ければ null
   foreignLargest: QuakeEvent | null;
   // 🇹🇼 台湾分の件数
   taiwanCount: number;
@@ -129,6 +129,12 @@ export function aggregateQuakesByOrigin(events: QuakeEvent[]): QuakeDaySummary {
       domesticEvents.push(e);
       continue;
     }
+    // 🇹🇼 台湾分は国外分へ二重に数えない（節ごとに重ならない
+    // 分割にする。台湾分は下の taiwanCount / taiwanLargest で扱う）
+    if (origin === "taiwan") {
+      taiwanEvents.push(e);
+      continue;
+    }
     foreignCount++;
     if (e.magnitude !== null && e.magnitude >= 5) foreignBigMagnitudeCount++;
     if (
@@ -138,7 +144,6 @@ export function aggregateQuakesByOrigin(events: QuakeEvent[]): QuakeDaySummary {
     ) {
       foreignLargest = e;
     }
-    if (origin === "taiwan") taiwanEvents.push(e);
   }
   let taiwanLargest: QuakeEvent | null = null;
   for (const e of taiwanEvents) {

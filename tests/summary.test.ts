@@ -145,16 +145,20 @@ function dayQuake(over: Partial<QuakeEvent> = {}): QuakeEvent {
   } as QuakeEvent;
 }
 
-// 🗓️ 2026-12-02 の再現: 国内2件 + 国外4件（千島 M5.1/M5.2、
-// スマトラ M5.5、フィリピン M5.0）+ 台湾1件（M4.5、CWA 震度4）
+// 🗓️ 2026-12-02 の再現（本番ハブの実イベント7件、そのまま）:
+// 国内1件（青森県東方沖 M3.5・震度1）+ 国外4件（千島 M5.0/M5.1/
+// M5.2、スマトラ M5.5）+ 台湾2件（TAIWAN M4.5・CWA 震度4、
+// 宜蘭縣 M4.1・CWA 震度2）。当時の本番サマリーは 震度4=台湾
+// 13:32、震度2=宜蘭、震度1=青森、震度不明4件=国外4件 と数えて
+// いた（その混ざり方が直す対象の不具合そのもの）
 const DEC2: QuakeEvent[] = [
-  dayQuake({ key: "d1", time: "2026/12/02 08:15:00", hypocenter: "群馬県南部", maxScale: 20, magnitude: 4.0 }),
-  dayQuake({ key: "d2", time: "2026/12/02 19:41:00", hypocenter: "茨城県沖", maxScale: 10, magnitude: 3.2, source: "dmdss", sources: ["dmdss"] }),
-  dayQuake({ key: "f1", foreign: true, source: "usgs", sources: ["usgs"], hypocenter: "千島列島", maxScale: -1, magnitude: 5.1, time: "2026/12/02 19:01:00", originTime: "2026/12/02 19:01:00" }),
-  dayQuake({ key: "f2", foreign: true, source: "emsc", sources: ["emsc"], hypocenter: "千島列島", maxScale: -1, magnitude: 5.2, time: "2026/12/02 20:07:00", originTime: "2026/12/02 20:07:00" }),
-  dayQuake({ key: "f3", foreign: true, source: "usgs", sources: ["usgs"], hypocenter: "インドネシア・スマトラ島北部", maxScale: -1, magnitude: 5.5, time: "2026/12/02 22:17:00", originTime: "2026/12/02 22:17:00" }),
-  dayQuake({ key: "f4", foreign: true, source: "emsc", sources: ["emsc"], hypocenter: "フィリピン・ミンダナオ島", maxScale: -1, magnitude: 5.0, time: "2026/12/02 03:12:00", originTime: "2026/12/02 03:12:00" }),
-  dayQuake({ key: "t1", foreign: true, source: "cwa", sources: ["cwa"], hypocenter: "TAIWAN", maxScale: 40, magnitude: 4.5, time: "2026/12/02 13:32:19", originTime: "2026/12/02 13:32:19" }),
+  dayQuake({ key: "d1", time: "2026/12/02 03:06:00", announcedTime: "2026/12/02 03:09:00", hypocenter: "青森県東方沖", maxScale: 10, magnitude: 3.5, source: "dmdss", sources: ["dmdss", "p2p"] }),
+  dayQuake({ key: "f1", foreign: true, source: "emsc", sources: ["emsc"], hypocenter: "KURIL ISLANDS", maxScale: -1, magnitude: 5.0, time: "2026/12/02 13:10:00", originTime: "2026/12/02 13:10:00" }),
+  dayQuake({ key: "t1", foreign: true, source: "cwa", sources: ["cwa", "emsc"], hypocenter: "TAIWAN", maxScale: 40, magnitude: 4.5, time: "2026/12/02 13:32:19", originTime: "2026/12/02 13:32:19" }),
+  dayQuake({ key: "f2", foreign: true, source: "emsc", sources: ["emsc", "usgs"], hypocenter: "KURIL ISLANDS", maxScale: -1, magnitude: 5.1, time: "2026/12/02 19:01:00", originTime: "2026/12/02 19:01:00" }),
+  dayQuake({ key: "f3", foreign: true, source: "emsc", sources: ["emsc", "usgs"], hypocenter: "KURIL ISLANDS", maxScale: -1, magnitude: 5.2, time: "2026/12/02 20:07:00", originTime: "2026/12/02 20:07:00" }),
+  dayQuake({ key: "t2", foreign: true, source: "cwa", sources: ["cwa"], hypocenter: "宜蘭縣", maxScale: 20, magnitude: 4.1, time: "2026/12/02 21:03:00", originTime: "2026/12/02 21:03:00" }),
+  dayQuake({ key: "f4", foreign: true, source: "bmkg", sources: ["bmkg", "emsc"], hypocenter: "SOUTHERN SUMATRA, INDONESIA", maxScale: -1, magnitude: 5.5, time: "2026/12/02 22:17:00", originTime: "2026/12/02 22:17:00" }),
 ];
 
 function fieldsByName(embed: ReturnType<EmbedBuilder["toJSON"]>): Map<string, string> {
@@ -170,19 +174,25 @@ test("出自分類: 国内 / 台湾（CWA）/ その他国外を分ける", () =
   assert.equal(quakeOrigin(dayQuake({ foreign: true, source: "cwa", sources: [] })), "taiwan");
   assert.equal(quakeOrigin(dayQuake({ foreign: true, source: "usgs", sources: ["usgs"] })), "foreign");
   assert.equal(quakeOrigin(dayQuake({ foreign: true, source: "emsc", sources: ["emsc"] })), "foreign");
+  // 📌 実イベントでも確認: 千島 M5.0（emsc 単独）は foreign、
+  // 宜蘭縣（cwa 単独）は taiwan
+  const byKey = new Map(DEC2.map((e) => [e.key, e]));
+  assert.equal(quakeOrigin(byKey.get("f1")!), "foreign");
+  assert.equal(quakeOrigin(byKey.get("t2")!), "taiwan");
 });
 
-test("出自別集計: 2026-12-02 の構成で国内と国外が分かれる", () => {
+test("出自別集計: 2026-12-02 の実イベントで国内・国外・台湾が分かれる", () => {
   const s = aggregateQuakesByOrigin(DEC2);
   assert.equal(s.total, 7);
-  assert.equal(s.domestic.count, 2);
+  assert.equal(s.domestic.count, 1);
   assert.equal(s.domestic.strongCount, 0);
   assert.equal(s.domestic.bigMagnitudeCount, 0);
   assert.equal(s.domestic.maxEvent?.key, "d1");
-  assert.equal(s.foreignCount, 5);
+  // 📌 国外は台湾を除いた4件で、二重に数えない
+  assert.equal(s.foreignCount, 4);
   assert.equal(s.foreignBigMagnitudeCount, 4);
-  assert.equal(s.foreignLargest?.key, "f3");
-  assert.equal(s.taiwanCount, 1);
+  assert.equal(s.foreignLargest?.key, "f4");
+  assert.equal(s.taiwanCount, 2);
   assert.equal(s.taiwanLargest?.key, "t1");
 });
 
@@ -190,24 +200,24 @@ test("サマリー: 2026-12-02 の再現では見出しが国内分だけにな�
   const embed = buildDailySummaryEmbed(DEC2, "2026/12/02").toJSON();
   assert.equal(embed.title, "昨日の地震まとめ（12月2日）");
   const fields = fieldsByName(embed);
-  assert.equal(fields.get("地震の件数"), "2件");
+  assert.equal(fields.get("地震の件数"), "1件");
   assert.equal(fields.get("震度5弱以上"), "0件");
   assert.equal(fields.get("M5.0以上"), "0件");
-  // 📌 国外分が「震度不明」に積まれず、台湾の震度4も混ざらない
-  assert.equal(fields.get("震度別の件数"), "震度2: 1件 / 震度1: 1件");
-  // 📌 最大震度は国内分から選ばれ、台湾の地震は選ばれない
+  // 📌 国外分が「震度不明」に積まれず、台湾の震度も混ざらない
+  assert.equal(fields.get("震度別の件数"), "震度1: 1件");
+  // 📌 最大震度は国内分（この日は青森の1件だけ）から選ばれる
   assert.equal(
     fields.get("最大震度の地震"),
-    "群馬県南部（最大震度 2 / M4.0 / 2026/12/02 08:15:00）",
+    "青森県東方沖（最大震度 1 / M3.5 / 2026/12/02 03:06:00）",
   );
   assert.equal(
     fields.get("国外の地震"),
-    "全5件（M5.0以上 4件）\n最大の地震: インドネシア・スマトラ島北部（M5.5 / 2026/12/02 22:17:00）",
+    "全4件（M5.0以上 4件）\n最大の地震: SOUTHERN SUMATRA, INDONESIA（M5.5 / 2026/12/02 22:17:00）",
   );
   // 📌 台湾の震度は中央気象署の階級であることが分かる表記で出す
   assert.equal(
     fields.get("台湾の地震"),
-    "TAIWAN（台湾の震度 4 / M4.5 / 2026/12/02 13:32:19）",
+    "全2件\n最大: TAIWAN（台湾の震度 4 / M4.5 / 2026/12/02 13:32:19）",
   );
   for (const value of fields.values()) {
     assert.ok(!value.includes("震度不明"), `震度不明が残っている: ${value}`);
@@ -223,7 +233,7 @@ test("サマリー: 国内0件の日は国外分だけが正しく出る", () =>
   assert.ok(!fields.has("最大震度の地震"));
   assert.equal(
     fields.get("国外の地震"),
-    "全5件（M5.0以上 4件）\n最大の地震: インドネシア・スマトラ島北部（M5.5 / 2026/12/02 22:17:00）",
+    "全4件（M5.0以上 4件）\n最大の地震: SOUTHERN SUMATRA, INDONESIA（M5.5 / 2026/12/02 22:17:00）",
   );
   assert.ok(fields.has("台湾の地震"));
   assert.equal(embed.description, undefined);
@@ -233,7 +243,7 @@ test("サマリー: 国外0件の日は国外の節自体を出さない", () =>
   const domesticOnly = DEC2.filter((e) => !e.foreign);
   const embed = buildDailySummaryEmbed(domesticOnly, "2026/12/02").toJSON();
   const fields = fieldsByName(embed);
-  assert.equal(fields.get("地震の件数"), "2件");
+  assert.equal(fields.get("地震の件数"), "1件");
   assert.ok(!fields.has("国外の地震"));
   assert.ok(!fields.has("台湾の地震"));
   assert.ok(!fields.has("国内の地震"));
