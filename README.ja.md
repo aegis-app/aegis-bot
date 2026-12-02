@@ -50,9 +50,9 @@ npm start              # 起動
 
 Windows では `build.bat` が同じことを行う。
 
-### Global Aegis（英語プロファイル）
+### Aegis Global Alert Service（A.G.A.S）（英語プロファイル）
 
-このリポジトリには、国外地震専用の英語プロファイル（旧・独立リポジトリ `global-aegis-bot`）も含まれる（2026-12-02 に統合。単一コードベース・2プロセス構成）。日本語プロファイルとは別の Discord アプリケーション・別の A.A.S トークン・別の購読ファイルで動き、専用の .env を使って起動する:
+このリポジトリには、国外地震専用の英語プロファイル（提供名 Aegis Global Alert Service（A.G.A.S）、旧称 "Global Aegis"、旧・独立リポジトリ `global-aegis-bot`）も含まれる（2026-12-02 に統合。単一コードベース・2プロセス構成）。日本語プロファイルとは別の Discord アプリケーション・別の A.A.S トークン・別の購読ファイルで動き、専用の .env を使って起動する:
 
 ```bash
 node --env-file=.env dist/src/index-global.js   # または npm run start:global

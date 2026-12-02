@@ -98,7 +98,7 @@ test("alert embed carries title, fields, maps link and footer", () => {
   const data = buildAlertEmbed(event).data;
   assert.equal(data.title, "M6.2 Earthquake — Off the east coast of Taiwan");
   assert.equal(data.color, 0xf1c40f);
-  assert.equal(data.footer?.text, "Global Aegis | Data: Taiwan CWA, USGS via A.A.S (Aegis Alert System)");
+  assert.equal(data.footer?.text, "A.G.A.S (Aegis Global Alert Service) | Data: Taiwan CWA, USGS via A.A.S (Aegis Alert Service)");
   const fields = Object.fromEntries((data.fields ?? []).map((f) => [f.name, f.value]));
   assert.match(fields["Origin Time"], /2026-11-29 00:00:00 UTC/); // 09:00 JST = 00:00 UTC
   assert.match(fields["Origin Time"], /<t:\d+:R>/);
@@ -121,15 +121,16 @@ test("tsunami text adds a Tsunami field; unknown depth renders as Unknown", () =
 test("alert footer names the actual source agencies", () => {
   assert.equal(
     alertFooterText(makeQuake({ sources: ["usgs", "emsc"] })),
-    "Global Aegis | Data: USGS, EMSC via A.A.S (Aegis Alert System)",
+    "A.G.A.S (Aegis Global Alert Service) | Data: USGS, EMSC via A.A.S (Aegis Alert Service)",
   );
-  assert.equal(alertFooterText(makeQuake({ sources: [] })), "Global Aegis | Data: Unknown via A.A.S (Aegis Alert System)");
+  assert.equal(alertFooterText(makeQuake({ sources: [] })), "A.G.A.S (Aegis Global Alert Service) | Data: Unknown via A.A.S (Aegis Alert Service)");
 });
 
 test("help embed lists the commands and keeps the plain brand footer", () => {
   const data = buildHelpEmbed().data;
-  assert.equal(data.title, "Global Aegis — Help");
-  assert.equal(data.footer?.text, "Global Aegis | Data via A.A.S (Aegis Alert System)");
+  assert.equal(data.title, "Aegis Global Alert Service (A.G.A.S) — Help");
+  assert.match(data.description ?? "", /^A\.G\.A\.S posts worldwide earthquake alerts/);
+  assert.equal(data.footer?.text, "A.G.A.S (Aegis Global Alert Service) | Data via A.A.S (Aegis Alert Service)");
   const names = (data.fields ?? []).map((f) => f.name);
   assert.deepEqual(names, [
     "/subscribe [min_magnitude] [region]",
@@ -166,6 +167,7 @@ function statusSub(partial: Partial<Subscription>): Subscription {
 test("status embed shows connection, uptime and this channel's subscription state", () => {
   const base = { connected: true, uptimeMs: 3_600_000, eventsReceived: 12, foreignSeen: 4, totalSubscriptions: 2 };
   const subscribed = buildStatusEmbed({ ...base, channelSubscription: statusSub({ minMagnitude: 6.0, region: "taiwan" }) }).data;
+  assert.equal(subscribed.title, "A.G.A.S status");
   const subFields = Object.fromEntries((subscribed.fields ?? []).map((f) => [f.name, f.value]));
   assert.equal(subFields["A.A.S connection"], "Connected");
   assert.equal(subFields["Uptime"], "1h 0m");
@@ -181,7 +183,7 @@ test("latest embed lists quakes newest-first as given, with region and relative 
   const data = buildLatestEmbed([makeQuake({ hypocenter: "Near Taiwan", magnitude: 5.8, lat: 23.5, lon: 120.8 })]).data;
   assert.equal(data.title, "Latest worldwide earthquakes");
   assert.match(data.description ?? "", /\*\*M5\.8\*\* — Near Taiwan \(Taiwan, <t:\d+:R>\)/);
-  assert.equal(data.footer?.text, "Global Aegis | Data via A.A.S (Aegis Alert System)");
+  assert.equal(data.footer?.text, "A.G.A.S (Aegis Global Alert Service) | Data via A.A.S (Aegis Alert Service)");
 });
 
 test("null magnitude title has no M-number prefix", () => {
@@ -199,6 +201,6 @@ test("test event is a labelled foreign quake south of Samoa", () => {
 });
 
 test("presence text shows ping and A.A.S connection state", () => {
-  assert.equal(presenceText(42, true), "A.A.S Global | 42ms | Connected");
-  assert.equal(presenceText(42, false), "A.A.S Global | 42ms | Reconnecting");
+  assert.equal(presenceText(42, true), "A.G.A.S | 42ms | Connected");
+  assert.equal(presenceText(42, false), "A.G.A.S | 42ms | Reconnecting");
 });
