@@ -101,17 +101,114 @@ export function worldProjection(rect: WorldRect): {
 }
 
 // ------------------------------------------
-// 🎨 世界地図の描画
+// 🎨 世界地図の描画（ドットマトリクス様式）
 // ------------------------------------------
-const SEA_COLOR = "#12242f";
-const LAND_FILL = "#d7dfcc";
-const LAND_STROKE = "#7d8f74";
-const JAPAN_FILL = "#f0a13c";
-const GRATICULE_COLOR = "rgba(255,255,255,0.10)";
+// 📌 「かなりオリジナルに」という要望に応えた Aegis 独自様式。
+// 陸地をベタ塗りではなくドットの集合で描くドットマトリクス
+// 世界地図にし、タイル地図とも一般的なベクタ世界地図とも
+// 見分けがつく見た目にする。要素:
+// - 🌊 海: 濃紺の縦グラデーション＋ごく淡いドットの質感
+// - 🟢 陸: 淡いミント色のドット。日本だけアクセント色の
+//   大きめドットで浮かせる
+// - 🧭 経緯線: 破線（30°ごと）。大きな図では経度ラベル付き
+// - 📍 震源: × 印＋同心円リング
+// ⚙️ ドット判定は、国別ポリゴンを一度だけラスタ化した
+// マスク（陸／日本）をサンプリングして行う（描画は軽い）。
+const SEA_TOP = "#0a1c29";
+const SEA_BOTTOM = "#10303f";
+const DOT_LAND = "#a9cbb2";
+const DOT_JAPAN = "#f5a83c";
+const DOT_SEA = "rgba(190,220,235,0.05)";
+const GRATICULE_COLOR = "rgba(255,255,255,0.13)";
+
+// 🗂️ ラスタマスクの解像度（3px/度）
+const RASTER_W = 1080;
+const RASTER_H = 540;
+
+interface WorldMasks {
+  land: Uint8Array;
+  japan: Uint8Array;
+}
+
+let cachedMasks: WorldMasks | null = null;
+
+// 🖨️ 国別ポリゴンを標準正距円筒（経度 -180〜180）のマスクへ
+// ラスタ化する。切れ目をまたぐ国は経度アンラップ＋±幅複製で
+// 描く（ベタ塗り版で確立した処理と同じ）
+function buildWorldMasks(): WorldMasks {
+  if (cachedMasks) return cachedMasks;
+  const mk = (onlyJapan: boolean): Uint8Array => {
+    const canvas = createCanvas(RASTER_W, RASTER_H);
+    const c = canvas.getContext("2d");
+    c.fillStyle = "#ffffff";
+    const px = (lon: number): number => ((lon + 180) / 360) * RASTER_W;
+    const py = (lat: number): number => ((90 - lat) / 180) * RASTER_H;
+    for (const country of loadWorldCountries()) {
+      if ((country.id === JAPAN_ID) !== onlyJapan) continue;
+      for (const poly of country.polys) {
+        for (const ring of poly) {
+          // 📌 経度を連続化してから描く（日付変更線またぎ対策）
+          const pts: [number, number][] = [];
+          let prev = 0;
+          ring.forEach(([lon, lat], i) => {
+            let l = lon;
+            if (i > 0) {
+              while (l - prev > 180) l -= 360;
+              while (l - prev < -180) l += 360;
+            }
+            pts.push([l, lat]);
+            prev = l;
+          });
+          for (const dx of [-RASTER_W, 0, RASTER_W]) {
+            c.beginPath();
+            pts.forEach(([lon, lat], i) => {
+              const x = px(lon) + dx;
+              const y = py(lat);
+              if (i === 0) c.moveTo(x, y);
+              else c.lineTo(x, y);
+            });
+            c.closePath();
+            c.fill();
+          }
+        }
+      }
+    }
+    const img = c.getImageData(0, 0, RASTER_W, RASTER_H);
+    const alpha = new Uint8Array(RASTER_W * RASTER_H);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = img.data[i * 4 + 3];
+    return alpha;
+  };
+  cachedMasks = { land: mk(false), japan: mk(true) };
+  return cachedMasks;
+}
+
+// 🔍 マスク参照（緯度経度→陸か日本か）。テストからも使う
+export function worldMaskAt(kind: "land" | "japan", lat: number, lon: number): boolean {
+  const masks = buildWorldMasks();
+  // 📌 land マスクは日本を除いた陸、japan マスクが日本単独。
+  // 「陸か」は両者の和で答える
+  if (kind === "japan") return maskAt(masks.japan, lat, lon);
+  return maskAt(masks.land, lat, lon) || maskAt(masks.japan, lat, lon);
+}
+
+function maskAt(mask: Uint8Array, lat: number, lon: number): boolean {
+  const x = Math.min(RASTER_W - 1, Math.max(0, Math.floor(((lon + 180) / 360) * RASTER_W)));
+  const y = Math.min(RASTER_H - 1, Math.max(0, Math.floor(((90 - lat) / 180) * RASTER_H)));
+  return mask[y * RASTER_W + x] > 0;
+}
+
+// 📏 描画矩形の大きさに応じたドット間隔
+export function worldDotSpacing(rectW: number): number {
+  if (rectW >= 900) return 10;
+  if (rectW >= 500) return 8;
+  if (rectW >= 260) return 5;
+  return 4;
+}
 
 /**
  * 🌏 世界地図を指定矩形へ描く（概観図サイズ・全画面のどちらでも
- * 使える）。震源があれば × 印、日本はアクセント色で塗る。
+ * 使える）。震源があれば × 印＋同心円、日本はアクセント色の
+ * ドットで示す。
  */
 export function drawWorldMap(
   ctx: SKRSContext2D,
@@ -121,16 +218,22 @@ export function drawWorldMap(
 ): void {
   const proj = worldProjection(rect);
   const { project } = proj;
+  const mapW = 360 * proj.scale;
+  const mapH = 180 * proj.scale;
   ctx.save();
   ctx.beginPath();
   ctx.rect(rect.x, rect.y, rect.w, rect.h);
   ctx.clip();
-  // 🌊 海
-  ctx.fillStyle = SEA_COLOR;
+  // 🌊 海（縦グラデーション）
+  const grad = ctx.createLinearGradient(0, rect.y, 0, rect.y + rect.h);
+  grad.addColorStop(0, SEA_TOP);
+  grad.addColorStop(1, SEA_BOTTOM);
+  ctx.fillStyle = grad;
   ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-  // 🧭 経緯線（30°ごと）
+  // 🧭 経緯線（破線、30°ごと）
   ctx.strokeStyle = GRATICULE_COLOR;
   ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
   ctx.beginPath();
   for (let lon = -180; lon < 180; lon += 30) {
     const a = project(90, lon);
@@ -145,68 +248,68 @@ export function drawWorldMap(
     ctx.lineTo(b.x, b.y);
   }
   ctx.stroke();
-  // 🗺️ 陸地（国別ポリゴン）。日本だけ後からアクセント色で塗り直す
-  // 📌 切れ目（西経40°）をまたぐ国（グリーンランド・ブラジル等）
-  // は、包み直した座標どうしを結ぶと帯状に化ける。包まない
-  // 生の投影で描き、±地図幅ずらした複製も重ねて、切れ目で
-  // 分かれた部分同士がクリップ範囲内で正しく塗られるようにする
-  const mapW = 360 * proj.scale;
-  const rawX = (lon: number): number => proj.x0 + (lon - WORLD_CENTER_LON + 180) * proj.scale;
-  const rawY = (lat: number): number => proj.y0 + ((90 - lat) / 180) * 180 * proj.scale;
-  const countries = loadWorldCountries();
-  const drawCountry = (c: WorldCountry, fill: string): void => {
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = LAND_STROKE;
-    ctx.lineWidth = 0.6;
-    // 📌 日付変更線をまたぐリング（ロシア極東・フィジー等）は、
-    // 経度を連続化（アンラップ）してから描かないと、反対側へ
-    // 横断する直線が出る
-    const unwrapped = c.polys.map((poly) =>
-      poly.map((ring) => {
-        const out: [number, number][] = [];
-        let prev = 0;
-        ring.forEach(([lon, lat], i) => {
-          let l = lon;
-          if (i > 0) {
-            while (l - prev > 180) l -= 360;
-            while (l - prev < -180) l += 360;
-          }
-          out.push([l, lat]);
-          prev = l;
-        });
-        return out;
-      }),
-    );
-    for (const dx of [-mapW, 0, mapW]) {
-      for (const poly of unwrapped) {
-        for (const ring of poly) {
-          ctx.beginPath();
-          ring.forEach(([lon, lat], i) => {
-            const x = rawX(lon) + dx;
-            const y = rawY(lat);
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          });
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
+  ctx.setLineDash([]);
+  // 🔢 大きな図では下端に経度ラベルを付ける（日本中心の明示）
+  if (rect.w >= 500) {
+    ctx.font = `11px ${FONT}`;
+    ctx.fillStyle = "rgba(200,220,235,0.55)";
+    ctx.textAlign = "center";
+    for (let lon = -150; lon <= 180; lon += 30) {
+      const p = project(-90, lon);
+      // 📝 左下のクレジット表記と重なるラベルは省く
+      if (p.x < rect.x + 170) continue;
+      const label = lon === WORLD_CENTER_LON ? "東経140°（日本中心）" : lon > 0 ? `東経${lon}°` : lon < 0 ? `西経${-lon}°` : "0°";
+      ctx.fillText(label, p.x, Math.min(rect.y + rect.h - 4, p.y + 14));
     }
-  };
-  for (const c of countries) {
-    if (c.id !== JAPAN_ID) drawCountry(c, LAND_FILL);
   }
-  const japan = countries.find((c) => c.id === JAPAN_ID);
-  if (japan) drawCountry(japan, JAPAN_FILL);
-  // 📍 震源
+  // 🟢 ドットマトリクス（陸・日本・海の質感）
+  const masks = buildWorldMasks();
+  const spacing = worldDotSpacing(rect.w);
+  const dotR = spacing * 0.32;
+  const xStart = proj.x0 + spacing / 2;
+  const yStart = proj.y0 + spacing / 2;
+  for (let gy = 0; gy * spacing < mapH; gy++) {
+    const y = yStart + gy * spacing;
+    const lat = 90 - ((y - proj.y0) / mapH) * 180;
+    for (let gx = 0; gx * spacing < mapW; gx++) {
+      const x = xStart + gx * spacing;
+      let lon = ((x - proj.x0) / mapW) * 360 + WORLD_CENTER_LON - 180;
+      if (lon > 180) lon -= 360;
+      const isJapan = maskAt(masks.japan, lat, lon);
+      const isLand = isJapan || maskAt(masks.land, lat, lon);
+      ctx.beginPath();
+      if (isJapan) {
+        ctx.fillStyle = DOT_JAPAN;
+        ctx.arc(x, y, dotR * 1.25, 0, Math.PI * 2);
+      } else if (isLand) {
+        ctx.fillStyle = DOT_LAND;
+        ctx.arc(x, y, dotR, 0, Math.PI * 2);
+      } else {
+        // 🌊 海の質感ドットは間引いて（2マスごと）ごく淡く
+        if (gx % 2 !== 0 || gy % 2 !== 0) continue;
+        ctx.fillStyle = DOT_SEA;
+        ctx.arc(x, y, 1, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+  }
+  // 📍 震源（同心円リング＋×印）
   if (hypo) {
     const p = project(hypo.lat, hypo.lon);
+    ctx.strokeStyle = "rgba(240,64,64,0.85)";
+    ctx.lineWidth = 1.6;
+    for (const r of [10, 18, 26]) {
+      ctx.globalAlpha = r === 10 ? 0.9 : r === 18 ? 0.55 : 0.3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * (rect.w >= 500 ? 1 : 0.55), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     drawHypocenterMark(ctx, p.x, p.y, Math.max(6, Math.min(10, rect.w / 36)));
   }
   // 📝 出典（自前描画のため、自前表記にする）
   if (opts.credit !== false) {
-    ctx.font = `10px ${FONT}`;
+    ctx.font = `${rect.w >= 500 ? 10 : 9}px ${FONT}`;
     ctx.fillStyle = "rgba(223,233,245,0.75)";
     ctx.textAlign = "left";
     const base = project(-90, WORLD_CENTER_LON - 180);
