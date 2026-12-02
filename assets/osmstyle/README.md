@@ -11,6 +11,14 @@ OSM のデータ自体は含まない（スタイルの模倣のみ）。
 - `lakes.json` — 湖沼ポリゴン
 - `urban-*.json` — 市街地ポリゴン
 - `places.json` — 地名（人口・首都フラグ付き、名称は現地/英語表記）
+- `parks.json` — 公園・保護区ポリゴン（主に米国の国立公園系）
+- `glaciers-*.json` — 氷河・氷原ポリゴン
+- `marine-labels.json` — 海・湾の名称ラベル点（scalerank 付き）
+- `region-labels.json` — 山地・地域の名称ラベル点（scalerank 付き）
+- `airports.json` — 主要空港（IATA コード付き）
+- `elev.json` + `elev-*.bin.gz` — 世界標高グリッド（0.05°、
+  lat 84..-60、int16 の gzip 分割）。出典は AWS Terrain Tiles
+  (terrarium: SRTM / GMTED ほか) を再サンプリングしたもの
 - `index.json` — データセット→ファイル一覧（git push の都合で
   1 ファイル 2.4MB 未満に分割している）
 
