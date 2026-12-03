@@ -20,6 +20,7 @@ import {
   PRIMARY_AREA_CREDIT_SUFFIX,
   type PrimaryAreasMaster,
 } from "../src/maps/area-fill.js";
+import { EEW_REGION_CREDIT_SUFFIX } from "../src/maps/core.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 
 // 🗺️ テスト用の正方形ポリゴン（[経度, 緯度]）
@@ -316,6 +317,25 @@ test("fillCreditSuffix: 使った出典に応じて切り替わる", () => {
   assert.equal(fillCreditSuffix(false, false), undefined);
   assert.equal(fillCreditSuffix(false, true), PRIMARY_AREA_CREDIT_SUFFIX);
   const both = fillCreditSuffix(true, true);
-  assert.ok(both?.includes("NII Geoshape (CC BY 4.0)"));
-  assert.ok(both?.includes("気象庁「予報区等GISデータ」を加工"));
+  assert.ok(both?.includes("NII Geoshape"));
+  assert.ok(both?.includes("気象庁 予報区等GISデータ"));
+});
+
+test("警報系の区域クレジット: フッターは短い出典名だけ（フッター短名ルール）", () => {
+  // 📌 正式な帰属表示は CREDITS.md が正で、長文の帰属文や
+  // ライセンス名は地図フッターへ出さない（PR #99 の市区町村
+  // ポリゴンと同じ扱いを警報系にも広げたもの）
+  assert.equal(PRIMARY_AREA_CREDIT_SUFFIX, "／区域：気象庁 予報区等GISデータ");
+  assert.equal(EEW_REGION_CREDIT_SUFFIX, "／区域：NII Geoshape");
+  for (const suffix of [
+    PRIMARY_AREA_CREDIT_SUFFIX,
+    EEW_REGION_CREDIT_SUFFIX,
+    fillCreditSuffix(true, true),
+    fillCreditSuffix(false, true),
+  ]) {
+    assert.ok(suffix, "サフィックスがある");
+    assert.ok(!suffix.includes("(CC BY 4.0)"), "ライセンス名を出さない");
+    assert.ok(!suffix.includes("公共データ利用規約"), "規約名を出さない");
+    assert.ok(!suffix.includes("を加工"), "加工の明示文を出さない");
+  }
 });

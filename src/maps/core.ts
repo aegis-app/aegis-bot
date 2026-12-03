@@ -1067,9 +1067,13 @@ export interface DrawRegionOptions {
 }
 
 // 📝 区域ポリゴンの出典クレジット（EEW 細分区域ポリゴンの
-// 既定）。CC BY 4.0 の表示義務のため、区域を塗った場合だけ
-// クレジットへ追記する
-export const EEW_REGION_CREDIT_SUFFIX = "／区域：NII Geoshape (CC BY 4.0)";
+// 既定）。区域を塗った場合だけクレジットへ追記する。
+// 📌 地図フッターはライセンスで必須の出典を短い名前だけで示す
+// 家族ルール（2026-12-02 決定、COMMON-SPEC §7）のため、ここも
+// 短名だけにする。正式な帰属表示（『気象庁防災情報発表区域
+// データセット』Geoshape リポジトリ、国立情報学研究所作成、
+// CC BY 4.0 等）は CREDITS.md が正
+export const EEW_REGION_CREDIT_SUFFIX = "／区域：NII Geoshape";
 
 // 🗺️ 細分区域の塗りの指定（区域ポリゴンと区域名→震度の対応）
 export interface RegionFillSpec {

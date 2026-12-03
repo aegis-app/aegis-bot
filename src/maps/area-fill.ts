@@ -285,10 +285,12 @@ export interface PrimaryAreasMaster {
   areas: Record<string, PrimaryAreaEntry>;
 }
 
-// 📝 一次細分区域ポリゴンの出典クレジット追記 (公共データ利用
-// 規約 (第1.0版) の出典・加工の明示)
-export const PRIMARY_AREA_CREDIT_SUFFIX =
-  "／区域：気象庁「予報区等GISデータ」を加工（公共データ利用規約（第1.0版））";
+// 📝 一次細分区域ポリゴンの出典クレジット追記。
+// 📌 地図フッターはライセンスで必須の出典を短い名前だけで示す
+// 家族ルール（2026-12-02 決定、COMMON-SPEC §7）のため、ここも
+// 短名だけにする。正式な帰属表示（気象庁「予報区等GISデータ」を
+// 加工、公共データ利用規約（第1.0版）等）は CREDITS.md が正
+export const PRIMARY_AREA_CREDIT_SUFFIX = "／区域：気象庁 予報区等GISデータ";
 
 // 📝 一次細分区域の表示キー (都道府県名＋区域名。例: 宮城県東部)
 export function primaryAreaKey(entry: PrimaryAreaEntry): string {
@@ -375,7 +377,7 @@ export function resolveAreasWithPrimaryFallback(
 export function fillCreditSuffix(usedEew: boolean, usedPrimary: boolean): string | undefined {
   if (!usedPrimary) return undefined;
   if (!usedEew) return PRIMARY_AREA_CREDIT_SUFFIX;
-  return `／区域：NII Geoshape (CC BY 4.0)／気象庁「予報区等GISデータ」を加工（公共データ利用規約（第1.0版））`;
+  return `／区域：NII Geoshape・気象庁 予報区等GISデータ`;
 }
 
 /**
