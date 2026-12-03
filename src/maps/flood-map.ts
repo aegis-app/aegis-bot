@@ -192,7 +192,7 @@ export function floodPanelItems(e: FloodEvent, undrawnCount = 0): ReportPanelIte
     {
       label: "種別",
       sub: "Category",
-      values: [e.category || "洪水予報"],
+      values: [e.category || "指定河川洪水予報"],
       kind: "grade",
       color: floodSeverityColor(e),
     },

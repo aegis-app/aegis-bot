@@ -1,5 +1,5 @@
 // ==========================================
-// 🏞️ 河川観測値レポート形式マップ（1280×720）
+// 🏞️ 河川情報レポート形式マップ（1280×720）
 // ==========================================
 // 📌 観測所が属する河川を河川マスター（A2S /v1/master/rivers）
 // で引き、状態の色でなぞって強調する。洪水予報と同じ土台。
@@ -132,7 +132,7 @@ export function riverGaugeSpec(
   };
 }
 
-// 📋 河川観測値レポートのパネル項目
+// 📋 河川情報レポートのパネル項目
 export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
   const spec = riverGaugeSpec(e);
   // 🌧️ 雨量観測所は基準雨量を持たない（thresholds は水位
@@ -259,7 +259,7 @@ function buildRiverPanelItems(
 }
 
 /**
- * 🏞️ 河川観測値レポート形式マップの PNG を生成する。
+ * 🏞️ 河川情報レポート形式マップの PNG を生成する。
  * 対象河川がマスターに無ければ null。
  */
 export async function buildRiverMapPng(
@@ -291,7 +291,7 @@ export async function buildRiverMapPng(
       : [];
   const items = riverPanelItems(e);
   return assembleReportMap({
-    titleMain: "河川観測値",
+    titleMain: "河川情報",
     titleSub: "River Observation",
     issueTime: e.observedAt,
     points,

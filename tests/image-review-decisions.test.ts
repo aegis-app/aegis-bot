@@ -415,7 +415,7 @@ test("headline items are absent from all map panels", () => {
   } as unknown as LinearRainEvent;
   assert.deepEqual(
     linearRainPanelItems(linearRain).map((i) => i.label),
-    ["顕著な大雨", "発表日時", "対象地域", "発表官署"],
+    ["顕著な大雨に関する情報", "発表日時", "対象地域", "発表官署"],
   );
 
   assert.deepEqual(
