@@ -19,6 +19,7 @@ import { buildEvacuationMapPng, evacuationPanelItems } from "../src/maps/evacuat
 import {
   buildFloodMapPng,
   resolveRiverLinesByNames,
+  resolveRiverLinesForSystem,
   riverOverviewLines,
   type RiversMaster,
 } from "../src/maps/flood-map.js";
@@ -97,6 +98,72 @@ test("riverOverviewLines: 主クラスタ防御済みの線だけが概観図へ
   const spec = riverOverviewLines(resolved, "#43a047");
   assert.equal(spec.lines.length, 1);
   assert.ok(spec.lines[0].every((p) => p.lon > 139));
+});
+
+// ------------------------------------------
+// 🏞️ 河川マスター v2 の (水系名, 河川名) 解決（ハブ判断記録 42）
+// ------------------------------------------
+// 📌 小貝川は利根川水系（茨城）の河川だが、W05 には愛媛にも
+// 同名の川があり、v1 マスターでは名前キーで混線していた。v2
+// マスターは水系ごとに線を持つため、水系を指定すれば同名でも
+// 対象水系の線だけを引ける（フィクスチャの愛媛側の水系名は
+// 機構の検証用に置いた仮の帰属）
+const RIVERS_V2: RiversMaster = {
+  version: "2.0.0",
+  systems: {
+    利根川: {
+      小貝川: {
+        lines: [
+          [
+            [139.9, 36.0],
+            [140.0, 35.9],
+          ],
+        ],
+      },
+    },
+    重信川: {
+      小貝川: {
+        lines: [
+          [
+            [132.86, 33.24],
+            [132.9, 33.3],
+          ],
+        ],
+      },
+    },
+  },
+  rivers: RIVERS,
+};
+
+test("resolveRiverLinesForSystem: 水系を指定すれば同名河川を正しく引ける", () => {
+  const kanto = resolveRiverLinesForSystem("利根川", "小貝川", RIVERS_V2);
+  assert.equal(kanto.length, 1);
+  assert.ok(kanto[0].lines.flat().every(([lon]) => lon > 139));
+  // 📌 名前解決では主クラスタ（関東側）に落ちる愛媛側も、水系で引ける
+  const ehime = resolveRiverLinesForSystem("重信川", "小貝川", RIVERS_V2);
+  assert.equal(ehime.length, 1);
+  assert.ok(ehime[0].lines.flat().every(([lon]) => lon < 133));
+});
+
+test("resolveRiverLinesForSystem: systems に無い場合は河川名解決へ倒す", () => {
+  // 📌 水系名が引けない（表記ゆれ等）場合は v1 と同じ名前解決
+  const byName = resolveRiverLinesForSystem("利根川水系", "小貝川", RIVERS_V2);
+  assert.equal(byName.length, 1);
+  assert.ok(byName[0].lines.flat().every(([lon]) => lon > 139));
+  // 📌 v1 マスター（systems 無し）でも名前解決で引ける
+  const v1 = resolveRiverLinesForSystem("利根川", "小貝川", { rivers: RIVERS });
+  assert.equal(v1.length, 1);
+  // 📌 どちらにも無い河川・マスター自体が無い場合は空
+  assert.deepEqual(resolveRiverLinesForSystem("利根川", "存在しない川", RIVERS_V2), []);
+  assert.deepEqual(resolveRiverLinesForSystem("利根川", "小貝川", null), []);
+});
+
+test("buildRiverMapPng: v2 マスターでは水系で引いた線で描ける", async () => {
+  const png = await buildRiverMapPng(
+    riverEvent({ riverName: "小貝川", systemName: "重信川" }),
+    RIVERS_V2,
+  );
+  assert.ok(png);
 });
 
 // 🖼️ PNG の全国概観図の範囲だけを切り出してピクセルを読む
@@ -208,14 +275,14 @@ test("buildFloodMapPng: 全国概観図に対象河川の線が重要度色で�
 });
 
 test("buildRiverMapPng: 全国概観図に対象河川の線が状態色で描かれる", async () => {
-  const png = await buildRiverMapPng(riverEvent(), RIVERS);
+  const png = await buildRiverMapPng(riverEvent(), { rivers: RIVERS });
   assert.ok(png);
   const data = await overviewImageData(png);
   assert.ok(countColorDominant(data, isRedDominant) >= 5, "overview should contain the river line");
 });
 
 test("buildDamMapPng: 全国概観図に対象河川の線が放流状態色で描かれる", async () => {
-  const png = await buildDamMapPng(damEvent(), RIVERS);
+  const png = await buildDamMapPng(damEvent(), { rivers: RIVERS });
   assert.ok(png);
   const data = await overviewImageData(png);
   assert.ok(countColorDominant(data, isOrangeDominant) >= 5, "overview should contain the river line");

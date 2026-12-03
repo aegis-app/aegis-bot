@@ -223,12 +223,12 @@ export class MapService implements MapProvider {
       }
       if (event.kind === "river") {
         const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
-        const png = await buildRiverMapPng(event as RiverEvent, data?.rivers ?? null);
+        const png = await buildRiverMapPng(event as RiverEvent, data ?? null);
         return png ? { name: "river-map.png", data: png } : null;
       }
       if (event.kind === "dam") {
         const data = (await this.masterCache.get("rivers")) as RiversMaster | null;
-        const png = await buildDamMapPng(event as DamEvent, data?.rivers ?? null);
+        const png = await buildDamMapPng(event as DamEvent, data ?? null);
         return png ? { name: "dam-map.png", data: png } : null;
       }
       if (event.kind === "sediment") {
