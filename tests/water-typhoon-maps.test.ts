@@ -235,7 +235,9 @@ test("typhoonPanelItems: ヒーロー・中心気圧・最大風速・中心位�
   assert.ok(labels.includes("最大風速"));
   assert.ok(labels.includes("中心位置"));
   const pressure = items.find((i) => i.label === "中心気圧");
-  assert.equal(pressure?.values[0], "985 hPa");
+  // 📏 気圧はスケール項目になり、数値はゲージの現在値ラベルに残る
+  assert.equal(pressure?.kind, "gauge");
+  assert.equal(pressure?.gauge?.currentLabel, "985 hPa");
 });
 
 test("typhoonFrameFor: 枠は台風位置が中心で、台風はビューのほぼ中央に出る", () => {

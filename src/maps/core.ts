@@ -746,6 +746,18 @@ export interface PanelGaugeBoundary {
   color: string;
 }
 
+// 📏 ゲージの副マーカー（任意）。現在値とは別の実測値（例:
+// 津波の観測最大値）を破線で示す。主マーカーの見た目・配置
+// には影響しない
+export interface PanelGaugeMarker {
+  // 📌 値（スケール座標）
+  value: number;
+  // 📝 ラベル（例: 「観測 0.5m」）
+  label: string;
+  // 🎨 線とラベルの色（任意。既定は水色）
+  color?: string;
+}
+
 // 📏 水位ゲージの指定（パネル項目 kind="gauge" が持つ）。
 // スケールは [min, max] で、境界列の外側（最低の基準水位より下・
 // 最高の基準水位より上）まで余白を持たせた範囲をビルダー側が
@@ -764,6 +776,11 @@ export interface PanelGaugeSpec {
   current: number;
   // 📝 現在値のラベル（例: 「現在 3.42m」）
   currentLabel: string;
+  // 📏 副マーカー列（任意。観測値など主値以外の実測）
+  markers?: PanelGaugeMarker[];
+  // 📐 本体を低くする（任意。2本のスケールを1パネルに収める
+  // 種別向け。未指定は従来の高さで、河川・ダムの描画は不変）
+  compact?: boolean;
 }
 
 export interface ReportPanelItem {
@@ -815,6 +832,13 @@ export function drawLabelRect(ctx: SKRSContext2D, label: PlacedPointLabel, ox: n
 // 左に境界ラベル（右寄せ）、中央に帯、右に現在値ラベルを並べる
 export const GAUGE_BODY_TOP = 28;
 export const GAUGE_BODY_H = 74;
+// 📐 compact 指定時の本体の高さ（台風の2スケール向け）
+export const GAUGE_BODY_H_COMPACT = 44;
+
+// 📏 ゲージ本体の高さ（compact 指定で切り替える）
+export function gaugeBodyH(spec: PanelGaugeSpec): number {
+  return spec.compact ? GAUGE_BODY_H_COMPACT : GAUGE_BODY_H;
+}
 // 📐 境界ラベルの最小間隔（12px フォントの行高相当）
 export const GAUGE_LABEL_GAP = 13;
 // 📐 境界ラベルの右端（項目左端からの相対 px）。この左側に
@@ -835,10 +859,11 @@ export function gaugeMarkerY(
   value: number,
   bodyTop: number,
 ): { y: number; clamped: "above" | "below" | null } {
+  const bodyH = gaugeBodyH(spec);
   const t = (spec.max - value) / (spec.max - spec.min);
   if (t < 0) return { y: bodyTop, clamped: "above" };
-  if (t > 1) return { y: bodyTop + GAUGE_BODY_H, clamped: "below" };
-  return { y: bodyTop + t * GAUGE_BODY_H, clamped: null };
+  if (t > 1) return { y: bodyTop + bodyH, clamped: "below" };
+  return { y: bodyTop + t * bodyH, clamped: null };
 }
 
 /**
@@ -879,7 +904,8 @@ export function planGaugeLabelYs(desired: number[], top: number, bottom: number)
 // ずらす）、右に現在値のラベルを出す
 function drawGauge(ctx: SKRSContext2D, spec: PanelGaugeSpec, x: number, y: number): void {
   const bodyTop = y + GAUGE_BODY_TOP;
-  const bodyBottom = bodyTop + GAUGE_BODY_H;
+  const bodyH = gaugeBodyH(spec);
+  const bodyBottom = bodyTop + bodyH;
   const barX = x + GAUGE_BAR_X;
   // 🎨 帯: [min, 境界1, …, max] の区間を下から順に塗る
   const cuts = [spec.min, ...spec.boundaries.map((b) => b.value), spec.max];
@@ -893,7 +919,7 @@ function drawGauge(ctx: SKRSContext2D, spec: PanelGaugeSpec, x: number, y: numbe
   }
   ctx.strokeStyle = "rgba(255,255,255,0.4)";
   ctx.lineWidth = 1;
-  ctx.strokeRect(barX, bodyTop, GAUGE_BAR_W, GAUGE_BODY_H);
+  ctx.strokeRect(barX, bodyTop, GAUGE_BAR_W, bodyH);
   // 📏 境界の区切り線と目盛り。ラベルは planGaugeLabelYs で
   // 重ならない位置へ寄せ、ずれた分は引き出し線で結ぶ
   const bounds = spec.boundaries.map((b) => ({ b, y: gaugeMarkerY(spec, b.value, bodyTop).y }));
@@ -961,6 +987,29 @@ function drawGauge(ctx: SKRSContext2D, spec: PanelGaugeSpec, x: number, y: numbe
   ctx.textAlign = "left";
   const labelY = Math.min(bodyBottom - 7, Math.max(bodyTop + 7, marker.y));
   ctx.fillText(spec.currentLabel, barX + GAUGE_BAR_W + 10, labelY);
+  // 📏 副マーカー: 破線で示し、ラベルは現在値ラベルと重なる
+  // 場合は本体の内側で上下へずらす（収まらなければ線だけ）
+  for (const sub of spec.markers ?? []) {
+    const sm = gaugeMarkerY(spec, sub.value, bodyTop);
+    const color = sub.color ?? "#4dd0e1";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(barX - 6, sm.y);
+    ctx.lineTo(barX + GAUGE_BAR_W + 6, sm.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    let subY = Math.min(bodyBottom - 6, Math.max(bodyTop + 6, sm.y));
+    if (Math.abs(subY - labelY) < 13) {
+      const below = subY + 14 <= bodyBottom - 6 ? subY + 14 : subY - 14;
+      if (below >= bodyTop + 6 && Math.abs(below - labelY) >= 13) subY = below;
+      else continue;
+    }
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.fillText(sub.label, barX + GAUGE_BAR_W + 10, subY);
+  }
   ctx.textBaseline = "alphabetic";
 }
 
@@ -1149,8 +1198,8 @@ export function panelItemContentBottom(item: ReportPanelItem, ctx: SKRSContext2D
       // ベースライン +72 が下端になる
       return item.note ? 73 : 53;
     case "gauge":
-      // 📌 ゲージ本体の下端（見出しの下 +28 から高さ 74）
-      return GAUGE_BODY_TOP + GAUGE_BODY_H;
+      // 📌 ゲージ本体の下端（見出しの下 +28 から本体の高さ）
+      return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H);
   }
 }
 
@@ -1175,7 +1224,7 @@ export function panelItemHeight(item: ReportPanelItem, ctx: SKRSContext2D = meas
       return item.note ? 82 : 60;
     case "gauge":
       // 📌 中身の下端 + 8
-      return GAUGE_BODY_TOP + GAUGE_BODY_H + 8;
+      return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H) + 8;
   }
 }
 

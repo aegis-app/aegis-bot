@@ -14,7 +14,10 @@ import { tsunamiGradeLabel } from "../embeds/tsunami.js";
 import {
   assembleReportMap,
   dateValues,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
+  type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
 import {
@@ -68,6 +71,77 @@ export function representativeHeightLabel(t: TsunamiEvent): string | null {
     }
   }
   return best;
+}
+
+// 📏 予想高さゲージの境界（気象庁の区分の上限: 注意報 1m /
+// 警報 3m / 大津波警報 5m・10m超）。color はその境界より上の
+// 帯の色で、区分色（tsunamiGradeColor）に合わせる: 1m 未満は
+// 注意報級（黄）、1–3m は警報級（赤）、3m 超は大津波警報級（紫）
+const TSUNAMI_HEIGHT_BANDS = [
+  { value: 1, label: "注意報 1m", aboveColor: "#e53935" },
+  { value: 3, label: "警報 3m", aboveColor: "#8e24aa" },
+  { value: 5, label: "大津波警報 5m", aboveColor: "#8e24aa" },
+  { value: 10, label: "10m超", aboveColor: "#8e24aa" },
+] as const;
+
+// 📏 高さの数値表記（整数はそのまま、小数は原文の精度を保つ）
+function heightValueLabel(v: number): string {
+  return String(v);
+}
+
+/**
+ * 📏 予想高さが最大の区域（数値があるものだけ）。同値なら
+ * ラベルの順位（heightLabelRank）が高い方を代表にする。
+ * 数値を持つ区域が無ければ null。
+ */
+export function tsunamiMaxHeightArea(
+  t: TsunamiEvent,
+): { name: string; value: number } | null {
+  let best: { name: string; value: number; rank: number } | null = null;
+  for (const a of t.areas ?? []) {
+    if (!a || typeof a.maxHeightValue !== "number" || !Number.isFinite(a.maxHeightValue)) continue;
+    if (a.maxHeightValue <= 0) continue;
+    const rank = heightLabelRank(a.maxHeightLabel);
+    if (!best || a.maxHeightValue > best.value || (a.maxHeightValue === best.value && rank > best.rank)) {
+      best = { name: a.name, value: a.maxHeightValue, rank };
+    }
+  }
+  return best ? { name: best.name, value: best.value } : null;
+}
+
+/**
+ * 📏 予想高さゲージの指定を作る（純粋関数）。区域の予想高さ
+ * （数値）が無ければ null（従来表示に戻す）。スケールは 0 から、
+ * 現在値の入る区分の次の上限まで（3 / 5 / 10 / 15m）を取り、
+ * 境界はスケール内のものだけを出す。観測値（数値）があれば
+ * 最大のものを副マーカーで重ねる。
+ */
+export function tsunamiGaugeSpec(t: TsunamiEvent): PanelGaugeSpec | null {
+  const top = tsunamiMaxHeightArea(t);
+  if (!top) return null;
+  const scaleMax = [3, 5, 10, 15].find((c) => c > top.value) ?? top.value + 5;
+  const spec: PanelGaugeSpec = {
+    min: 0,
+    max: scaleMax,
+    baseColor: "#fdd835",
+    boundaries: TSUNAMI_HEIGHT_BANDS.filter((b) => b.value < scaleMax).map((b) => ({
+      value: b.value,
+      label: b.label,
+      color: b.aboveColor,
+    })),
+    current: top.value,
+    currentLabel: `最大 ${heightValueLabel(top.value)}m`,
+  };
+  // 🌊 観測された最大値（数値が読めたものだけ）を副マーカーに
+  let observed: number | null = null;
+  for (const o of t.observations ?? []) {
+    if (!o || typeof o.height !== "number" || !Number.isFinite(o.height)) continue;
+    if (observed === null || o.height > observed) observed = o.height;
+  }
+  if (observed !== null && observed > 0) {
+    spec.markers = [{ value: observed, label: `観測 ${heightValueLabel(observed)}m`, color: "#4dd0e1" }];
+  }
+  return spec;
 }
 
 const GRADE_PANEL_COLORS: Record<string, string> = {
@@ -124,6 +198,23 @@ export function tsunamiPanelItems(
       // 画像生成の見直しの判断反映）
       note: "対象区域の中で最も高い予想高さ",
     });
+  }
+  // 📏 予想高さのゲージ（数値がある場合だけ）。最大の区域を
+  // 主値とし、その区域名を項目のサブに添える。数値項目は
+  // 従来どおり残し、ゲージは補完とする。入れると概観図へ
+  // あふれる場合はゲージだけを落とす（判断記録: 津波・台風・
+  // 熱中症のゲージ）
+  const spec = tsunamiGaugeSpec(t);
+  if (spec) {
+    const top = tsunamiMaxHeightArea(t);
+    items.push({
+      label: "予想高さ",
+      sub: top ? top.name : "Expected Height",
+      values: [],
+      kind: "gauge",
+      gauge: spec,
+    });
+    if (panelLayout(items).bottom > OVERVIEW_Y) items.pop();
   }
   return items;
 }

@@ -25,6 +25,7 @@ import {
   isValidCoord,
   panelYsFor,
   type OverviewLineSpec,
+  type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
 
@@ -331,6 +332,58 @@ export function typhoonPositionText(e: TyphoonEvent, coord: { lat: number; lon: 
   return coordsLabel(coord.lat, coord.lon);
 }
 
+/**
+ * 📏 中心気圧スケールの指定（純粋関数）。気圧に公式の階級
+ * 境界は無いため帯は分けず、台風色の単帯に現在値マーカーを
+ * 置く。スケールは通常の台風の範囲（880–1020hPa）とし、
+ * 実値が外れる場合はその側へ広げる。値が無ければ null。
+ * 📐 2本のスケールを1パネルへ収めるため compact を使う
+ */
+export function typhoonPressureGaugeSpec(
+  e: Pick<TyphoonEvent, "pressureHpa">,
+): PanelGaugeSpec | null {
+  const v = e.pressureHpa;
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  return {
+    min: Math.min(880, v - 10),
+    max: Math.max(1020, v + 10),
+    baseColor: TYPHOON_COLOR,
+    boundaries: [],
+    current: v,
+    currentLabel: `${v} hPa`,
+    compact: true,
+  };
+}
+
+// 📏 最大風速の強さ階級（気象庁の階級の境界: 強い 33m/s /
+// 非常に強い 44m/s / 猛烈な 54m/s）。color はその境界より
+// 上の帯の色で、風域の色（強風=橙／暴風=赤）に紫を足した
+// 深刻度順とする
+const TYPHOON_WIND_BANDS = [
+  { value: 33, label: "強い 33m/s", aboveColor: "#ef6c00" },
+  { value: 44, label: "非常に強い 44m/s", aboveColor: "#d32f2f" },
+  { value: 54, label: "猛烈な 54m/s", aboveColor: "#8e24aa" },
+] as const;
+
+/**
+ * 📏 最大風速スケールの指定（純粋関数）。スケールは
+ * 15–60m/s を基本とし、実値が外れる場合はその側へ広げる。
+ * 値が無ければ null。compact は気圧スケールと同じ理由。
+ */
+export function typhoonWindGaugeSpec(e: Pick<TyphoonEvent, "maxWindMs">): PanelGaugeSpec | null {
+  const v = e.maxWindMs;
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  return {
+    min: Math.min(15, v - 3),
+    max: Math.max(60, v + 5),
+    baseColor: TYPHOON_COLOR,
+    boundaries: TYPHOON_WIND_BANDS.map((b) => ({ value: b.value, label: b.label, color: b.aboveColor })),
+    current: v,
+    currentLabel: `${v} m/s`,
+    compact: true,
+  };
+}
+
 // 📋 台風レポートのパネル項目
 export function typhoonPanelItems(e: TyphoonEvent, coord: { lat: number; lon: number }): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
@@ -360,20 +413,27 @@ export function typhoonPanelItems(e: TyphoonEvent, coord: { lat: number; lon: nu
       kind: "date",
     });
   }
-  if (e.pressureHpa !== null && e.pressureHpa !== undefined) {
+  // 📏 中心気圧・最大風速はスケール（compact ゲージ）で示す。
+  // 数値はゲージの現在値ラベルに残る（河川ゲージと同じ作法で、
+  // 文字項目の置き換えではなくスケールへの統合）
+  const pressureSpec = typhoonPressureGaugeSpec(e);
+  if (pressureSpec) {
     items.push({
       label: "中心気圧",
       sub: "Pressure",
-      values: [`${e.pressureHpa} hPa`],
-      kind: "value",
+      values: [],
+      kind: "gauge",
+      gauge: pressureSpec,
     });
   }
-  if (e.maxWindMs !== null && e.maxWindMs !== undefined) {
+  const windSpec = typhoonWindGaugeSpec(e);
+  if (windSpec) {
     items.push({
       label: "最大風速",
       sub: "Max Wind",
-      values: [`${e.maxWindMs} m/s`],
-      kind: "value",
+      values: [],
+      kind: "gauge",
+      gauge: windSpec,
     });
   }
   items.push({
@@ -382,9 +442,13 @@ export function typhoonPanelItems(e: TyphoonEvent, coord: { lat: number; lon: nu
     values: [typhoonPositionText(e, coord)],
     kind: "epicenter",
   });
-  // 📐 あふれる場合は中心位置→最大風速の順に落とす（ヒーロー・
-  // 日時・中心気圧は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "中心位置" || i.label === "最大風速");
+  // 📐 あふれる場合は、まず名称（ヒーローと重なり、地図上の
+  // 震源ラベルにも出る）を落とし、それでも収まらなければ
+  // 中心位置を落とす（ヒーロー・日時・2本のスケールは
+  // 落とさない）
+  let fitted = dropPanelItemsToFit(items, (i) => i.label === "名称");
+  fitted = dropPanelItemsToFit(fitted, (i) => i.label === "中心位置");
+  return fitted;
 }
 
 /**
