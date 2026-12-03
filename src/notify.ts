@@ -10,8 +10,10 @@ import { describeError } from "./log.js";
 import { formatPostLog } from "./post-log.js";
 import {
   EventStateTracker,
+  infoPolicyFromEnv,
   riverDamPolicyFromEnv,
   telecomOutageShouldNotify,
+  type InfoPolicy,
   type RiverDamPolicy,
   type TrackDecision,
 } from "./state.js";
@@ -205,6 +207,8 @@ export class Notifier {
   >();
   // 🌊 河川・ダムの通知量抑制ポリシー（state.ts。環境変数で上書き可）
   private readonly policy: RiverDamPolicy;
+  // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー（state.ts。同上）
+  private readonly infoPolicy: InfoPolicy;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -215,9 +219,12 @@ export class Notifier {
     now: () => number = () => Date.now(),
     // 🌊 河川・ダムのポリシー（既定は環境変数から解決する）
     policy: RiverDamPolicy = riverDamPolicyFromEnv(),
+    // 🌦️ 洪水予報・気象情報のポリシー（既定は環境変数から解決する）
+    infoPolicy: InfoPolicy = infoPolicyFromEnv(),
   ) {
     this.policy = policy;
-    this.state = new EventStateTracker(now, policy);
+    this.infoPolicy = infoPolicy;
+    this.state = new EventStateTracker(now, policy, infoPolicy);
     this.log = log ?? (() => {});
     this.now = now;
   }
@@ -239,6 +246,12 @@ export class Notifier {
         return this.state.applyRiver(event, replay);
       case "dam":
         return this.state.applyDam(event, replay);
+      case "flood":
+        // 🌊 洪水予報は予報ごとの深刻度遷移をトラッカーで節目だけ通す
+        return this.state.applyFlood(event, replay);
+      case "weather-info":
+        // 🌦️ 気象情報は系列（官署＋標題）のクールダウンで続報を寄せる
+        return this.state.applyWeatherInfo(event, replay);
       case "power-outage":
         return powerOutageShouldNotify(event)
           ? { type: "notify", change: "publish" }
