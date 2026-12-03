@@ -8,7 +8,13 @@
 // 合わせた。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDamMapPng, damPanelItems, damStateColor } from "../src/maps/dam-map.js";
+import {
+  buildDamMapPng,
+  DAM_GAUGE_TRACK_COLOR,
+  damGaugeSpec,
+  damPanelItems,
+  damStateColor,
+} from "../src/maps/dam-map.js";
 import {
   buildEvacuationMapPng,
   evacuationMapCredit,
@@ -679,15 +685,88 @@ function damEvent(patch: Partial<DamEvent> = {}): DamEvent {
   };
 }
 
-test("damPanelItems: ヒーローは放流状態で、貯水率が併記される", () => {
+test("damPanelItems: ヒーローは放流状態で、貯水率はゲージが付く", () => {
   const items = damPanelItems(damEvent());
   assert.equal(items[0].values[0], "放流中");
   assert.equal(items[0].color, "#ef6c00");
-  assert.equal(items.find((i) => i.label === "貯水率")?.values[0], "68.7%");
+  const gauge = items.find((i) => i.label === "貯水率");
+  assert.ok(gauge);
+  assert.equal(gauge.kind, "gauge");
+  assert.equal(gauge.gauge?.currentLabel, "貯水率 68.7%");
+  // 📌 数値項目（全放流量・観測時刻）は従来どおり文字で残る
   assert.equal(items.find((i) => i.label === "全放流量")?.values[0], "4.01m³/s");
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
   const stopped = damPanelItems(damEvent({ discharging: false }));
   assert.equal(stopped[0].values[0], "放流なし");
   assert.equal(damStateColor(damEvent({ discharging: false })), "#42a5f5");
+});
+
+test("damGaugeSpec: 現在値まで放流状態の色で塗り、上は空きの色になる", () => {
+  const spec = damGaugeSpec(damEvent());
+  assert.ok(spec);
+  // 📐 スケールは 0〜100% 固定
+  assert.equal(spec.min, 0);
+  assert.equal(spec.max, 100);
+  // 🎨 塗りは放流状態の色（放流中=橙）。境界は目盛りのみ
+  assert.equal(spec.baseColor, "#ef6c00");
+  assert.deepEqual(
+    spec.boundaries.map((b) => [b.value, b.label, b.color]),
+    [
+      [0, "0%", "#ef6c00"],
+      [68.7, "現在", DAM_GAUGE_TRACK_COLOR],
+      [100, "100%", DAM_GAUGE_TRACK_COLOR],
+    ],
+  );
+  assert.equal(spec.current, 68.7);
+  assert.equal(spec.currentLabel, "貯水率 68.7%");
+  // 📌 放流なしでは塗りが青になる（ダムの状態色に一致）
+  const stopped = damGaugeSpec(damEvent({ discharging: false }));
+  assert.ok(stopped);
+  assert.equal(stopped.baseColor, "#42a5f5");
+  assert.equal(stopped.boundaries[0].color, "#42a5f5");
+});
+
+test("damGaugeSpec: 0% と 100% では端の目盛りと現在位置が1境界へ寄る", () => {
+  const empty = damGaugeSpec(damEvent({ storageRate: 0 }));
+  assert.ok(empty);
+  assert.deepEqual(
+    empty.boundaries.map((b) => [b.value, b.label, b.color]),
+    [
+      [0, "0%・現在", DAM_GAUGE_TRACK_COLOR],
+      [100, "100%", DAM_GAUGE_TRACK_COLOR],
+    ],
+  );
+  assert.equal(empty.currentLabel, "貯水率 0%");
+  const full = damGaugeSpec(damEvent({ storageRate: 100 }));
+  assert.ok(full);
+  assert.deepEqual(
+    full.boundaries.map((b) => [b.value, b.label, b.color]),
+    [
+      [0, "0%", "#ef6c00"],
+      [100, "現在・100%", DAM_GAUGE_TRACK_COLOR],
+    ],
+  );
+  assert.equal(full.currentLabel, "貯水率 100%");
+});
+
+test("damGaugeSpec: 範囲外の貯水率でも境界は丸め、現在値とラベルは実値のまま", () => {
+  const over = damGaugeSpec(damEvent({ storageRate: 105 }));
+  assert.ok(over);
+  assert.equal(over.current, 105);
+  assert.equal(over.currentLabel, "貯水率 105%");
+  assert.ok(over.boundaries.every((b) => b.value >= 0 && b.value <= 100));
+  // 📌 マーカーは描画側で上端へクランプされる
+  assert.equal(gaugeMarkerY(over, over.current, 100).clamped, "above");
+});
+
+test("damGaugeSpec: 貯水率が欠測なら null（文字のパネルへ倒す）", () => {
+  assert.equal(damGaugeSpec(damEvent({ storageRate: null })), null);
+  const items = damPanelItems(damEvent({ storageRate: null }));
+  const rate = items.find((i) => i.label === "貯水率");
+  assert.ok(rate);
+  assert.equal(rate.kind, "value");
+  assert.equal(rate.values[0], "欠測");
+  assert.equal(items.some((i) => i.kind === "gauge"), false);
 });
 
 test("buildDamMapPng: 河川が引ければ PNG、引けなければ null", async () => {
@@ -696,6 +775,23 @@ test("buildDamMapPng: 河川が引ければ PNG、引けなければ null", asyn
   assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
   assert.equal(await buildDamMapPng(damEvent({ riverName: "存在しない川" }), RIVERS), null);
   assert.equal(await buildDamMapPng(damEvent(), null), null);
+});
+
+test("buildDamMapPng: ゲージの各形とフォールバックで PNG になる", async () => {
+  // 📌 貯水率 0%（空のゲージ）
+  const empty = await buildDamMapPng(damEvent({ storageRate: 0 }), RIVERS);
+  assert.ok(empty);
+  assert.deepEqual(pngSize(empty), { w: 1280, h: 720 });
+  // 📌 貯水率 100%（満杯のゲージ）
+  const full = await buildDamMapPng(damEvent({ storageRate: 100 }), RIVERS);
+  assert.ok(full);
+  // 📌 放流なし（塗りが青）
+  const stopped = await buildDamMapPng(damEvent({ discharging: false }), RIVERS);
+  assert.ok(stopped);
+  // 📌 貯水率が欠測（文字だけのパネルへフォールバック）
+  const missing = await buildDamMapPng(damEvent({ storageRate: null }), RIVERS);
+  assert.ok(missing);
+  assert.deepEqual(pngSize(missing), { w: 1280, h: 720 });
 });
 
 // ------------------------------------------

@@ -8,7 +8,8 @@
 // 常に無く、マーカーは出ない（地図のアンカーは河川線）。
 // 📌 ヒーローは放流状態にする: ダム諸量の通知は放流の開始/停止
 // （discharging の遷移）のときだけ届くため、その遷移こそが
-// 通知の意味になる。貯水率はパネル項目で併記する。
+// 通知の意味になる。貯水率はゲージで併記する（河川の水位
+// ゲージと同じ共有エンジン。貯水率が欠測なら文字だけに戻す）。
 // 📌 河川がマスターに無い場合は null（Embed のみ）。
 import type { DamEvent } from "../types.js";
 import {
@@ -16,8 +17,12 @@ import {
   dateValues,
   dropPanelItemsToFit,
   isValidCoord,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
   type MapPoint,
+  type PanelGaugeBoundary,
+  type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
 import {
@@ -39,8 +44,74 @@ function numLabel(v: number | null | undefined, unit: string): string {
   return v !== null && v !== undefined ? `${v}${unit}` : "欠測";
 }
 
+// 🎨 貯水率ゲージの「空き」側（現在値より上）の帯の色。塗り
+// （現在値まで）は放流状態の色（damStateColor）で示し、残りは
+// 落ち着いた青灰で「まだ入っていない」ことを示す
+export const DAM_GAUGE_TRACK_COLOR = "#455a64";
+
+/**
+ * 📏 貯水率ゲージの指定を作る（純粋関数）。スケールは 0〜100%
+ * 固定で、現在値までは放流状態の色で塗り、それより上は空き
+ * として DAM_GAUGE_TRACK_COLOR で示す。境界は目盛りとして
+ * 0%・現在・100% だけを置き、利水/洪水調節のような容量の
+ * 内訳はイベントに含まれないため引かない（推測で線を引か
+ * ない）。貯水率が欠測（null・非有限）なら null を返し、
+ * 呼び出し側は従来の文字だけのパネルに倒す。
+ * 📐 貯水率が 0〜100 の範囲外でも、境界とスケールは範囲内に
+ * 丸め、現在値とラベルは実値のまま返す（マーカーのクランプ
+ * と三角の印は描画側が担う。値を偽らない）。
+ * 📌 0% または 100% ちょうどでは、現在位置の境界が端の目盛り
+ * と重なるため1つの境界へ寄せ、ラベルを「・」で併記する
+ * （河川ゲージの同値の寄せと同じ作法）。
+ */
+export function damGaugeSpec(
+  e: Pick<DamEvent, "storageRate" | "discharging">,
+): PanelGaugeSpec | null {
+  const rate = e.storageRate;
+  if (rate === null || rate === undefined || !Number.isFinite(rate)) return null;
+  const fill = damStateColor(e);
+  const clamped = Math.min(100, Math.max(0, rate));
+  const boundaries: PanelGaugeBoundary[] = [];
+  if (clamped > 0) {
+    boundaries.push({ value: 0, label: "0%", color: fill });
+  }
+  boundaries.push({
+    value: clamped,
+    label: clamped === 0 ? "0%・現在" : clamped === 100 ? "現在・100%" : "現在",
+    color: DAM_GAUGE_TRACK_COLOR,
+  });
+  if (clamped < 100) {
+    boundaries.push({ value: 100, label: "100%", color: DAM_GAUGE_TRACK_COLOR });
+  }
+  return {
+    min: 0,
+    max: 100,
+    baseColor: fill,
+    boundaries,
+    current: rate,
+    currentLabel: `貯水率 ${rate}%`,
+  };
+}
+
+// 📐 パネルから落としてよい項目（ヒーロー・ダム名・貯水率・
+// 観測時刻は落とさない）
+const DAM_DROPPABLE = (i: ReportPanelItem): boolean =>
+  i.label === "全流入量" || i.label === "貯水位" || i.label === "河川";
+
 // 📋 ダム諸量レポートのパネル項目
 export function damPanelItems(e: DamEvent): ReportPanelItem[] {
+  const spec = damGaugeSpec(e);
+  let items = buildDamPanelItems(e, spec);
+  // 📐 ゲージを入れると（落とせる項目を落としても）概観図へ
+  // あふれる場合は、文字だけのパネルへ倒す（河川ゲージと
+  // 同じ作法）。それでもあふれる場合は従来どおり落とす
+  if (spec && panelLayout(dropPanelItemsToFit(items, DAM_DROPPABLE)).bottom > OVERVIEW_Y) {
+    items = buildDamPanelItems(e, null);
+  }
+  return dropPanelItemsToFit(items, DAM_DROPPABLE);
+}
+
+function buildDamPanelItems(e: DamEvent, spec: PanelGaugeSpec | null): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
     {
       label: "放流状態",
@@ -65,13 +136,26 @@ export function damPanelItems(e: DamEvent): ReportPanelItem[] {
       note: e.systemName && e.systemName !== e.riverName ? `${e.systemName}` : undefined,
     });
   }
-  items.push(
-    {
+  // 📏 貯水率: ゲージが出せる場合は文字の代わりにゲージを置く
+  // （数値はゲージの現在値ラベル「貯水率 N%」に残る）。欠測で
+  // ゲージが出せない場合は従来どおり文字（欠測）で示す
+  if (spec) {
+    items.push({
+      label: "貯水率",
+      sub: "Storage Rate",
+      values: [],
+      kind: "gauge",
+      gauge: spec,
+    });
+  } else {
+    items.push({
       label: "貯水率",
       sub: "Storage Rate",
       values: [numLabel(e.storageRate, "%")],
       kind: "value",
-    },
+    });
+  }
+  items.push(
     {
       label: "貯水位",
       sub: "Storage Level",
@@ -97,12 +181,7 @@ export function damPanelItems(e: DamEvent): ReportPanelItem[] {
       kind: "date",
     },
   );
-  // 📐 あふれる場合は全流入量→貯水位→河川の順に落とす（ヒーロー・
-  // ダム名・貯水率・観測時刻は落とさない）
-  return dropPanelItemsToFit(
-    items,
-    (i) => i.label === "全流入量" || i.label === "貯水位" || i.label === "河川",
-  );
+  return items;
 }
 
 /**
