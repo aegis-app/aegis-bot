@@ -286,7 +286,7 @@ assert.equal(replies.length, 1);
 assert.equal(replies[0].ephemeral, true);
 const content = replies[0].content?? "";
 assert.ok(content.includes("気象警報・注意報: OFF"));
-assert.ok(content.includes("河川観測値: ON"));
+assert.ok(content.includes("河川情報: ON"));
 assert.ok(content.includes("地震情報: ON"));
 assert.ok(content.includes("地震の最小震度: 5+"));
 for (const group of SUBSCRIBE_GROUPS) {
