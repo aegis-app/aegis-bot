@@ -395,7 +395,7 @@ test("国外地震でも最大震度が上がれば新規投稿する", async ()
   const { notifier, sender, cleanup } = makeNotifier();
   try {
     // 📌 座標とマグニチュードは投稿ゲートを通る実形（インドネシア
-    // M6.2）に合わせる。本テストの主題は系列の振る舞い（震度上昇で
+    // M7.2）に合わせる。本テストの主題は系列の振る舞い（震度上昇で
     // 新規投稿）であり、ゲート自体の境界は foreign-quake-gate.test.ts
     // が固定する
     const foreign = (maxScale: number, updatedAt: string): QuakeEvent =>
@@ -404,7 +404,7 @@ test("国外地震でも最大震度が上がれば新規投稿する", async ()
         issueType: "Foreign",
         originTime: "2026/11/29 21:48:00",
         hypocenter: "インドネシア付近",
-        magnitude: 6.2,
+        magnitude: 7.2,
         lat: -2.5,
         lon: 118.5,
         maxScale,

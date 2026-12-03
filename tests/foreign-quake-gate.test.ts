@@ -3,7 +3,7 @@
 // ==========================================
 // 📌 日本語プロファイルの投稿だけを絞るゲートの境界を固定する:
 // 千島・カムチャツカと台湾は全件投稿、それ以外の国外地域は
-// M6.0 以上か津波の可能性が示されている場合だけ投稿する。
+// M7.0 以上か津波の可能性が示されている場合だけ投稿する。
 // フィクスチャは 2026-12-03 20:32 の BMKG インドネシア M5.5
 // （深さ約10km、Potensi「津波の可能性なし」）の実イベント形。
 import assert from "node:assert/strict";
@@ -82,9 +82,10 @@ test("foreign gate: 遠方 M5.5 でも津波の可能性が示されていれば
   );
 });
 
-test("foreign gate: 遠方 M6.0 は投稿する（境界ちょうどを含む）", () => {
-  assert.equal(foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: 6.0 })), true);
-  assert.equal(foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: 6.8 })), true);
+test("foreign gate: 遠方 M7.0 は投稿する（境界ちょうどを含む）", () => {
+  assert.equal(foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: 7.0 })), true);
+  assert.equal(foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: 6.9 })), false);
+  assert.equal(foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: 6.0 })), false);
   // 📌 マグニチュード不明でも津波の可能性があれば投稿する
   assert.equal(
     foreignQuakeShouldNotify(bmkgIndonesia({ magnitude: null, tsunamiKind: "Warning" })),
@@ -164,11 +165,11 @@ test("Notifier: 抑制した国外地震はシリーズを始めず、条件を�
     await notifier.handleEvent(bmkgIndonesia(), { replay: false });
     assert.equal(sent.length, 0);
 
-    // 📌 同じ系列の更新が M6.1 へ改訂されたら投稿される。このとき
+    // 📌 同じ系列の更新が M7.1 へ改訂されたら投稿される。このとき
     // 抑制された初報がシリーズ記録を作っていないため、編集では
     // なく新規投稿になる
     await notifier.handleEvent(
-      bmkgIndonesia({ magnitude: 6.1, updatedAt: "2026-12-03T11:36:00.000Z" }),
+      bmkgIndonesia({ magnitude: 7.1, updatedAt: "2026-12-03T11:36:00.000Z" }),
       { replay: false },
     );
     assert.equal(sent.length, 1);
