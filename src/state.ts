@@ -4,6 +4,7 @@
 import { eventIdentity } from "./types.js";
 import type {
   DamEvent,
+  FloodEvent,
   HeatEvent,
   QuakeEvent,
   RiverEvent,
@@ -11,6 +12,7 @@ import type {
   TelecomOutageEvent,
   TelecomOutageStatus,
   WarningEvent,
+  WeatherInfoEvent,
 } from "./types.js";
 
 // 🔄 有効集合型・遷移型の種別について、Bot 側で前回状態を保持して
@@ -39,6 +41,17 @@ import type {
 //   更新と放流の停止は通知しない。ダムごとに3時間のクールダウンを
 //   持ち、停止→開始の繰り返しでもクールダウン中は再通知しない
 //   （2026-12-03 の判断記録）
+// - flood: 指定河川洪水予報は予報（官署・河川・区域）ごとの同一性
+//   を持ち、深刻度の遷移で届く。初回発表と悪化だけを通知し、同程度
+//   の続報と低下は抑える。解除は系列の締めとして1件だけ通知する。
+//   予報ごとに3時間のクールダウンを持ち、氾濫危険以上（4 以上）
+//   への到達と解除はクールダウン中でも即時に通知する
+//   （2026-12-03 の判断記録。河川ポリシーの洪水予報版）
+// - weather-info: 気象情報は発表ごとに別イベント（キーは発表日時
+//   を含む）として届くため、同一性では系列を追えない。系列
+//   （発表官署＋標題。標題は同じ現象の続報で安定する）ごとに最終
+//   通知時刻を持ち、クールダウン（既定3時間）内の続報は抑える。
+//   系列の初回は即時に通知する（2026-12-03 の判断記録）
 // - telecom-outage: 発生（初回検知）・悪化（degraded → down）・
 //   復旧（recovered）だけを通知し、状態不変の更新（エリアだけの
 //   変動を含む）と復旧に届かない改善（down → degraded）は抑える。
@@ -126,6 +139,62 @@ export function riverDamPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): Riv
   };
 }
 
+// ------------------------------------------
+// 🌦️ 洪水予報・気象情報の通知量抑制ポリシー（2026-12-03 の判断記録）
+// ------------------------------------------
+// 🌦️ 洪水予報と気象情報は、河川・ダムの抑制が入る前はトラッカーを
+// 通らず、続報のたびに全件投稿されていた。方針は河川・ダムと同じ
+// 「節目だけ・下限つき・クールダウンつき・最上位は即時」に揃える。
+// 値は既定を正とし、環境変数で上書きできる（運用調整用）。
+export interface InfoPolicy {
+  // ⚠️ 洪水予報: この深刻度未満への悪化（と初回発表）は通知しない
+  // （2 = 氾濫注意情報。1 は種別名から推定できなかった場合の値）
+  floodMinSeverity: number;
+  // ⚠️ 洪水予報: この深刻度以上への到達はクールダウン中でも即時に
+  // 通知する（4 = 氾濫危険情報。5 = 氾濫発生情報も含む）
+  floodTopSeverity: number;
+  // 🕐 洪水予報: 予報ごとの通知クールダウン（ミリ秒）
+  floodCooldownMs: number;
+  // 🕐 気象情報: 系列（発表官署＋標題）ごとの通知クールダウン
+  // （ミリ秒）。系列の初回はクールダウンの対象外（即時に通知する）
+  weatherInfoCooldownMs: number;
+}
+
+export const DEFAULT_INFO_POLICY: InfoPolicy = {
+  floodMinSeverity: 2,
+  floodTopSeverity: 4,
+  floodCooldownMs: 3 * 60 * 60 * 1000,
+  weatherInfoCooldownMs: 3 * 60 * 60 * 1000,
+};
+
+// 📌 環境変数からポリシーを読む。不正値の扱いは RiverDamPolicy と
+// 同じ（数値でない・負数は既定へ倒す）
+export function infoPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): InfoPolicy {
+  const num = (name: string, fallback: number): number => {
+    const v = Number(env[name]);
+    return Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  return {
+    floodMinSeverity: num("FLOOD_MIN_SEVERITY", DEFAULT_INFO_POLICY.floodMinSeverity),
+    floodTopSeverity: num("FLOOD_TOP_SEVERITY", DEFAULT_INFO_POLICY.floodTopSeverity),
+    floodCooldownMs: num("FLOOD_COOLDOWN_MS", DEFAULT_INFO_POLICY.floodCooldownMs),
+    weatherInfoCooldownMs: num("WEATHER_INFO_COOLDOWN_MS", DEFAULT_INFO_POLICY.weatherInfoCooldownMs),
+  };
+}
+
+// 🌦️ 気象情報の系列キー。イベントのキーは発表日時を含むため
+// 同じ現象の続報でも別イベントになり、同一性では系列を追えない。
+// 系列は「発表官署＋標題」で取る: 標題（例「大雨に関する福岡県
+// 気象情報」）は同じ現象の続報では安定し、号数は見出し・本文側に
+// あるため標題には混ざらない。分類より細かく取るのは、同じ官署が
+// 別地域の同分類の情報を同時に出した場合に、片方の初回を別系列の
+// 続報として抑えてしまわないため（落とさない側に倒す）
+export function weatherInfoSeriesKey(
+  e: Pick<WeatherInfoEvent, "office" | "title">,
+): string {
+  return `${e.office}\n${e.title}`;
+}
+
 // 🕐 地震の発生時刻（epoch ミリ秒）。表示（embeds/quake.ts）と同じく、
 // 国外地震は originTime、国内地震は time を使う（どちらも JST 表記
 // "YYYY/MM/DD HH:mm:ss"）。解釈できない場合は null を返す
@@ -172,6 +241,15 @@ export class EventStateTracker {
   // クールダウン用。保持の作法は河川と同じ）
   private dams = new Map<string, boolean>();
   private damPosts = new Map<string, number>();
+  // 🌊 洪水予報ごとの前回深刻度と最終通知時刻（河川と同じ保持の作法:
+  // メモリ上のみ。解除を取り込んだら両方消し、同じ予報が再び現れた
+  // ら新規の系列として扱えるようにする）
+  private floods = new Map<string, number>();
+  private floodPosts = new Map<string, number>();
+  // 🌦️ 気象情報の系列（発表官署＋標題）ごとの最終通知時刻。気象情報
+  // は発表ごとに別イベントで届くため、前回状態ではなく通知時刻だけ
+  // を系列で持つ（メモリ上のみ。再起動するとクールダウンは解ける）
+  private weatherInfoPosts = new Map<string, number>();
   // 📶 通信障害キーごとの前回状態（通知要否の比較基準。復旧を
   // 取り込んだら消し、同じキーの再発生を初回として扱えるようにする）
   private telecoms = new Map<string, TelecomOutageStatus>();
@@ -185,6 +263,8 @@ export class EventStateTracker {
     private readonly now: () => number = () => Date.now(),
     // 🌊 河川・ダムの通知量抑制ポリシー
     readonly policy: RiverDamPolicy = DEFAULT_RIVER_DAM_POLICY,
+    // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー
+    readonly infoPolicy: InfoPolicy = DEFAULT_INFO_POLICY,
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
@@ -305,6 +385,84 @@ export class EventStateTracker {
       return SKIP; // 📌 クールダウン中の再開
     }
     this.damPosts.set(id, this.now());
+    return { type: "notify", change: "publish" };
+  }
+
+  // 🌊 洪水予報の通知判定（2026-12-03 の判断記録）。予報は官署・
+  // 河川・区域ごとの同一性を持ち、続報は同じイベントの更新として
+  // 届くため、河川と同じ「前回深刻度との比較」で節目だけを通せる:
+  // - 通知するのは初回発表と「悪化」（前回より深刻度が上がる）だけ。
+  //   同程度の続報（本文・水位の差し替え）と低下は通知しない
+  // - 悪化の着地点が下限（氾濫注意 = 2）未満なら通知しない
+  // - 予報ごとにクールダウン（既定3時間）を持ち、その間の悪化は
+  //   通知しない。ただし氾濫危険以上（4 以上）への到達は即時に
+  //   通知する（河川と同じ安全側の例外）
+  // - 解除（cancelled / 深刻度 0）は系列の締めとして1件だけ通知
+  //   する（クールダウンの対象外）。河川が回復を通知しないのは
+  //   観測所が1万件規模で個別に回復するためで、洪水予報の解除は
+  //   予報単位の公式な終了であり件数が違る。解除を取り込んだら
+  //   比較基準を消し、同じ予報の再発表を新規の系列として扱う。
+  //   発表を見ていない系列の解除（初見が解除）は通知しない
+  // - クールダウンで抑えた悪化も比較基準は進める（河川と同じ）
+  applyFlood(e: FloodEvent, replay: boolean): TrackDecision {
+    const id = eventIdentity(e);
+    const prev = this.floods.get(id);
+    const terminal = e.cancelled || e.severity <= 0;
+    if (terminal) {
+      this.floods.delete(id);
+      this.floodPosts.delete(id);
+    } else {
+      this.floods.set(id, e.severity);
+    }
+    if (replay) return SKIP;
+    if (terminal) {
+      // 📌 解除は締めとして1件だけ。初見の解除は通知しない
+      return prev !== undefined ? { type: "notify", change: "change" } : SKIP;
+    }
+    if (prev === undefined) {
+      // 📌 初回発表。下限未満（深刻度1 = 種別名から推定できなかった
+      // 場合）だけの予報は通知しない
+      if (e.severity < this.infoPolicy.floodMinSeverity) return SKIP;
+      this.floodPosts.set(id, this.now());
+      return { type: "notify", change: "publish" };
+    }
+    if (e.severity <= prev) return SKIP; // 📌 横ばい（同程度の続報）・低下
+    if (e.severity < this.infoPolicy.floodMinSeverity) return SKIP; // 📌 下限未満への悪化
+    const top = e.severity >= this.infoPolicy.floodTopSeverity;
+    const lastPost = this.floodPosts.get(id);
+    if (!top && lastPost !== undefined && this.now() - lastPost < this.infoPolicy.floodCooldownMs) {
+      return SKIP; // 📌 クールダウン中（最上位への到達だけは通す）
+    }
+    this.floodPosts.set(id, this.now());
+    return { type: "notify", change: "change" };
+  }
+
+  // 🌦️ 気象情報の通知判定（2026-12-03 の判断記録）。気象情報は
+  // 発表ごとに別イベント（キーは発表日時を含む）として届き、重複
+  // 排除では続報を落とせない。同じ現象の続報は数時間おきに何号も
+  // 出るため、系列（発表官署＋標題）単位でクールダウンを持つ:
+  // - 系列の初回は即時に通知する（別の現象・別の地域は別系列
+  //   として初回になるため、クールダウンの例外は要らない）
+  // - クールダウン（既定3時間）内の続報は抑える。経過後は再び
+  //   通知し、長い現象でも数時間おきには更新が流れる（河川の
+  //   クールダウン経過後の再通知と同じ）
+  // - 分類による例外は作らない: 気象情報のイベントには深刻度の
+  //   段階が無く、同一系列内の「格上げ」を表すフィールドが無い。
+  //   本当に切迫した格上げは別種別（線状降水帯・土砂災害警戒情報・
+  //   警報）として届き、そちらは従来どおり即時に流れる
+  // 📌 再生分では記録しない: 保持されるのは通知時刻だけであり、
+  // 再起動でクールダウンが解けるのは河川・ダムと同じ作法
+  applyWeatherInfo(e: WeatherInfoEvent, replay: boolean): TrackDecision {
+    if (replay) return SKIP;
+    const key = weatherInfoSeriesKey(e);
+    const lastPost = this.weatherInfoPosts.get(key);
+    if (
+      lastPost !== undefined &&
+      this.now() - lastPost < this.infoPolicy.weatherInfoCooldownMs
+    ) {
+      return SKIP; // 📌 系列のクールダウン中の続報
+    }
+    this.weatherInfoPosts.set(key, this.now());
     return { type: "notify", change: "publish" };
   }
 
