@@ -783,6 +783,33 @@ export interface PanelGaugeSpec {
   compact?: boolean;
 }
 
+// 🪜 レベルラダーの段（1件分）。色は種別側の正典（火山の
+// 噴火警戒レベル色・避難情報の警戒レベル公式色など）から渡す
+export interface PanelLadderStep {
+  // 📝 段のラベル（例: 「レベル5 避難」）
+  label: string;
+  // 🎨 段の色（現在段の塗りと、非現在段の左帯・強調ラベルに使う）
+  color: string;
+  // 📌 明るい色の段で現在段の文字を暗色にするか（黄色など）
+  darkText?: boolean;
+  // 📌 公式スキームで強調される段か（避難情報のレベル4・5）。
+  // 非現在でもラベルを段の色で出す（色そのものが公式の強調）
+  emphasized?: boolean;
+  // 📌 強調ラベルの色の上書き（段色が暗く、暗地では読めない
+  // 場合に明色を指定する。例: 避難レベル5の黒）
+  labelColor?: string;
+}
+
+// 🪜 レベルラダーの指定（パネル項目 kind="ladder" が持つ）。
+// steps は昇順（先頭が最下位のレベル）。描画は最上位を一番上に
+// 置く階段として出す。currentIndex は steps への添字
+export interface PanelLadderSpec {
+  // 📌 段列（レベルの昇順）
+  steps: PanelLadderStep[];
+  // 📌 現在の段の添字（steps の範囲内）
+  currentIndex: number;
+}
+
 export interface ReportPanelItem {
   // 📝 項目名（日本語）
   label: string;
@@ -791,7 +818,7 @@ export interface ReportPanelItem {
   // 📝 値（複数行になる場合は複数要素）
   values: string[];
   // 📌 項目の種別
-  kind: "big" | "date" | "epicenter" | "grade" | "value" | "gauge";
+  kind: "big" | "date" | "epicenter" | "grade" | "value" | "gauge" | "ladder";
   // 📝 補足（任意）
   note?: string;
   // 📌 区分バンドの色（grade のみ）
@@ -800,6 +827,8 @@ export interface ReportPanelItem {
   maxLines?: number;
   // 📏 水位ゲージの指定（gauge のみ）
   gauge?: PanelGaugeSpec;
+  // 🪜 レベルラダーの指定（ladder のみ）
+  ladder?: PanelLadderSpec;
 }
 
 // 🕐 日時文字列をパネルの日付項目用に [日付, 時刻] へ分ける
@@ -893,6 +922,21 @@ export function planGaugeLabelYs(desired: number[], top: number, bottom: number)
     result[o.i] = ys[k];
   });
   return result;
+}
+
+// ------------------------------------------
+// 🪜 レベルラダーのジオメトリ（項目内の相対座標）
+// ------------------------------------------
+// 📐 本体は項目見出しの下（+28、ゲージと同じ）から置く。
+// 段は最上位レベルを一番上に積む（階段として昇る見え方）
+export const LADDER_BODY_TOP = 28;
+export const LADDER_ROW_H = 15;
+export const LADDER_ROW_GAP = 1;
+
+// 📏 ラダー本体の高さ（段数から決まる純粋計算）
+export function ladderBodyH(stepCount: number): number {
+  if (stepCount <= 0) return 0;
+  return stepCount * LADDER_ROW_H + (stepCount - 1) * LADDER_ROW_GAP;
 }
 
 // ------------------------------------------
@@ -1013,6 +1057,49 @@ function drawGauge(ctx: SKRSContext2D, spec: PanelGaugeSpec, x: number, y: numbe
   ctx.textBaseline = "alphabetic";
 }
 
+// 🪜 レベルラダーを描く（パネル項目 kind="ladder" の本体）。
+// 最上位の段を一番上に置き、現在の段は段の色で全面を塗って
+// 白枠と「現在」で示す。非現在の段は暗地に段色の左帯を付け、
+// 強調段（公式スキームで色自体が強調になる段）だけはラベルも
+// 段色で出す。数値・名称の文字項目は呼び出し側が別に残す前提
+// （ラダーは置き換えではなく補完）
+function drawLadder(ctx: SKRSContext2D, spec: PanelLadderSpec, x: number, y: number): void {
+  const bodyTop = y + LADDER_BODY_TOP;
+  const w = PANEL_W - 40;
+  const n = spec.steps.length;
+  for (let r = 0; r < n; r++) {
+    const s = n - 1 - r;
+    const step = spec.steps[s];
+    const rowY = bodyTop + r * (LADDER_ROW_H + LADDER_ROW_GAP);
+    const current = s === spec.currentIndex;
+    if (current) {
+      ctx.fillStyle = step.color;
+      ctx.fillRect(x, rowY, w, LADDER_ROW_H);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 0.75, rowY + 0.75, w - 1.5, LADDER_ROW_H - 1.5);
+    } else {
+      ctx.fillStyle = "#141e2a";
+      ctx.fillRect(x, rowY, w, LADDER_ROW_H);
+      ctx.fillStyle = step.color;
+      ctx.fillRect(x, rowY, 5, LADDER_ROW_H);
+    }
+    ctx.font = current || step.emphasized ? `bold 12px ${FONT}` : `12px ${FONT}`;
+    ctx.fillStyle = current ? (step.darkText ? "#0b0f14" : "#ffffff") : step.emphasized ? (step.labelColor ?? step.color) : PANEL_SUB_COLOR;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(step.label, x + 10, rowY + LADDER_ROW_H / 2 + 1);
+    if (current) {
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillStyle = step.darkText ? "#0b0f14" : "#ffffff";
+      ctx.textAlign = "right";
+      ctx.fillText("現在", x + w - 8, rowY + LADDER_ROW_H / 2 + 1);
+      ctx.textAlign = "left";
+    }
+  }
+  ctx.textBaseline = "alphabetic";
+}
+
 export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: number[]): void {
   ctx.fillStyle = PANEL_BG;
   ctx.fillRect(PANEL_X, 0, PANEL_W, H);
@@ -1086,6 +1173,10 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
       }
       case "gauge": {
         if (item.gauge) drawGauge(ctx, item.gauge, x, y);
+        break;
+      }
+      case "ladder": {
+        if (item.ladder) drawLadder(ctx, item.ladder, x, y);
         break;
       }
     }
@@ -1200,6 +1291,9 @@ export function panelItemContentBottom(item: ReportPanelItem, ctx: SKRSContext2D
     case "gauge":
       // 📌 ゲージ本体の下端（見出しの下 +28 から本体の高さ）
       return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H);
+    case "ladder":
+      // 📌 ラダー本体の下端（見出しの下 +28 から段数分の高さ）
+      return LADDER_BODY_TOP + ladderBodyH(item.ladder?.steps.length ?? 0);
   }
 }
 
@@ -1225,6 +1319,9 @@ export function panelItemHeight(item: ReportPanelItem, ctx: SKRSContext2D = meas
     case "gauge":
       // 📌 中身の下端 + 8
       return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H) + 8;
+    case "ladder":
+      // 📌 中身の下端 + 8
+      return LADDER_BODY_TOP + ladderBodyH(item.ladder?.steps.length ?? 0) + 8;
   }
 }
 

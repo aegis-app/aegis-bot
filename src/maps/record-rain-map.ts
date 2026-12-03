@@ -16,11 +16,12 @@ import {
 } from "./area-fill.js";
 import {
   assembleReportMap,
-  dateValues,
-  dropPanelItemsToFit,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import { rainfallGaugeSpec } from "./rainfall-gauge.js";
 import type { RegionPolygons } from "./region-fill.js";
 
 // 🎨 塗り色（Embed の色 0x5e35b1 と同じ）
@@ -46,13 +47,31 @@ export function recordRainPanelItems(e: RecordRainEvent, unresolvedCount = 0): R
       kind: "grade",
       color: RECORD_RAIN_FILL_COLOR,
     },
+  ];
+  // 🌧️ 雨量が数値で取れている場合は絶対スケールのゲージを
+  // ヒーローの直下に置く（地域ごとの基準値はイベントに無い
+  // ため、目安線 50/80/100mm に対する位置で示す。雨量の
+  // 原文表記はヒーローが担い、ゲージは補完）
+  const rainSpec = rainfallGaugeSpec(e.rainfallMm);
+  if (rainSpec) {
+    items.push({
+      label: "雨量",
+      sub: "Rainfall",
+      values: [],
+      kind: "gauge",
+      gauge: rainSpec,
+    });
+  }
+  items.push(
     {
       label: "発表日時",
       sub: "Date",
-      values: dateValues(isoToJstLabel(e.reportDatetime)),
+      // 📌 ゲージを足した分、発表日時は1行に寄せる（河川と
+      // 同じ作法）
+      values: [isoToJstLabel(e.reportDatetime)],
       kind: "date",
     },
-  ];
+  );
   if (e.station) {
     items.push({
       label: "地点",
@@ -89,7 +108,16 @@ export function recordRainPanelItems(e: RecordRainEvent, unresolvedCount = 0): R
     values: [e.office],
     kind: "value",
   });
-  return dropPanelItemsToFit(items, (i) => i.label === "発表官署");
+  // 📐 ゲージを足した分、あふれる場合は発表官署→種別→対象
+  // 地域の順に落とす（対象地域は地図に出ていない地域の注記
+  // を担うため最後まで残す。ヒーロー・ゲージ・発表日時・
+  // 地点は落とさない）
+  let result = items;
+  for (const label of ["発表官署", "種別", "対象地域"]) {
+    if (panelLayout(result).bottom <= OVERVIEW_Y) break;
+    result = result.filter((i) => i.label !== label);
+  }
+  return result;
 }
 
 /**

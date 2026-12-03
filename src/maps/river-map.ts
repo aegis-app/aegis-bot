@@ -30,6 +30,7 @@ import {
   riverOverviewLines,
   type RiversMaster,
 } from "./flood-map.js";
+import { rainfallGaugeSpec } from "./rainfall-gauge.js";
 
 // 📌 Embed の色（数値）を地図用の #rrggbb へ
 export function colorHex(n: number): string {
@@ -134,19 +135,31 @@ export function riverGaugeSpec(
 // 📋 河川観測値レポートのパネル項目
 export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
   const spec = riverGaugeSpec(e);
-  let items = buildRiverPanelItems(e, spec);
+  // 🌧️ 雨量観測所は基準雨量を持たない（thresholds は水位
+  // 専用）ため、時間雨量を絶対スケールのゲージで示す
+  const rainSpec = e.metric === "rain" ? rainfallGaugeSpec(e.value) : null;
+  let items = buildRiverPanelItems(e, spec, rainSpec);
   // 📐 ゲージを入れると概観図へあふれる場合は、文字の階段へ
   // 倒す（階段の方が行数次第で低く収まることがある）。それ
   // でもあふれる場合は従来どおり階段ごと落とす安全弁が働く
   if (spec && panelLayout(items).bottom > OVERVIEW_Y) {
-    items = buildRiverPanelItems(e, null);
+    items = buildRiverPanelItems(e, null, rainSpec);
+  }
+  // 📐 雨量ゲージも同様に、あふれる場合はゲージを落として
+  // 従来表示（現在値・10分雨量の文字）に戻す
+  if (rainSpec && panelLayout(items).bottom > OVERVIEW_Y) {
+    items = buildRiverPanelItems(e, spec, null);
   }
   // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・
   // 観測時刻は落とさない）
   return dropPanelItemsToFit(items, (i) => i.label === "基準水位");
 }
 
-function buildRiverPanelItems(e: RiverEvent, spec: PanelGaugeSpec | null): ReportPanelItem[] {
+function buildRiverPanelItems(
+  e: RiverEvent,
+  spec: PanelGaugeSpec | null,
+  rainSpec: PanelGaugeSpec | null = null,
+): ReportPanelItem[] {
   const color = colorHex(riverColor(e.stateSeverity));
   const items: ReportPanelItem[] = [
     {
@@ -156,12 +169,21 @@ function buildRiverPanelItems(e: RiverEvent, spec: PanelGaugeSpec | null): Repor
       kind: "big",
       color,
     },
-    {
+  ];
+  // 📌 雨量観測所の状態は平常／欠測のみで、ゲージが出る
+  // （＝欠測でない）場合は常に平常のため、ゲージ表示時の
+  // 平常は項目を省いて枠を空ける。平常以外の状態文字列が
+  // あれば従来どおり残し、あふれる場合はゲージ側が譲る
+  const omitState = e.metric === "rain" && rainSpec !== null && e.levelState === "平常";
+  if (!omitState) {
+    items.push({
       label: "状態",
       sub: "State",
       values: [e.levelState],
       kind: "value",
-    },
+    });
+  }
+  items.push(
     {
       label: "観測所",
       sub: "Station",
@@ -175,7 +197,7 @@ function buildRiverPanelItems(e: RiverEvent, spec: PanelGaugeSpec | null): Repor
           : e.riverName
         : undefined,
     },
-  ];
+  );
   if (e.metric === "level") {
     if (spec) {
       // 📏 ゲージが出せる場合は文字の階段の代わりにゲージを
@@ -202,13 +224,27 @@ function buildRiverPanelItems(e: RiverEvent, spec: PanelGaugeSpec | null): Repor
         });
       }
     }
-  } else if (e.rain10m !== null && e.rain10m !== undefined) {
-    items.push({
-      label: "10分雨量",
-      sub: "Rain 10min",
-      values: [`${e.rain10m}mm`],
-      kind: "value",
-    });
+  } else {
+    // 🌧️ 雨量観測所: 時間雨量のゲージ（絶対スケール。基準
+    // 雨量はデータに無いため目安線 50/80/100mm で示す）を
+    // 出し、10分雨量の数値も従来どおり併記する
+    if (rainSpec) {
+      items.push({
+        label: "雨量",
+        sub: "Rainfall",
+        values: [],
+        kind: "gauge",
+        gauge: rainSpec,
+      });
+    }
+    if (e.rain10m !== null && e.rain10m !== undefined) {
+      items.push({
+        label: "10分雨量",
+        sub: "Rain 10min",
+        values: [`${e.rain10m}mm`],
+        kind: "value",
+      });
+    }
   }
   items.push({
     label: "観測時刻",
