@@ -330,6 +330,10 @@ aegis-bot はタイルを使わない自前描画の地図を 3 種持つ。レ�
   （カテゴリ別のサブコマンドグループ＋状態表示の list。2026-12-03、
   利用者判断）。購読ストアの契約（チャンネル単位・保存形式・
   未指定種別の既定 ON）は共通仕様どおりで、相違はコマンド面のみ。
+  設定コマンド（/subscribe /unsubscribe）のコマンド面は英語のみ
+  （グループ名 earthquake / tsunami / weather / water /
+  infrastructure、応答文も英語）とし、応答はすべて ephemeral
+  （実行した人だけが見える）とする（2026-12-03、利用者指示）。
   A.G.A.S の /subscribe（マグニチュード下限＋地域）は従来どおり。
 
 ### A.G.A.S（英語プロファイル、旧 global-aegis-bot）
