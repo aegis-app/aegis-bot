@@ -3,6 +3,7 @@
 // ==========================================
 import { eventIdentity } from "./types.js";
 import type {
+  DamEvent,
   HeatEvent,
   QuakeEvent,
   RiverEvent,
@@ -28,9 +29,16 @@ import type {
 // - sediment: 発表（市町村の新規追加）のみ通知し、全解除は1件に
 //   まとめる。続報（見出しの更新）は通知しない
 // - heat: 発表とレベルの変化を通知し、全解除は1件にまとめる
-// - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への遷移と、
-//   そこから平常側（0〜1）への回復だけを通知する。雨量観測所は
+// - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
+//   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
+//   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
+//   クールダウン中でも即時に通知する（2026-12-03 の判断記録。
+//   通知の集約は notify.ts 側のバッチが担う）。雨量観測所は
 //   levelState の概念が無く（平常/欠測のみ）、結果として通知されない
+// - dam: 放流の開始（非放流→放流）だけを通知する。放流の継続中の
+//   更新と放流の停止は通知しない。ダムごとに3時間のクールダウンを
+//   持ち、停止→開始の繰り返しでもクールダウン中は再通知しない
+//   （2026-12-03 の判断記録）
 // - telecom-outage: 発生（初回検知）・悪化（degraded → down）・
 //   復旧（recovered）だけを通知し、状態不変の更新（エリアだけの
 //   変動を含む）と復旧に届かない改善（down → degraded）は抑える。
@@ -72,6 +80,52 @@ export function telecomOutageShouldNotify(
 // 「古いイベント」として扱う。ちょうど60分は古い側に倒す）
 export const STALE_QUAKE_MS = 60 * 60 * 1000;
 
+// ------------------------------------------
+// 🌊 河川・ダムの通知量抑制ポリシー（2026-12-03 の判断記録）
+// ------------------------------------------
+// 🌊 河川は観測所数が1万を超え、雨のたびに観測所ごとの遷移投稿が
+// チャンネルを埋めるため、「悪化だけ・下限つき・クールダウンつき・
+// 水系単位の集約」で量を絞る。ダムも放流の開始だけに絞る。値は
+// 既定を正とし、環境変数で上書きできる（運用調整用）。
+export interface RiverDamPolicy {
+  // ⚠️ 河川: この深刻度未満への悪化は通知しない（2 = 氾濫注意）
+  riverMinSeverity: number;
+  // ⚠️ 河川: この深刻度以上への到達はクールダウン中でも即時に
+  // 通知する（4 = 氾濫危険。5 = 氾濫発生も含む）
+  riverTopSeverity: number;
+  // 🕐 河川: 観測所ごとの通知クールダウン（ミリ秒）
+  riverCooldownMs: number;
+  // 🕐 河川: 同一水系の悪化を1件へ集約する窓（ミリ秒。notify.ts
+  // のバッチが使う）
+  riverBatchWindowMs: number;
+  // 🕐 ダム: ダムごとの放流開始通知のクールダウン（ミリ秒）
+  damCooldownMs: number;
+}
+
+export const DEFAULT_RIVER_DAM_POLICY: RiverDamPolicy = {
+  riverMinSeverity: 2,
+  riverTopSeverity: 4,
+  riverCooldownMs: 3 * 60 * 60 * 1000,
+  riverBatchWindowMs: 60 * 1000,
+  damCooldownMs: 3 * 60 * 60 * 1000,
+};
+
+// 📌 環境変数からポリシーを読む。不正値（数値でない・負数）は
+// 既定へ倒す（設定ミスで通知が止まる／氾濫する事態を避ける）
+export function riverDamPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): RiverDamPolicy {
+  const num = (name: string, fallback: number): number => {
+    const v = Number(env[name]);
+    return Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  return {
+    riverMinSeverity: num("RIVER_MIN_SEVERITY", DEFAULT_RIVER_DAM_POLICY.riverMinSeverity),
+    riverTopSeverity: num("RIVER_TOP_SEVERITY", DEFAULT_RIVER_DAM_POLICY.riverTopSeverity),
+    riverCooldownMs: num("RIVER_COOLDOWN_MS", DEFAULT_RIVER_DAM_POLICY.riverCooldownMs),
+    riverBatchWindowMs: num("RIVER_BATCH_WINDOW_MS", DEFAULT_RIVER_DAM_POLICY.riverBatchWindowMs),
+    damCooldownMs: num("DAM_COOLDOWN_MS", DEFAULT_RIVER_DAM_POLICY.damCooldownMs),
+  };
+}
+
 // 🕐 地震の発生時刻（epoch ミリ秒）。表示（embeds/quake.ts）と同じく、
 // 国外地震は originTime、国内地震は time を使う（どちらも JST 表記
 // "YYYY/MM/DD HH:mm:ss"）。解釈できない場合は null を返す
@@ -109,6 +163,15 @@ export class EventStateTracker {
   private sediments = new Set<string>();
   private heats = new Map<string, number>();
   private rivers = new Map<string, number>();
+  // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
+  // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
+  // 遅れる。メモリ上のみの保持で、再起動するとクールダウンは
+  // 解け、再生分から前回深刻度だけが再構築される）
+  private riverPosts = new Map<string, number>();
+  // 🏞️ ダムごとの前回の放流状態と最終通知時刻（放流開始の判定と
+  // クールダウン用。保持の作法は河川と同じ）
+  private dams = new Map<string, boolean>();
+  private damPosts = new Map<string, number>();
   // 📶 通信障害キーごとの前回状態（通知要否の比較基準。復旧を
   // 取り込んだら消し、同じキーの再発生を初回として扱えるようにする）
   private telecoms = new Map<string, TelecomOutageStatus>();
@@ -118,7 +181,11 @@ export class EventStateTracker {
   private quakes = new Map<string, number>();
 
   // 🕐 現在時刻の供給元（テストで時計を固定するために差し替え可能にする）
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  constructor(
+    private readonly now: () => number = () => Date.now(),
+    // 🌊 河川・ダムの通知量抑制ポリシー
+    readonly policy: RiverDamPolicy = DEFAULT_RIVER_DAM_POLICY,
+  ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
   get activeCounts(): { warning: number; sediment: number; heat: number } {
@@ -182,16 +249,63 @@ export class EventStateTracker {
     return telecomOutageShouldNotify(e, prev) ? { type: "notify", change: "publish" } : SKIP;
   }
 
+  // 🌊 河川の通知判定（2026-12-03 の判断記録で量の抑制を強化）。
+  // 従来は「氾濫注意以上での変化（低下・横ばい含む）と回復」を全て
+  // 通知していたが、観測所が1万件規模になり雨のたびに投稿が
+  // 氾濫したため、次の規則へ改めた:
+  // - 通知するのは「悪化」（前回より深刻度が上がる）だけ。低下・
+  //   横ばい・回復は通知しない
+  // - 悪化の着地点が下限（氾濫注意 = 2）未満なら通知しない
+  //   （水防団待機への上昇は従来どおり対象外）
+  // - 観測所ごとにクールダウン（既定3時間）を持ち、その間の悪化は
+  //   通知しない。ただし氾濫危険以上（4 以上）への到達は即時に
+  //   通知する（安全側の例外）
+  // - 欠測（-1）は従来どおり通知せず、比較基準としては保持する
+  //   （欠測を挟むと基準が下がるため、復帰後の再悪化は改めて
+  //   悪化として数える。クールダウンはその場合も効く）
   applyRiver(e: RiverEvent, replay: boolean): TrackDecision {
-    const prev = this.rivers.get(eventIdentity(e)) ?? 0;
-    this.rivers.set(eventIdentity(e), e.stateSeverity);
+    const id = eventIdentity(e);
+    const prev = this.rivers.get(id) ?? 0;
+    this.rivers.set(id, e.stateSeverity);
     if (replay) return SKIP;
     const sev = e.stateSeverity;
-    // ⚠️ 氾濫注意水位超過以上への遷移（新規・悪化・横ばい移動）
-    if (sev >= 2 && sev !== prev) return { type: "notify", change: sev > prev ? "publish" : "change" };
-    // 📌 警戒状態（2 以上）から平常側への回復
-    if (prev >= 2 && sev >= 0 && sev < 2) return { type: "notify", change: "change" };
-    return SKIP;
+    if (sev < 0) return SKIP; // 📌 欠測
+    if (sev <= prev) return SKIP; // 📌 悪化でない（横ばい・低下・回復）
+    if (sev < this.policy.riverMinSeverity) return SKIP; // 📌 下限未満への悪化
+    const top = sev >= this.policy.riverTopSeverity;
+    const lastPost = this.riverPosts.get(id);
+    if (!top && lastPost !== undefined && this.now() - lastPost < this.policy.riverCooldownMs) {
+      return SKIP; // 📌 クールダウン中（最上位への到達だけは通す）
+    }
+    this.riverPosts.set(id, this.now());
+    return { type: "notify", change: "publish" };
+  }
+
+  // 🏞️ ダムの通知判定（2026-12-03 の判断記録）。ハブは放流状態の
+  // 遷移時だけ SSE へ push するが、従来の Bot はトラッカーを通さず
+  // 開始・停止の両方をそのまま投稿していた。次へ改める:
+  // - 通知するのは放流の開始（非放流→放流）だけ。停止と、放流
+  //   継続中の更新は通知しない
+  // - ダムごとにクールダウン（既定3時間）を持ち、停止→開始を
+  //   繰り返してもクールダウン中は再通知しない
+  // ⚠️ 「洪水関連の状態悪化と同時なら例外」とする案は採用しない:
+  // DamEvent は放流状態・貯水位・貯水率・流入/放流量しか持たず、
+  // 洪水関連の状態フィールドが無い（そのダムの河川の悪化は別
+  // イベントの河川観測値として河川の規則で届く）。無いデータでの
+  // 例外は作らない（判断記録に明記）
+  applyDam(e: DamEvent, replay: boolean): TrackDecision {
+    const id = eventIdentity(e);
+    const prev = this.dams.get(id);
+    this.dams.set(id, e.discharging);
+    if (replay) return SKIP;
+    if (!e.discharging) return SKIP; // 📌 停止・非放流の継続
+    if (prev === true) return SKIP; // 📌 放流継続中の更新
+    const lastPost = this.damPosts.get(id);
+    if (lastPost !== undefined && this.now() - lastPost < this.policy.damCooldownMs) {
+      return SKIP; // 📌 クールダウン中の再開
+    }
+    this.damPosts.set(id, this.now());
+    return { type: "notify", change: "publish" };
   }
 
   // 🌍 地震の古さガード。A2S 側で古い電文が再配信されると updatedAt が
