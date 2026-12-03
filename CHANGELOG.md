@@ -1,5 +1,13 @@
 # 変更履歴
 
+## v1.9.0（2026-12-03）
+
+### 変更
+
+- /subscribe を種別ごとのサブコマンドに分割した。従来は19種別の boolean オプションと min_scale を1コマンドに並べるフラットな形だったが、カテゴリ別のサブコマンドグループ（じしん: quake / eew / quake-advisory / volcano、つなみ: tsunami、きしょう: warning / weather-info / typhoon / heat / tornado / linear-rain / record-rain、すいがい: flood / sediment / river / dam、せいかつ: power-outage / telecom-outage / evacuation）に種別ごとのサブコマンドを置き、1種別だけを部分更新できるようにした。状態表示として `/subscribe list`（ephemeral）を追加した
+- quake サブコマンドでは `enabled` を省略でき、省略時は ON として解決する（`min_scale` だけの指定は有効化を含意する）。`enabled=false` の明示が常に優先し、その場合も `min_scale` は更新される
+- 購読ストアのスキーマ・保存形式・通知判定は不変で、既存の subscriptions.json の移行は不要。A.G.A.S（英語プロファイル）の /subscribe は変更していない
+
 ## v1.8.3（2026-12-03）
 
 ### 修正
