@@ -56,7 +56,7 @@ export function sedimentPanelItems(e: SedimentEvent): ReportPanelItem[] {
   items.push({
     label: "対象市町村",
     sub: "Municipality",
-    values: [`${e.prefName} ${e.cityName}`],
+    values: [`${e.prefName}${e.cityName}`],
     kind: "epicenter",
   });
   items.push({

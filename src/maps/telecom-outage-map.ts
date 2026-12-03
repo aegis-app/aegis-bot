@@ -129,10 +129,18 @@ export function telecomOutagePanelItems(
     kind: "value",
   });
   if (resolved.length > 0) {
+    // 📌 全都道府県規模では名前を並べ切れないため、先頭3件＋
+    // 「ほかN件」で件数が合う形にする（Embed と同じ作法。監査
+    // C8）
+    const prefNames = resolved.map((r) => r.prefName);
+    const areaValue =
+      prefNames.length > 3
+        ? `${prefNames.slice(0, 3).join("、")} ほか${prefNames.length - 3}件`
+        : prefNames.join("、");
     items.push({
       label: "影響エリア",
       sub: "Areas",
-      values: [resolved.map((r) => r.prefName).join("、")],
+      values: [areaValue],
       kind: "epicenter",
       note:
         unresolved.length > 0

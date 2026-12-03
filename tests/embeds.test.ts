@@ -327,7 +327,7 @@ test("sediment / tornado / record-rain / linear-rain / volcano Embed の基本�
     reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026/11/28 07:00:00",
     headline: "土砂災害警戒情報が発表されました", released: false,
   } as never).toJSON();
-  assert.equal(sediment.title, "土砂災害警戒情報 群馬県 前橋市");
+  assert.equal(sediment.title, "土砂災害警戒情報 群馬県前橋市");
   assert.equal(sediment.color, 0xd32f2f);
 
   const tornado = buildTornadoEmbed({

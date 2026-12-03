@@ -563,6 +563,9 @@ test("sedimentPanelItems: ヒーローは種別名、解除は淡色の解除表
   const items = sedimentPanelItems(sedimentEvent());
   assert.equal(items[0].values[0], "土砂災害警戒情報");
   assert.equal(items[0].color, "#d32f2f");
+  // 📌 都道府県＋市区町村は避難情報と同じ連結形（スペースなし。監査 F10）
+  const city = items.find((i) => i.label === "対象市町村");
+  assert.equal(city?.values[0], "新潟県刈羽村");
   const released = sedimentPanelItems(sedimentEvent({ released: true }));
   assert.equal(released[0].values[0], "解除");
   assert.equal(released[0].color, "#90a4ae");

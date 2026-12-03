@@ -30,7 +30,10 @@ import type { RegionPolygons } from "./region-fill.js";
 export const LINEAR_RAIN_FILL_COLOR = "#8e24aa";
 
 // 📋 線状降水帯レポートのパネル項目
-export function linearRainPanelItems(e: LinearRainEvent): ReportPanelItem[] {
+// 📌 unresolvedCount は区域を特定できなかった対象地域の件数。
+// 地図に出ていない地域があることを注記に残す（weather-info と
+// 同じ作法。監査 D4）
+export function linearRainPanelItems(e: LinearRainEvent, unresolvedCount = 0): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
     {
       label: "顕著な大雨",
@@ -53,6 +56,10 @@ export function linearRainPanelItems(e: LinearRainEvent): ReportPanelItem[] {
       sub: "Areas",
       values: [areas.join("、")],
       kind: "epicenter",
+      note:
+        unresolvedCount > 0
+          ? `対象地域${unresolvedCount}件は区域を特定できず表示していません`
+          : undefined,
     });
   }
   items.push({
@@ -85,7 +92,13 @@ export async function buildLinearRainMapPng(
   const resolved = resolveAreasWithPrimaryFallback(regions, primaryAreas, e.areas ?? []);
   const matched = resolved.matched;
   if (matched.length === 0) return null;
-  const items = linearRainPanelItems(e);
+  // 📌 名前単位で引けなかった対象地域の件数（パネルの注記用。
+  // weather-info と同じ数え方）
+  const areas = (e.areas ?? []).filter((a) => typeof a === "string" && a !== "");
+  const unresolvedCount = areas.filter(
+    (a) => resolveAreasWithPrimaryFallback(regions, primaryAreas, [a]).matched.length === 0,
+  ).length;
+  const items = linearRainPanelItems(e, unresolvedCount);
   return assembleReportMap({
     titleMain: "顕著な大雨に関する情報",
     titleSub: "Significant Heavy Rain",

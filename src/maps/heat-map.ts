@@ -177,7 +177,14 @@ export function heatStationPoints(stations: HeatStationPoint[]): MapPoint[] {
 }
 
 // 📋 熱中症レポートのパネル項目
-export function heatPanelItems(e: HeatEvent): ReportPanelItem[] {
+// 📌 地点ドットは座標解決できた地点だけが描かれる。解決できな
+// かった地点がある場合と、パネルに名前が出る最高地点が描かれ
+// ていない場合は、その旨を注記に残す（無言で落とさない。監査
+// C5）
+export function heatPanelItems(
+  e: HeatEvent,
+  opts: { unresolvedStationCount?: number; maxStationUndrawn?: boolean } = {},
+): ReportPanelItem[] {
   const color = e.released || e.level <= 0 ? HEAT_RELEASED_COLOR : (HEAT_LEVEL_COLORS[e.level] ?? "#757575");
   const items: ReportPanelItem[] = [];
   if (e.maxWbgt !== null && e.maxWbgt !== undefined) {
@@ -227,6 +234,20 @@ export function heatPanelItems(e: HeatEvent): ReportPanelItem[] {
       kind: "value",
     });
   }
+  // 📌 未解決地点の注記は最高地点の項目へ、無ければヒーローへ
+  // 付ける（件数注記があれば最高地点の未描画もその中に含まれ
+  // るため、件数側を優先する）
+  const unresolvedStationCount = opts.unresolvedStationCount ?? 0;
+  let stationNote: string | undefined;
+  if (unresolvedStationCount > 0) {
+    stationNote = `${unresolvedStationCount}地点は位置を特定できず表示していません`;
+  } else if (opts.maxStationUndrawn) {
+    stationNote = "最高地点は位置を特定できず表示していません";
+  }
+  if (stationNote) {
+    const target = items.find((i) => i.label === "最高地点") ?? items[0];
+    if (target) target.note = stationNote;
+  }
   return dropPanelItemsToFit(items, (i) => i.label === "対象日");
 }
 
@@ -246,8 +267,19 @@ export async function buildHeatMapPng(
   if (matched.length === 0) matched = resolveAreaRegions(regions, e.areaName);
   // 📌 地点ドット: 地点別 WBGT があれば解決できた全地点を打ち、
   // 無ければ従来どおり日最高地点1点だけを置く
-  const stationPoints = heatStationPoints(resolveHeatStations(amedas, e, regions, matched));
+  const resolvedStations = resolveHeatStations(amedas, e, regions, matched);
+  const stationPoints = heatStationPoints(resolvedStations);
   const station = stationPoints.length === 0 ? resolveAmedasStation(amedas, e.maxWbgtStation, regions, matched) : null;
+  // 📌 パネル注記用: 解決できなかった地点数（解決側と同じ条件
+  // で有効な地点行を数える）と、最高地点がドットに無いか
+  const validStationCount = (Array.isArray(e.stations) ? e.stations : []).filter(
+    (s) => s && typeof s.name === "string" && typeof s.wbgt === "number" && Number.isFinite(s.wbgt),
+  ).length;
+  const unresolvedStationCount = validStationCount - resolvedStations.length;
+  const maxStationDrawn =
+    !e.maxWbgtStation ||
+    stationPoints.some((p) => p.name === e.maxWbgtStation) ||
+    station?.name === e.maxWbgtStation;
   if (matched.length === 0 && stationPoints.length === 0 && !station) return null;
   const color =
     e.released || e.level <= 0 ? HEAT_RELEASED_COLOR : (HEAT_LEVEL_COLORS[e.level] ?? "#757575");
@@ -268,7 +300,10 @@ export async function buildHeatMapPng(
             },
           ]
         : [];
-  const items = heatPanelItems(e);
+  const items = heatPanelItems(e, {
+    unresolvedStationCount,
+    maxStationUndrawn: !maxStationDrawn,
+  });
   return assembleReportMap({
     titleMain: e.levelName || "熱中症警戒アラート",
     titleSub: "Heat Stroke Alert",

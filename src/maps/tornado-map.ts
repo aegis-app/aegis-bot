@@ -27,7 +27,10 @@ import type { RegionPolygons } from "./region-fill.js";
 export const TORNADO_FILL_COLOR = "#e64a19";
 
 // 📋 竜巻レポートのパネル項目
-export function tornadoPanelItems(e: TornadoEvent): ReportPanelItem[] {
+// 📌 unresolvedCount は区域を特定できなかった対象地域の件数。
+// 地図に出ていない地域があることを注記に残す（weather-info と
+// 同じ作法。監査 D4）
+export function tornadoPanelItems(e: TornadoEvent, unresolvedCount = 0): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
     {
       label: "竜巻注意情報",
@@ -68,6 +71,10 @@ export function tornadoPanelItems(e: TornadoEvent): ReportPanelItem[] {
       sub: "Areas",
       values: [areas.join("、")],
       kind: "epicenter",
+      note:
+        unresolvedCount > 0
+          ? `対象地域${unresolvedCount}件は区域を特定できず表示していません`
+          : undefined,
     });
   }
   items.push({
@@ -100,7 +107,13 @@ export async function buildTornadoMapPng(
   const resolved = resolveAreasWithPrimaryFallback(regions, primaryAreas, e.areas ?? []);
   const matched = resolved.matched;
   if (matched.length === 0) return null;
-  const items = tornadoPanelItems(e);
+  // 📌 名前単位で引けなかった対象地域の件数（パネルの注記用。
+  // weather-info と同じ数え方）
+  const areas = (e.areas ?? []).filter((a) => typeof a === "string" && a !== "");
+  const unresolvedCount = areas.filter(
+    (a) => resolveAreasWithPrimaryFallback(regions, primaryAreas, [a]).matched.length === 0,
+  ).length;
+  const items = tornadoPanelItems(e, unresolvedCount);
   return assembleReportMap({
     titleMain: "竜巻注意情報",
     titleSub: "Tornado Advisory",
