@@ -356,10 +356,15 @@ async function handleStatus(
     .setTitle("A.E.G.I.S 状態")
     .setColor(0x42a5f5)
     .setDescription(`${a2sLine}\n${subLine}`)
-    .addFields({
-      name: "マスターデータ件数（A.A.S 配信）",
-      value: masterCountLines(masterIndex).join("\n"),
-    });
+    // 🕐 稼働時間は /monitor と同じ表記（uptimeLabel）で /status
+    // にも載せる（共通仕様 §9-6。2026-12-03 に利用者承認で寄せた）
+    .addFields(
+      { name: "Bot 稼働時間", value: uptimeLabel(ctx.startedAt, Date.now()), inline: true },
+      {
+        name: "マスターデータ件数（A.A.S 配信）",
+        value: masterCountLines(masterIndex).join("\n"),
+      },
+    );
   await interaction.editReply({ embeds: [embed] });
 }
 
