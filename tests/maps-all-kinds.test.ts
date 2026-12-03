@@ -15,9 +15,13 @@ import type { MasterCache, MasterData } from "../src/master.js";
 import {
   buildPowerOutageMapPng,
   powerOutageBandColor,
+  powerOutagePanelItems,
   resolvePowerOutageMunicipalities,
+  stripCountyPrefix,
   POWER_OUTAGE_RECOVERED_FILL,
 } from "../src/maps/power-outage-map.js";
+import { mapCreditForSources } from "../src/maps/core.js";
+import { MUNICIPALITY_POLYGON_CREDIT_SUFFIX } from "../src/maps/municipality-polygons.js";
 import {
   buildTelecomOutageMapPng,
   resolvePrefectureName,
@@ -168,6 +172,117 @@ test("power-outage map renders 1280x720 and returns null when nothing resolves",
     MUNI_POLYGONS,
   );
   assert.equal(none, null);
+});
+
+// 🗺️ 山口県のマスター（2026-12-03 本番の中国電力イベントの再現用）
+const YAMAGUCHI_MUNICIPALITIES: MunicipalitiesMaster["municipalities"] = {
+  "35215": { code: "35215", name: "周南市", prefCode: "35", prefName: "山口県", lat: 34.05, lon: 131.81 },
+  "35343": { code: "35343", name: "田布施町", prefCode: "35", prefName: "山口県", lat: 33.95, lon: 132.04 },
+};
+
+const YAMAGUCHI_POLYGONS: MunicipalityPolygonsMaster["municipalities"] = {
+  "35215": { name: "周南市", pref: "山口県", polygons: square(131.7, 34.0, 0.25) },
+  "35343": { name: "田布施町", pref: "山口県", polygons: square(131.95, 33.9, 0.2) },
+};
+
+// 📌 2026-12-03 09:20 の本番イベントそのまま: 中国電力ネット
+// ワークは「熊毛郡 田布施町」（郡名＋空白つき）で発表し、パネル
+// が田布施町を特定できず 160 軒分が地図に出なかった
+function chugokuEvent(patch: Partial<PowerOutageEvent> = {}): PowerOutageEvent {
+  return powerEvent({
+    key: "power-outage:chugoku-nw:35",
+    utilityId: "chugoku-nw",
+    utilityName: "中国電力ネットワーク",
+    prefCode: "35",
+    prefName: "山口県",
+    municipalities: [
+      { name: "熊毛郡 田布施町", households: 160, householdsLabel: "約160軒", lessThan: false },
+      { name: "周南市", households: 30, householdsLabel: "約30軒", lessThan: false },
+    ],
+    totalHouseholds: 190,
+    totalHouseholdsLabel: "約190軒",
+    ...patch,
+  });
+}
+
+test("stripCountyPrefix removes only a leading county prefix", () => {
+  assert.equal(stripCountyPrefix("熊毛郡 田布施町"), "田布施町");
+  assert.equal(stripCountyPrefix("熊毛郡田布施町"), "田布施町");
+  assert.equal(stripCountyPrefix("熊毛郡　田布施町"), "田布施町");
+  assert.equal(stripCountyPrefix("西多摩郡 瑞穂町"), "瑞穂町");
+  // 📌 郡の字を名前に含む市・郡名だけの名前・通常の名前は変えない
+  assert.equal(stripCountyPrefix("郡山市"), "郡山市");
+  assert.equal(stripCountyPrefix("大和郡山市"), "大和郡山市");
+  assert.equal(stripCountyPrefix("熊毛郡"), "熊毛郡");
+  assert.equal(stripCountyPrefix("田布施町"), "田布施町");
+  assert.equal(stripCountyPrefix("周南市"), "周南市");
+});
+
+test("power-outage resolves a county-prefixed municipality name (production case)", () => {
+  const resolved = resolvePowerOutageMunicipalities(chugokuEvent(), YAMAGUCHI_MUNICIPALITIES);
+  assert.equal(resolved.length, 2);
+  // 📌 田布施町はマスターのコードで解決し、戸数はイベント側の値を保つ
+  assert.equal(resolved[0].entry.code, "35343");
+  assert.equal(resolved[0].entry.name, "田布施町");
+  assert.equal(resolved[0].muni.households, 160);
+  // 📌 表示用の元の名前には手を入れない
+  assert.equal(resolved[0].muni.name, "熊毛郡 田布施町");
+  // 📌 周南市は完全一致の回帰（従来どおり解決する）
+  assert.equal(resolved[1].entry.code, "35215");
+  assert.equal(resolved[1].entry.name, "周南市");
+});
+
+test("power-outage panel shows the source name as-is and no unresolved note when all resolve", () => {
+  const e = chugokuEvent();
+  const resolved = resolvePowerOutageMunicipalities(e, YAMAGUCHI_MUNICIPALITIES);
+  const unresolvedCount = (e.municipalities?.length ?? 0) - resolved.length;
+  assert.equal(unresolvedCount, 0);
+  const items = powerOutagePanelItems(e, resolved, unresolvedCount);
+  const pref = items.find((i) => i.label === "都道府県");
+  assert.equal(pref?.note, undefined);
+  const munis = items.find((i) => i.label === "停電中の市区町村");
+  assert.equal(munis?.values[0], "2市区町村");
+  // 📌 内訳の表示名は発表側の元の名前（郡名つき）のまま
+  assert.equal(munis?.note, "熊毛郡 田布施町 約160軒、周南市 約30軒");
+});
+
+test("power-outage still counts a non-matching county-prefixed name as unidentified", () => {
+  const e = chugokuEvent({
+    municipalities: [
+      { name: "熊毛郡 存在しない町", households: 10, householdsLabel: "約10軒", lessThan: false },
+      { name: "周南市", households: 30, householdsLabel: "約30軒", lessThan: false },
+    ],
+  });
+  const resolved = resolvePowerOutageMunicipalities(e, YAMAGUCHI_MUNICIPALITIES);
+  assert.deepEqual(resolved.map((r) => r.entry.name), ["周南市"]);
+  const items = powerOutagePanelItems(e, resolved, (e.municipalities?.length ?? 0) - resolved.length);
+  const pref = items.find((i) => i.label === "都道府県");
+  assert.equal(pref?.note, "市区町村1件は特定できず表示していません");
+});
+
+test("power-outage map renders for the county-prefixed production case", async () => {
+  const png = await buildPowerOutageMapPng(chugokuEvent(), YAMAGUCHI_MUNICIPALITIES, YAMAGUCHI_POLYGONS);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+});
+
+test("power-outage footer is a single short-name credit line (no long-form attribution)", () => {
+  // 📌 buildPowerOutageMapPng が assembleReportMap へ渡すクレジッ
+  // ト＋ポリゴンを塗った場合の追記を、本番（山口県・中国電力）
+  // の形で組み立て、下地の出典で書き換えた最終形を固定する
+  const base = `地図: 国土地理院 / 出典: 中国電力ネットワーク 停電情報｜A.A.S 編集電文`;
+  const credit = mapCreditForSources(base + MUNICIPALITY_POLYGON_CREDIT_SUFFIX, [
+    "国土数値情報",
+    "geoBoundaries",
+  ]);
+  assert.equal(
+    credit,
+    "地図: 国土数値情報・geoBoundaries / 出典: 中国電力ネットワーク 停電情報｜A.A.S 編集電文／境界：国土数値情報",
+  );
+  // 📌 長文の帰属文はフッターに出さない（正式帰属は CREDITS.md）
+  assert.ok(!credit.includes("N03"));
+  assert.ok(!credit.includes("を加工"));
+  assert.ok(!credit.includes("（国土交通省）"));
 });
 
 test("power-outage recovered map uses the recovered fill", () => {
