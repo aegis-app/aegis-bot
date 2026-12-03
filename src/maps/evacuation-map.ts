@@ -239,6 +239,8 @@ export async function buildEvacuationMapPng(
     credit: evacuationMapCredit(e),
     labelMode: "plan",
     regionFill,
+    // 🏙️ 表示範囲内の全市区町村の境界線を塗りの下に敷く
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

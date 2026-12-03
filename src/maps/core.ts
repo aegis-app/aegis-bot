@@ -21,8 +21,9 @@
 
 import { createCanvas, type Canvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { FONT_STACK } from "../fonts.js";
-import { drawRegionFill, type RegionPolygons } from "./region-fill.js";
-import { drawStreetMap, type StreetProjector } from "./street-map.js";
+import { drawRegionFill, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
+import { drawStreetMap, ACCURATE_UNIT_STROKE_MAX_SPAN, type StreetProjector } from "./street-map.js";
+import { MUNICIPALITY_POLYGON_CREDIT_SUFFIX, type MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 
 // ------------------------------------------
 // 🗾 寸法とレイアウト
@@ -50,7 +51,8 @@ export const MAX_INSETS = 2;
 export const TILE_SIZE = 256;
 const FALLBACK_BG = "#0d2138";
 export const MIN_ZOOM = 5;
-export const MAX_ZOOM = 9;
+// 📐 詳細図のズーム上限（2026-12-03 に 9 → 11 へ引き上げ。判断記録参照）
+export const MAX_ZOOM = 11;
 
 const JAPAN_EXTENT = { latMin: 24.0, latMax: 46.0, lonMin: 124.0, lonMax: 146.5 };
 const OVERVIEW_ZOOM = 4;
@@ -825,6 +827,8 @@ export interface ReportPanelItem {
   color?: string;
   // 📐 折り返しの最大行数（epicenter のみ。既定 2）
   maxLines?: number;
+  // 📐 注記の折り返しの最大行数（epicenter / value。既定 3）
+  noteMaxLines?: number;
   // 📏 水位ゲージの指定（gauge のみ）
   gauge?: PanelGaugeSpec;
   // 🪜 レベルラダーの指定（ladder のみ）
@@ -1150,11 +1154,14 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
         ctx.font = `bold 23px ${FONT}`;
         const lines = wrapText(ctx, item.values[0] ?? "", maxW, item.maxLines ?? 2);
         lines.forEach((line, li) => ctx.fillText(line, x, y + 16 + 30 + li * 29));
-        if (item.note) {
-          ctx.fillStyle = PANEL_SUB_COLOR;
-          ctx.font = `14px ${FONT}`;
-          ctx.fillText(item.note, x, y + 16 + 30 + lines.length * 29 + 6);
-        }
+        // 📝 注記も値と同じくパネル幅で折り返す（従来は1行で
+        // 描いており、長い注記が右端で切れていた）
+        const noteLines = panelNoteLines(item, ctx);
+        ctx.fillStyle = PANEL_SUB_COLOR;
+        ctx.font = `${NOTE_FONT_SIZE}px ${FONT}`;
+        noteLines.forEach((line, li) =>
+          ctx.fillText(line, x, y + 16 + 30 + lines.length * 29 + 6 + li * NOTE_LINE_H),
+        );
         break;
       }
       case "value": {
@@ -1164,11 +1171,11 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
         const size = fitValueFontSize(ctx, item.values[0] ?? "", maxW);
         ctx.font = `bold ${size}px ${FONT}`;
         ctx.fillText(item.values[0] ?? "", x, y + 16 + 34);
-        if (item.note) {
-          ctx.fillStyle = PANEL_SUB_COLOR;
-          ctx.font = `14px ${FONT}`;
-          ctx.fillText(item.note, x, y + 16 + 34 + 22);
-        }
+        // 📝 注記（市区町村の列挙など）もパネル幅で折り返す
+        const noteLines = panelNoteLines(item, ctx);
+        ctx.fillStyle = PANEL_SUB_COLOR;
+        ctx.font = `${NOTE_FONT_SIZE}px ${FONT}`;
+        noteLines.forEach((line, li) => ctx.fillText(line, x, y + 16 + 34 + 22 + li * NOTE_LINE_H));
         break;
       }
       case "gauge": {
@@ -1181,6 +1188,33 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
       }
     }
   });
+}
+
+// 📝 パネル注記の寸法（14px で描き、行間 18px で折り返す）
+// 📐 行間は、注記が複数行になっても従来は収まっていた項目構成
+// （火山のラダー＋対象市町村など）が概観図ガードを超えて項目
+// ごと落ちないよう、14px のキャプションとして読める範囲で
+// 詰めた値にする
+export const NOTE_FONT_SIZE = 14;
+// 📏 パネル注記の行間
+export const NOTE_LINE_H = 18;
+// 📐 パネル注記の折り返し最大行数（既定。項目側で上書き可）
+export const NOTE_MAX_LINES = 3;
+
+/**
+ * 📝 項目の注記をパネル幅で折り返した行列を返す（注記が無ければ
+ * 空配列）。描画（drawPanel）と配置モデル（panelItemContentBottom）
+ * の双方が同じ条件で数えるための共通関数。コンテキストのフォントは
+ * 注記サイズへ切り替える。
+ * 📌 従来、注記は drawPanel が1行で描いており、長い注記（停電の
+ * 市区町村列挙、地震の「N地点は位置を特定できず」等）がパネル右端で
+ * 無言に切れていた。値側と同じく折り返し、上限を超える残りは
+ * wrapText の「…」で省略を明示する。
+ */
+export function panelNoteLines(item: ReportPanelItem, ctx: SKRSContext2D): string[] {
+  if (!item.note) return [];
+  ctx.font = `${NOTE_FONT_SIZE}px ${FONT}`;
+  return wrapText(ctx, item.note, PANEL_W - 40, item.noteMaxLines ?? NOTE_MAX_LINES);
 }
 
 // 📝 文字列を最大幅で折り返す（最大 maxLines 行）
@@ -1280,14 +1314,20 @@ export function panelItemContentBottom(item: ReportPanelItem, ctx: SKRSContext2D
     }
     case "epicenter": {
       // 📌 値のベースライン +46（行間 29）。注記がある場合は
-      // 注記のベースライン +52+29×行数 が下端になる
+      // 注記の最終行のベースライン（+52+29×値行数+20×(注記行数-1)）
+      // が下端になる
       const lines = epicenterLineCount(item, ctx);
-      return item.note ? 53 + 29 * lines : 49 + 29 * (lines - 1);
+      const noteLines = panelNoteLines(item, ctx).length;
+      return noteLines > 0
+        ? 53 + 29 * lines + NOTE_LINE_H * (noteLines - 1)
+        : 49 + 29 * (lines - 1);
     }
-    case "value":
-      // 📌 値のベースライン +50。注記がある場合は注記の
-      // ベースライン +72 が下端になる
-      return item.note ? 73 : 53;
+    case "value": {
+      // 📌 値のベースライン +50。注記がある場合は注記の最終行の
+      // ベースライン（+72+20×(注記行数-1)）が下端になる
+      const noteLines = panelNoteLines(item, ctx).length;
+      return noteLines > 0 ? 73 + NOTE_LINE_H * (noteLines - 1) : 53;
+    }
     case "gauge":
       // 📌 ゲージ本体の下端（見出しの下 +28 から本体の高さ）
       return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H);
@@ -1314,8 +1354,11 @@ export function panelItemHeight(item: ReportPanelItem, ctx: SKRSContext2D = meas
     case "epicenter":
       // 📌 中身の下端 + 10（折り返し行数と注記の有無で伸縮）
       return panelItemContentBottom(item, ctx) + 10;
-    case "value":
-      return item.note ? 82 : 60;
+    case "value": {
+      // 📌 中身の下端 + 9（注記の折り返し行数で伸縮）
+      const noteLines = panelNoteLines(item, ctx).length;
+      return noteLines > 0 ? 82 + NOTE_LINE_H * (noteLines - 1) : 60;
+    }
     case "gauge":
       // 📌 中身の下端 + 8
       return GAUGE_BODY_TOP + (item.gauge ? gaugeBodyH(item.gauge) : GAUGE_BODY_H) + 8;
@@ -1406,6 +1449,9 @@ export interface DrawRegionOptions {
   underlay?: (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
   // 🗺️ 細分区域の塗り（任意。下地の上、マーカーの下に描く）
   regionFill?: RegionFillSpec | null;
+  // 🏙️ 市区町村境界の下敷き（任意。市区町村ポリゴンを塗る地図
+  // が、塗りの対象以外の市区町村の境界も薄く引くために渡す）
+  municipalityBoundaries?: MunicipalityPolygonsMaster["municipalities"] | null;
 }
 
 // 📝 区域ポリゴンの出典クレジット（EEW 細分区域ポリゴンの
@@ -1498,14 +1544,76 @@ export function polygonBlockRect(
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+// 🏙️ 市区町村境界の下敷きの線（下地の単位境界線と同じ色系で、
+// 塗りの下に敷いても主張しない控えめな値にする）
+export const MUNICIPALITY_BOUNDARY_STROKE = "rgba(133,122,110,0.5)";
+export const MUNICIPALITY_BOUNDARY_WIDTH = 1;
+
+/**
+ * 🏙️ 表示範囲内の全市区町村の境界線を、塗りの下に薄く引く。
+ * 市区町村ポリゴンを塗る地図（停電・避難・土砂）では、従来は
+ * 対象の市区町村の塗りしか無く、それ以外の陸地は境界が無く一枚
+ * に見えた。データは塗りと同じ市区町村ポリゴンマスター
+ * （N03-2024）をそのまま使い、外接矩形が表示範囲と重なる市区
+ * 町村だけを描く（呼び出し側で地域矩形にクリップされる）。
+ * 📌 二重描きの回避: 下地（street-map）は表示幅が
+ * ACCURATE_UNIT_STROKE_MAX_SPAN（4度）以下のときに高精度の単位
+ * 境界線を既に引いているため、その範囲では引かない。単位境界線
+ * が無くなる広い範囲（都道府県規模など）だけを本関数が担う。
+ * 戻り値は実際に描いた市区町村数（クレジット追記と検証用）。
+ */
+export function drawMunicipalityBoundaryUnderlay(
+  ctx: SKRSContext2D,
+  view: MapView,
+  ox: number,
+  oy: number,
+  w: number,
+  h: number,
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null,
+): number {
+  if (!polygons) return 0;
+  const minLon = worldXToLon(view.left, view.zoom);
+  const maxLon = worldXToLon(view.left + w, view.zoom);
+  // 📐 狭い範囲では下地が単位境界線を引いている（二重描き回避）
+  if (maxLon - minLon <= ACCURATE_UNIT_STROKE_MAX_SPAN) return 0;
+  const maxLat = worldYToLat(view.top, view.zoom);
+  const minLat = worldYToLat(view.top + h, view.zoom);
+  ctx.save();
+  ctx.strokeStyle = MUNICIPALITY_BOUNDARY_STROKE;
+  ctx.lineWidth = MUNICIPALITY_BOUNDARY_WIDTH;
+  ctx.beginPath();
+  let drawn = 0;
+  for (const entry of Object.values(polygons)) {
+    if (!entry || !Array.isArray(entry.polygons) || entry.polygons.length === 0) continue;
+    const bbox = regionPolygonsBbox(entry.polygons);
+    if (!bbox) continue;
+    if (bbox.lonMax < minLon || bbox.lonMin > maxLon || bbox.latMax < minLat || bbox.latMin > maxLat) continue;
+    drawn++;
+    for (const polygon of entry.polygons) {
+      for (const ring of polygon) {
+        ring.forEach(([lon, lat], i) => {
+          const p = projectInView(view, lat, lon);
+          if (i === 0) ctx.moveTo(ox + p.x, oy + p.y);
+          else ctx.lineTo(ox + p.x, oy + p.y);
+        });
+        ctx.closePath();
+      }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+  return drawn;
+}
+
 // 📌 戻り値: filled=この地域で実際に描いた区域塗りの件数
 // （クレジットへの区域出典の追記要否に使う）、sources=この地域の
-// 下地で実際に描いた境界データの出典名（クレジット用）
+// 下地で実際に描いた境界データの出典名（クレジット用）、
+// boundaries=市区町村境界の下敷きを描いた市区町村数
 async function drawRegion(
   ctx: SKRSContext2D,
   region: MapRegion,
   opts: DrawRegionOptions,
-): Promise<{ filled: number; sources: string[] }> {
+): Promise<{ filled: number; sources: string[]; boundaries: number }> {
   ctx.save();
   ctx.beginPath();
   ctx.rect(region.x, region.y, region.w, region.h);
@@ -1517,6 +1625,18 @@ async function drawRegion(
       return { x: region.x + p.x, y: region.y + p.y };
     });
   }
+  // 🏙️ 市区町村境界の下敷きは塗りより下に敷く
+  const boundaryCount = opts.municipalityBoundaries
+    ? drawMunicipalityBoundaryUnderlay(
+        ctx,
+        region.view,
+        region.x,
+        region.y,
+        region.w,
+        region.h,
+        opts.municipalityBoundaries,
+      )
+    : 0;
   // 🗺️ 区域の塗りは下地の上、マーカーより下に描く
   let filledCount = 0;
   if (opts.regionFill && opts.regionFill.scaleByName.size > 0) {
@@ -1632,7 +1752,7 @@ async function drawRegion(
     ctx.fillStyle = "#ffffff";
     ctx.fillText(region.label, region.x + 6, region.y + 16);
   }
-  return { filled: filledCount, sources: baseSources };
+  return { filled: filledCount, sources: baseSources, boundaries: boundaryCount };
 }
 
 // 📍 震源の × 印を描く（白の下地＋赤の本線）。s は半辺の長さ、
@@ -2062,6 +2182,10 @@ export interface AssembleReportMapOptions {
   // 🗺️ 細分区域の塗り（任意。実際に塗れた場合だけクレジットへ
   // 区域データの出典を追記する）
   regionFill?: RegionFillSpec | null;
+  // 🏙️ 市区町村境界の下敷き（任意。市区町村ポリゴンを塗る地図
+  // が渡す。実際に描けた場合だけクレジットへ市区町村ポリゴンの
+  // 出典を追記する）
+  municipalityBoundaries?: MunicipalityPolygonsMaster["municipalities"] | null;
   // 🕐 現在時刻（任意。テスト用）
   now?: Date;
 }
@@ -2086,6 +2210,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
 
   const underlay = opts.underlayFor?.();
   let filledRegions = 0;
+  let boundaryRegions = 0;
   // 🗾 クレジットの地図帰属は、全地域（メイン図＋差し込み図）の
   // 下地で実際に描いた境界データの出典の和集合で決める
   const baseSources: string[] = [];
@@ -2094,16 +2219,22 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
       labelMode: opts.labelMode,
       underlay,
       regionFill: opts.regionFill ?? null,
+      municipalityBoundaries: opts.municipalityBoundaries ?? null,
     });
     filledRegions += drawn.filled;
+    boundaryRegions += drawn.boundaries;
     for (const s of drawn.sources) if (!baseSources.includes(s)) baseSources.push(s);
   }
   // 📝 区域を実際に塗った場合だけ、クレジットへ区域データの出典
-  // （表示義務）を追記する。出典は塗りの指定が持つ表記に従う
+  // （表示義務）を追記する。出典は塗りの指定が持つ表記に従う。
+  // 市区町村の塗りが無く境界の下敷きだけを描いた場合も、同じ
+  // マスターの出典を追記する（塗りの追記と重複させない）
   const creditWithRegions =
     filledRegions > 0
       ? `${opts.credit}${opts.regionFill?.creditSuffix ?? EEW_REGION_CREDIT_SUFFIX}`
-      : opts.credit;
+      : boundaryRegions > 0
+        ? `${opts.credit}${MUNICIPALITY_POLYGON_CREDIT_SUFFIX}`
+        : opts.credit;
   const credit = mapCreditForSources(creditWithRegions, baseSources);
 
   // 📝 タイトルと発行時刻（地図左上）。白文字＋薄い影だけでは明るい
