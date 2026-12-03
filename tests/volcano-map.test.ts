@@ -17,6 +17,7 @@ import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
 import {
   buildVolcanoMapPng,
   resolveVolcanoCoord,
+  volcanoLadderSpec,
   volcanoPanelItems,
   volcanoPointFrameAnchors,
   volcanoUnresolvedAreaCount,
@@ -81,14 +82,40 @@ test("resolveVolcanoCoord: 未知の火山・マスターなしは null", () => 
   assert.equal(resolveVolcanoCoord(volcanoEvent(), []), null);
 });
 
-test("volcanoPanelItems: レベルがある場合は数字がヒーロー、名称が続く", () => {
+test("volcanoPanelItems: レベルがある場合は数字がヒーロー、段階ラダーが続く", () => {
   const items = volcanoPanelItems(volcanoEvent());
   assert.equal(items[0].kind, "big");
   assert.equal(items[0].values[0], "2");
-  assert.equal(items[1].label, "レベル名称");
-  assert.equal(items[1].values[0], "火口周辺規制");
+  // 🪜 名称はラダーの現在の段に出るため「レベル名称」項目は置かない
+  assert.equal(items[1].kind, "ladder");
+  assert.equal(items[1].ladder?.currentIndex, 1);
+  assert.equal(items[1].ladder?.steps[1].label, "レベル2 火口周辺規制");
+  assert.equal(items.find((i) => i.label === "レベル名称"), undefined);
   const areas = items.find((i) => i.label === "対象市町村");
   assert.equal(areas?.values[0], "3市町村");
+});
+
+test("volcanoLadderSpec: 境界レベル（1と5）と名称の正", () => {
+  const l1 = volcanoLadderSpec(volcanoEvent({ level: 1, levelName: null }));
+  assert.equal(l1?.currentIndex, 0);
+  assert.equal(l1?.steps.length, 5);
+  assert.equal(l1?.steps[0].label, "レベル1 活火山であることに留意");
+  const l5 = volcanoLadderSpec(volcanoEvent({ level: 5, levelName: "避難" }));
+  assert.equal(l5?.currentIndex, 4);
+  assert.equal(l5?.steps[4].label, "レベル5 避難");
+  // 📌 電文の levelName があれば現在の段はそれを正とする
+  const named = volcanoLadderSpec(volcanoEvent({ level: 3, levelName: "入山規制（火口周辺）" }));
+  assert.equal(named?.steps[2].label, "レベル3 入山規制（火口周辺）");
+  // 📌 範囲外・レベルなしは null（従来表示へ倒す）
+  assert.equal(volcanoLadderSpec(volcanoEvent({ level: 6, levelName: null })), null);
+  assert.equal(volcanoLadderSpec(volcanoEvent({ level: null, levelName: null })), null);
+});
+
+test("volcanoPanelItems: レベルが無い種別（噴火速報）はラダーなし", () => {
+  const items = volcanoPanelItems(
+    volcanoEvent({ category: "噴火速報", level: null, levelName: null }),
+  );
+  assert.equal(items.find((i) => i.kind === "ladder"), undefined);
 });
 
 test("volcanoPanelItems: 未解決の対象市町村があると注記に件数が出る（監査 C6）", () => {
@@ -111,6 +138,10 @@ test("buildVolcanoMapPng: 実イベント相当で 1280×720 の PNG を返す",
   const png = await buildVolcanoMapPng(volcanoEvent(), VOLCANOES);
   assert.ok(png);
   assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+  // 🪜 レベル5（ラダーの最上段が現在）でも PNG になる
+  const l5 = await buildVolcanoMapPng(volcanoEvent({ level: 5, levelName: "避難" }), VOLCANOES);
+  assert.ok(l5);
+  assert.deepEqual(pngSize(l5), { w: 1280, h: 720 });
 });
 
 test("buildVolcanoMapPng: 座標を解決できなければ null", async () => {

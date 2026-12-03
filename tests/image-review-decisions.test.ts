@@ -391,12 +391,12 @@ test("headline items are absent from all map panels", () => {
   } as unknown as VolcanoEvent;
   assert.deepEqual(
     volcanoPanelItems(volcano).map((i) => i.label),
-    ["噴火警戒レベル", "レベル名称", "火山名", "発表日時", "対象市町村"],
+    ["噴火警戒レベル", "警戒レベルの段階", "火山名", "発表日時", "対象市町村"],
   );
 
   assert.deepEqual(
     evacuationPanelItems(evacuationEvent()).map((i) => i.label),
-    ["警戒レベル", "対象市区町村", "発表", "対象世帯数・人数"],
+    ["警戒レベル", "警戒レベルの段階", "対象市区町村", "発表", "対象世帯数・人数"],
   );
 });
 
