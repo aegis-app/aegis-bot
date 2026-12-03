@@ -34,6 +34,7 @@ import {
   recordRainHeroLabel,
   recordRainPanelItems,
 } from "../src/maps/record-rain-map.js";
+import { rainfallGaugeSpec } from "../src/maps/rainfall-gauge.js";
 import { buildTornadoMapPng, tornadoPanelItems } from "../src/maps/tornado-map.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 import type {
@@ -168,6 +169,50 @@ test("recordRainPanelItems: 未解決の対象地域があると注記が付く�
   assert.equal(areas?.note, "対象地域2件は区域を特定できず表示していません");
   const clean = recordRainPanelItems(recordRainEvent(), 0).find((i) => i.label === "対象地域");
   assert.equal(clean?.note, undefined);
+});
+
+test("rainfallGaugeSpec: 絶対スケールと目安線（50/80/100mm）", () => {
+  const spec = rainfallGaugeSpec(100);
+  assert.ok(spec);
+  assert.equal(spec.min, 0);
+  assert.equal(spec.max, 120);
+  assert.deepEqual(
+    spec.boundaries.map((b) => [b.value, b.label]),
+    [
+      [50, "50mm"],
+      [80, "80mm"],
+      [100, "100mm"],
+    ],
+  );
+  assert.equal(spec.currentLabel, "現在 100mm");
+  // 📌 100mm 超は現在値がスケール内に入るよう上限を広げる
+  const big = rainfallGaugeSpec(150);
+  assert.equal(big?.max, 180);
+  assert.ok(big && big.current < big.max);
+  // 📌 数値でなければ null（従来表示へ倒す）
+  assert.equal(rainfallGaugeSpec(null), null);
+  assert.equal(rainfallGaugeSpec(undefined), null);
+});
+
+test("recordRainPanelItems: 雨量が数値ならゲージ、無ければ従来表示", () => {
+  const items = recordRainPanelItems(recordRainEvent());
+  const gauge = items.find((i) => i.label === "雨量");
+  assert.ok(gauge);
+  assert.equal(gauge.kind, "gauge");
+  assert.equal(gauge.gauge?.current, 100);
+  // 📌 ヒーローの原文表記は従来どおり
+  assert.equal(items[0].values[0], "約１００ミリ");
+  const noValue = recordRainPanelItems(recordRainEvent({ rainfallMm: null, rainfallLabel: "約１００ミリ" }));
+  assert.equal(noValue.find((i) => i.label === "雨量"), undefined);
+});
+
+test("buildRecordRainMapPng: 雨量なし（原文のみ）でも PNG になる", async () => {
+  const png = await buildRecordRainMapPng(
+    recordRainEvent({ rainfallMm: null }),
+    REGIONS,
+  );
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
 });
 
 // ------------------------------------------
