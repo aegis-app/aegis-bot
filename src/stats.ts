@@ -83,56 +83,45 @@ export function aggregateQuakes(events: QuakeEvent[]): QuakeStats {
 // 混ぜない（2026-12-02 の本番サマリーで、国外分が「震度不明」
 // として数えられ、台湾の地震が「最大震度の地震」に選ばれた）。
 // - domestic: 国内電文（foreign=false）。震度は気象庁震度階級
-// - taiwan: 台湾 CWA 経路の国外地震。maxScale は CWA の震度階級
-// - foreign: それ以外の国外地震（USGS / EMSC / BMKG / Wolfx）。
-//   震度階級は持たず、マグニチュードのみで集計する
-export type QuakeOrigin = "domestic" | "taiwan" | "foreign";
+// - foreign: 国外地震（USGS / EMSC / BMKG / Wolfx / 台湾 CWA）。
+//   国内の震度集計には混ぜず、マグニチュードのみで集計する
+// 📌 台湾分は当初「台湾の地震」の節に分けて出していたが、利用者
+// 判断（2026-12-03）で区分を廃止し、国外分へ統合した。国外分は
+// マグニチュード基準のため CWA の震度が表示へ混ざることはなく、
+// 見出しの国内集計にも foreign=true の時点で入らないので、
+// 2026-12-02 の不具合（震度不明の混入・台湾が最大震度に選出）
+// の再発にはならない。リアルタイムの台湾地震の通知・描画は対象外
+export type QuakeOrigin = "domestic" | "foreign";
 
-// 🌍 イベントの出自を返す。CWA が統合経路に含まれる国外地震は
-// CWA の震度を保持しているため taiwan として扱う（出典表記の
-// 経路判定と同じく、sources が空なら source へフォールバック）
+// 🌍 イベントの出自を返す
 export function quakeOrigin(e: QuakeEvent): QuakeOrigin {
-  if (!e.foreign) return "domestic";
-  const ids = e.sources && e.sources.length > 0 ? e.sources : [e.source];
-  return ids.includes("cwa") ? "taiwan" : "foreign";
+  return e.foreign ? "foreign" : "domestic";
 }
 
 export interface QuakeDaySummary {
   // 🗾 国内分（気象庁震度階級）の集計
   domestic: QuakeStats;
-  // 🌍 国外分（台湾を除く）の件数
+  // 🌍 国外分（台湾を含む）の件数
   foreignCount: number;
-  // 🌍 国外分（台湾を除く）の M5.0 以上の件数
+  // 🌍 国外分（台湾を含む）の M5.0 以上の件数
   foreignBigMagnitudeCount: number;
-  // 🌍 国外分（台湾を除く）で最大のマグニチュードの地震。無ければ null
+  // 🌍 国外分（台湾を含む）で最大のマグニチュードの地震。無ければ null
   foreignLargest: QuakeEvent | null;
-  // 🇹🇼 台湾分の件数
-  taiwanCount: number;
-  // 🇹🇼 台湾分で最大の CWA 震度の地震。無ければ null
-  taiwanLargest: QuakeEvent | null;
   // 🔢 全件数
   total: number;
 }
 
 // 🔢 日刊サマリー用に、出自ごとに分けて集計する。見出しの件数
-// （件数・震度別・最大震度）は国内分だけで数え、国外分は
-// マグニチュード基準の別枠、台湾分は CWA 震度の別枠で返す
+// （件数・震度別・最大震度）は国内分だけで数え、国外分（台湾を
+// 含む）はマグニチュード基準の別枠で返す
 export function aggregateQuakesByOrigin(events: QuakeEvent[]): QuakeDaySummary {
   const domesticEvents: QuakeEvent[] = [];
-  const taiwanEvents: QuakeEvent[] = [];
   let foreignCount = 0;
   let foreignBigMagnitudeCount = 0;
   let foreignLargest: QuakeEvent | null = null;
   for (const e of events) {
-    const origin = quakeOrigin(e);
-    if (origin === "domestic") {
+    if (quakeOrigin(e) === "domestic") {
       domesticEvents.push(e);
-      continue;
-    }
-    // 🇹🇼 台湾分は国外分へ二重に数えない（節ごとに重ならない
-    // 分割にする。台湾分は下の taiwanCount / taiwanLargest で扱う）
-    if (origin === "taiwan") {
-      taiwanEvents.push(e);
       continue;
     }
     foreignCount++;
@@ -145,17 +134,11 @@ export function aggregateQuakesByOrigin(events: QuakeEvent[]): QuakeDaySummary {
       foreignLargest = e;
     }
   }
-  let taiwanLargest: QuakeEvent | null = null;
-  for (const e of taiwanEvents) {
-    if (taiwanLargest === null || e.maxScale > taiwanLargest.maxScale) taiwanLargest = e;
-  }
   return {
     domestic: aggregateQuakes(domesticEvents),
     foreignCount,
     foreignBigMagnitudeCount,
     foreignLargest,
-    taiwanCount: taiwanEvents.length,
-    taiwanLargest,
     total: events.length,
   };
 }

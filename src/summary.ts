@@ -77,8 +77,8 @@ export function buildDailySummaryEmbed(events: QuakeEvent[], yesterday: string):
       value: "昨日、国内の地震情報はありませんでした。",
     });
   }
-  // 🌍 国外分: 震度階級が国内と異なるため独立した節で出し、
-  // 集計はマグニチュード基準にする
+  // 🌍 国外分（台湾を含む）: 震度階級が国内と異なるため独立した
+  // 節で出し、集計はマグニチュード基準にする
   if (summary.foreignCount > 0) {
     const lines = [`全${summary.foreignCount}件（M5.0以上 ${summary.foreignBigMagnitudeCount}件）`];
     if (summary.foreignLargest) {
@@ -86,19 +86,6 @@ export function buildDailySummaryEmbed(events: QuakeEvent[], yesterday: string):
       lines.push(`最大の地震: ${e.hypocenter}（${magnitudeLabel(e.magnitude)} / ${e.time}）`);
     }
     embed.addFields({ name: "国外の地震", value: lines.join("\n") });
-  }
-  // 🇹🇼 台湾分: 震度は中央気象署（CWA）の階級であり、気象庁の
-  // 震度階級とは物差しが違うため、その旨が分かる形で別枠で出す
-  if (summary.taiwanLargest) {
-    const e = summary.taiwanLargest;
-    const lines: string[] = [];
-    if (summary.taiwanCount > 1) lines.push(`全${summary.taiwanCount}件`);
-    const scalePart = e.maxScale >= 0 ? `台湾の震度 ${scaleLabel(e.maxScale)} / ` : "";
-    const prefix = summary.taiwanCount > 1 ? "最大: " : "";
-    lines.push(
-      `${prefix}${e.hypocenter}（${scalePart}${magnitudeLabel(e.magnitude)} / ${e.time}）`,
-    );
-    embed.addFields({ name: "台湾の地震", value: lines.join("\n") });
   }
   return embed;
 }
