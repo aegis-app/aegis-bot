@@ -10,6 +10,11 @@
 //   遅延取得する
 // ⚠️ 生成に失敗しても通知自体は止めない（null を返し、
 // 呼び出し側は地図なしで通知する）。
+// 🧵 描画は MapService 内のキューで直列化する: SSE の実通知は
+// 1件ずつ処理されるが、/test コマンドは同じ MapService を直接
+// 叩くため、実通知と並行に走りうる。Canvas 描画が重なると
+// 中間バッファでメモリが跳ねる（2026-12-03 の再起動ループの
+// 一因）ため、呼び出し経路によらず描画は常に1件ずつにする。
 import { buildStationCoordIndex, type MasterCache, type MasterData } from "../master.js";
 import type { OutgoingAttachment, MapProvider } from "../notify.js";
 import type {
@@ -66,6 +71,9 @@ export class MapService implements MapProvider {
   private readonly log: LogFn;
   private coordIndex: StationCoordIndex | null = null;
   private prefIndex: PrefStationIndex | null = null;
+  // 🧵 描画の直列化キューの末尾。新しい描画はこの Promise の
+  // 後ろへつなぎ、前の描画が終わるまで開始しない
+  private renderTail: Promise<unknown> = Promise.resolve();
 
   constructor(masterCache: MasterCache, getStartupMaster: () => MasterData, log: LogFn = () => {}) {
     this.masterCache = masterCache;
@@ -143,7 +151,21 @@ export class MapService implements MapProvider {
     return Object.keys(valid).length > 0 ? valid : null;
   }
 
+  // 🗺️ 地図を生成する。実際の描画は直列化キューを通して
+  // 1件ずつ実行する（呼び出し経路によらず描画は重ならない）
   async generate(event: NotifiableEvent): Promise<OutgoingAttachment | null> {
+    const run = this.renderTail.then(() => this.generateNow(event));
+    // 📌 末尾は常に解決へ倒し、1件の失敗でキュー全体を止めない
+    // （generateNow は例外を握って null を返す作法だが、念のため）
+    this.renderTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  // 🗺️ 実際の描画（直列化キューの内側でのみ呼ばれる）
+  private async generateNow(event: NotifiableEvent): Promise<OutgoingAttachment | null> {
     try {
       if (event.kind === "quake") {
         const sets = await this.stationSets();
