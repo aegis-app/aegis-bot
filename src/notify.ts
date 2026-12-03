@@ -10,9 +10,12 @@ import { describeError } from "./log.js";
 import { formatPostLog } from "./post-log.js";
 import {
   EventStateTracker,
+  foreignQuakePolicyFromEnv,
+  foreignQuakeShouldNotify,
   infoPolicyFromEnv,
   riverDamPolicyFromEnv,
   telecomOutageShouldNotify,
+  type ForeignQuakePolicy,
   type InfoPolicy,
   type RiverDamPolicy,
   type TrackDecision,
@@ -209,6 +212,8 @@ export class Notifier {
   private readonly policy: RiverDamPolicy;
   // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー（state.ts。同上）
   private readonly infoPolicy: InfoPolicy;
+  // 🌍 国外地震の投稿ゲートのポリシー（state.ts。同上）
+  private readonly foreignPolicy: ForeignQuakePolicy;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -221,9 +226,12 @@ export class Notifier {
     policy: RiverDamPolicy = riverDamPolicyFromEnv(),
     // 🌦️ 洪水予報・気象情報のポリシー（既定は環境変数から解決する）
     infoPolicy: InfoPolicy = infoPolicyFromEnv(),
+    // 🌍 国外地震の投稿ゲートのポリシー（既定は環境変数から解決する）
+    foreignPolicy: ForeignQuakePolicy = foreignQuakePolicyFromEnv(),
   ) {
     this.policy = policy;
     this.infoPolicy = infoPolicy;
+    this.foreignPolicy = foreignPolicy;
     this.state = new EventStateTracker(now, policy, infoPolicy);
     this.log = log ?? (() => {});
     this.now = now;
@@ -234,8 +242,22 @@ export class Notifier {
   // 常に通知対象（重複排除は別途かかる）
   private track(event: NotifiableEvent, replay: boolean): TrackDecision {
     switch (event.kind) {
-      case "quake":
-        return this.state.applyQuake(event, replay);
+      case "quake": {
+        const decision = this.state.applyQuake(event, replay);
+        // 🌍 国外地震の投稿ゲート（日本語プロファイルのみ。英語
+        // プロファイルは別の調停役で対象外）。抑制してもトラッカー
+        // の基準記録（最大震度）は残るため、後続の更新が条件を
+        // 満たせばその時点で投稿される。シリーズ追跡は配信側
+        // （deliverQuake）で行うため、抑制されたイベントは
+        // シリーズも始めない
+        if (
+          decision.type === "notify" &&
+          !foreignQuakeShouldNotify(event, this.foreignPolicy)
+        ) {
+          return { type: "skip" };
+        }
+        return decision;
+      }
       case "warning":
         return this.state.applyWarning(event, replay);
       case "sediment":
