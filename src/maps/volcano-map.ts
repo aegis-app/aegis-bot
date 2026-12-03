@@ -137,8 +137,31 @@ export function volcanoViewCoords(
   return volcanoPointFrameAnchors(coord);
 }
 
+/**
+ * 🗾 対象市町村のうち市区町村マスターで引けなかった件数を返す
+ * （純粋関数）。分け方・引き方は volcanoViewCoords と同じで、
+ * 引けた市町村だけが画角と詳細図化の対象になる。マスターが
+ * 無い場合は判定できないため 0（注記を出さない）。
+ */
+export function volcanoUnresolvedAreaCount(
+  e: Pick<VolcanoEvent, "areas">,
+  municipalities: MunicipalitiesMaster["municipalities"] | null,
+): number {
+  if (!municipalities) return 0;
+  let count = 0;
+  for (const area of e.areas ?? []) {
+    if (typeof area !== "string" || area === "") continue;
+    const split = splitPrefixedAreaName(area);
+    if (!split || !resolveMunicipality(municipalities, split)) count++;
+  }
+  return count;
+}
+
 // 📋 火山レポートのパネル項目
-export function volcanoPanelItems(e: VolcanoEvent): ReportPanelItem[] {
+// 📌 unresolvedAreaCount は地図に描かれなかった対象市町村の
+// 件数。件数表示（N市町村）は全件基準のため、描かれていない
+// 分があることを注記に残す（監査 C6）
+export function volcanoPanelItems(e: VolcanoEvent, unresolvedAreaCount = 0): ReportPanelItem[] {
   const color = colorHex(volcanoColor(e));
   const items: ReportPanelItem[] = [];
   if (e.level !== null && e.level !== undefined) {
@@ -234,12 +257,16 @@ export function volcanoPanelItems(e: VolcanoEvent): ReportPanelItem[] {
     const strip = prefs.size === 1 ? [...prefs][0] : "";
     const short = areas.slice(0, 2).map((a) => (strip && a.startsWith(strip) ? a.slice(strip.length) : a));
     const rest = areas.length - short.length;
+    const baseNote = short.join("、") + (rest > 0 ? ` ほか${rest}件` : "");
     items.push({
       label: "対象市町村",
       sub: "Areas",
       values: [`${areas.length}市町村`],
       kind: "value",
-      note: short.join("、") + (rest > 0 ? ` ほか${rest}件` : ""),
+      note:
+        unresolvedAreaCount > 0
+          ? `${baseNote}（${unresolvedAreaCount}件は位置を特定できず表示していません）`
+          : baseNote,
     });
   }
   // 📌 見出し（headline）はパネルに載せない。文章は Embed
@@ -264,7 +291,7 @@ export async function buildVolcanoMapPng(
 ): Promise<Buffer | null> {
   const coord = resolveVolcanoCoord(e, volcanoes);
   if (!coord) return null;
-  const items = volcanoPanelItems(e);
+  const items = volcanoPanelItems(e, volcanoUnresolvedAreaCount(e, municipalities));
   // 🌫️ 噴煙ウェッジはラベル回避の対象にもする（ラベルが
   // ウェッジの上に乗ると流向が読めなくなるため）
   const bearing = plumeDirectionBearing(e.plume?.direction);
@@ -291,7 +318,7 @@ export async function buildVolcanoMapPng(
     legend: volcanoDiagramLegend(e),
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 火山: 気象庁｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁｜A.A.S 編集電文",
     labelMode: "plan",
     now: opts.now,
   });

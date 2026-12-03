@@ -44,7 +44,16 @@ export function eewMarkerLabel(scale: number, scaleToValue: number | null): stri
 }
 
 // 📋 EEW レポートのパネル項目
-export function eewPanelItems(e: EewEvent, areaCount: string | null): ReportPanelItem[] {
+// 📌 件数（areaCount）は対象地域データ側の数で、座標を解決でき
+// なかった地域は地図に描かれない。未表示件数は注記に残し、件数
+// と地図の見た目が食い違うことを読めるようにする（監査 D3）。
+// 震源地域のフォールバック点は件数に含まれないため、その旨も
+// 注記する（fallbackName = フォールバック点の地域名）
+export function eewPanelItems(
+  e: EewEvent,
+  areaCount: string | null,
+  opts: { unresolvedCount?: number; fallbackName?: string | null } = {},
+): ReportPanelItem[] {
   const hypoNotes: string[] = [];
   if (e.depthKm !== null && e.depthKm !== undefined) {
     hypoNotes.push(`深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}`);
@@ -72,13 +81,35 @@ export function eewPanelItems(e: EewEvent, areaCount: string | null): ReportPane
       note: hypoNotes.length > 0 ? hypoNotes.join(" / ") : undefined,
     },
   ];
+  const serialNote =
+    e.serial !== null && e.serial !== undefined ? `第${e.serial}報` : null;
   if (areaCount !== null) {
+    const noteParts: string[] = [];
+    if (serialNote) noteParts.push(serialNote);
+    if ((opts.unresolvedCount ?? 0) > 0) {
+      noteParts.push(`${opts.unresolvedCount}件は位置を特定できず表示していません`);
+    }
+    if (opts.fallbackName) {
+      noteParts.push("震源地域を推定表示（件数に含みません）");
+    }
     items.push({
       label: "対象地域",
       sub: "Areas",
       values: [areaCount],
       kind: "value",
-      note: e.serial !== null && e.serial !== undefined ? `第${e.serial}報` : undefined,
+      note: noteParts.length > 0 ? noteParts.join(" / ") : undefined,
+    });
+  } else if (opts.fallbackName) {
+    // 📌 対象地域データが無く震源地域の推定表示だけがある場合
+    const noteParts: string[] = [];
+    if (serialNote) noteParts.push(serialNote);
+    noteParts.push("震源地域の推定表示");
+    items.push({
+      label: "対象地域",
+      sub: "Areas",
+      values: [opts.fallbackName],
+      kind: "value",
+      note: noteParts.join(" / "),
     });
   }
   return items;
@@ -213,8 +244,13 @@ export async function buildEewMapPng(
 ): Promise<Buffer | null> {
   if (e.cancel) return null;
   const hypo = eewHypo(e);
+  const resolvedEew = resolveEewAreaPoints(index, e);
   const areaPoints = eewMapPoints(index, e);
   if (areaPoints.length === 0 && !hypo) return null;
+  // 📌 地域点が1件も解決できず震源地域のフォールバック点だけが
+  // 描かれる場合、その点をパネル注記用に控える（監査 D3）
+  const fallbackPoint =
+    resolvedEew.points.length === 0 && areaPoints.length > 0 ? areaPoints[0] : null;
   const arrivalLabels = eewArrivalLabels(e, areaPoints);
   const points: MapPoint[] = areaPoints.map((p) => ({
     name: p.name,
@@ -237,7 +273,10 @@ export async function buildEewMapPng(
   if (arrivalLabels.size > 0) legendParts.push("到達 … 主要動の到達予想時刻");
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? eewRegionScales(e, areaPoints, regions) : null;
-  const items = eewPanelItems(e, eewAreaCount(e));
+  const items = eewPanelItems(e, eewAreaCount(e), {
+    unresolvedCount: resolvedEew.unresolved.length,
+    fallbackName: fallbackPoint?.name ?? null,
+  });
   return assembleReportMap({
     titleMain: e.isWarn ? "緊急地震速報（警報）" : "緊急地震速報（予報）",
     titleSub: "Earthquake Early Warning",

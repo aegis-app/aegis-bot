@@ -153,7 +153,10 @@ export function reportTsunamiText(tsunamiKind: string | null | undefined, foreig
 }
 
 // 📋 地震レポートのパネル項目
-export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
+// 📌 unresolved は座標を解決できなかった観測点数。1県の観測点が
+// 全て解決不能だとその県の最大震度マーカー自体が描かれないため、
+// 件数を震源地の注記に残す（無言で落とさない。監査 D2）
+export function quakePanelItems(e: QuakeEvent, unresolved = 0): ReportPanelItem[] {
   // 📌 国外で震度観測が無いイベント（maxScale は -1 の番兵値）は、
   // ヒーローを最大震度「不明」ではなくマグニチュードにする
   // （Issue #30）。規模の項目は重複するため出さない
@@ -180,6 +183,13 @@ export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
       kind: "value",
     });
   }
+  const hypoNoteParts: string[] = [];
+  if (e.depthKm !== null && e.depthKm !== undefined) {
+    hypoNoteParts.push(`深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}`);
+  }
+  if (unresolved > 0) {
+    hypoNoteParts.push(`${unresolved}地点は位置を特定できず表示していません`);
+  }
   items.push(
     {
       label: "発生時刻",
@@ -192,7 +202,7 @@ export function quakePanelItems(e: QuakeEvent): ReportPanelItem[] {
       sub: "Epicenter",
       values: [e.hypocenter || "不明"],
       kind: "epicenter",
-      note: e.depthKm !== null && e.depthKm !== undefined ? `深さ ${e.depthKm === 0 ? "ごく浅い" : `約${e.depthKm}km`}` : undefined,
+      note: hypoNoteParts.length > 0 ? hypoNoteParts.join(" / ") : undefined,
     },
   );
   if (e.foreign) {
@@ -284,11 +294,11 @@ export async function buildQuakeMapPng(
   opts: { now?: Date } = {},
   regions: RegionPolygons | null = null,
 ): Promise<Buffer | null> {
-  const { points, hypo } = quakeMapPoints(e, index);
+  const { points, hypo, unresolved } = quakeMapPoints(e, index);
   if (points.length === 0 && !hypo) return null;
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
-  const items = quakePanelItems(e);
+  const items = quakePanelItems(e, unresolved);
   const title = quakeMapTitle(points.length > 0);
   // 🌏 遠方の国外地震は、概観図をオリジナル地図（自前描画）に
   // 切り替える。震源が属する地域があれば地域詳細図、無ければ

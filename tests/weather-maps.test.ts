@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildFloodMapPng,
+  floodPanelItems,
   floodSeverityColor,
   mainLineCluster,
   resolveRiverLines,
@@ -27,8 +28,12 @@ import {
   wbgtMarkerLabel,
   type AmedasMaster,
 } from "../src/maps/heat-map.js";
-import { buildLinearRainMapPng } from "../src/maps/linear-rain-map.js";
-import { buildRecordRainMapPng, recordRainHeroLabel } from "../src/maps/record-rain-map.js";
+import { buildLinearRainMapPng, linearRainPanelItems } from "../src/maps/linear-rain-map.js";
+import {
+  buildRecordRainMapPng,
+  recordRainHeroLabel,
+  recordRainPanelItems,
+} from "../src/maps/record-rain-map.js";
 import { buildTornadoMapPng, tornadoPanelItems } from "../src/maps/tornado-map.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 import type {
@@ -105,6 +110,13 @@ test("tornadoPanelItems: 目撃情報がある場合だけ目撃の項目が付�
   assert.ok(!without.some((i) => i.label === "目撃情報"));
 });
 
+test("tornadoPanelItems: 未解決の対象地域があると注記が付く（監査 D4）", () => {
+  const areas = tornadoPanelItems(tornadoEvent(), 1).find((i) => i.label === "対象地域");
+  assert.equal(areas?.note, "対象地域1件は区域を特定できず表示していません");
+  const clean = tornadoPanelItems(tornadoEvent(), 0).find((i) => i.label === "対象地域");
+  assert.equal(clean?.note, undefined);
+});
+
 test("buildTornadoMapPng: 都道府県名の対象地域でも PNG を返し、解決不能なら null", async () => {
   const png = await buildTornadoMapPng(tornadoEvent(), REGIONS);
   assert.ok(png);
@@ -151,6 +163,13 @@ test("buildRecordRainMapPng: 細分区域名（能登）で PNG、対象地域�
   assert.equal(await buildRecordRainMapPng(recordRainEvent({ areas: [] }), REGIONS), null);
 });
 
+test("recordRainPanelItems: 未解決の対象地域があると注記が付く（監査 D4）", () => {
+  const areas = recordRainPanelItems(recordRainEvent(), 2).find((i) => i.label === "対象地域");
+  assert.equal(areas?.note, "対象地域2件は区域を特定できず表示していません");
+  const clean = recordRainPanelItems(recordRainEvent(), 0).find((i) => i.label === "対象地域");
+  assert.equal(clean?.note, undefined);
+});
+
 // ------------------------------------------
 // 🌧️ 線状降水帯
 // ------------------------------------------
@@ -175,6 +194,13 @@ test("buildLinearRainMapPng: 対象地域があれば PNG、空なら null（推
   assert.ok(png);
   assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
   assert.equal(await buildLinearRainMapPng(linearRainEvent({ areas: [] }), REGIONS), null);
+});
+
+test("linearRainPanelItems: 未解決の対象地域があると注記が付く（監査 D4）", () => {
+  const areas = linearRainPanelItems(linearRainEvent(), 1).find((i) => i.label === "対象地域");
+  assert.equal(areas?.note, "対象地域1件は区域を特定できず表示していません");
+  const clean = linearRainPanelItems(linearRainEvent(), 0).find((i) => i.label === "対象地域");
+  assert.equal(clean?.note, undefined);
 });
 
 // ------------------------------------------
@@ -231,6 +257,23 @@ test("heatPanelItems: 日最高 WBGT がヒーローになる", () => {
   const noWbgt = heatPanelItems(heatEvent({ maxWbgt: null, maxWbgtStation: null }));
   assert.equal(noWbgt[0].kind, "grade");
   assert.equal(noWbgt[0].values[0], "熱中症警戒アラート");
+});
+
+test("heatPanelItems: 未解決地点と未描画の最高地点が注記される（監査 C5）", () => {
+  const withUnresolved = heatPanelItems(heatEvent(), { unresolvedStationCount: 2 });
+  assert.ok(
+    withUnresolved
+      .find((i) => i.label === "最高地点")
+      ?.note?.includes("2地点は位置を特定できず表示していません"),
+  );
+  const undrawn = heatPanelItems(heatEvent(), { maxStationUndrawn: true });
+  assert.ok(
+    undrawn
+      .find((i) => i.label === "最高地点")
+      ?.note?.includes("最高地点は位置を特定できず表示していません"),
+  );
+  const clean = heatPanelItems(heatEvent());
+  assert.equal(clean.find((i) => i.label === "最高地点")?.note, undefined);
 });
 
 test("buildHeatMapPng: 都道府県塗り＋地点マーカーで PNG、どちらも無ければ null", async () => {
@@ -362,6 +405,13 @@ function floodEvent(patch: Partial<FloodEvent> = {}): FloodEvent {
     ...patch,
   } as FloodEvent;
 }
+
+test("floodPanelItems: 未描画の河川があると対象河川に注記が付く（監査 D5）", () => {
+  const rivers = floodPanelItems(floodEvent(), 1).find((i) => i.label === "対象河川");
+  assert.equal(rivers?.note, "対象河川1件は特定できず表示していません");
+  const clean = floodPanelItems(floodEvent(), 0).find((i) => i.label === "対象河川");
+  assert.equal(clean?.note, undefined);
+});
 
 test("resolveRiverLines: マスターにある河川だけを返す", () => {
   const hit = resolveRiverLines(floodEvent(), RIVERS);

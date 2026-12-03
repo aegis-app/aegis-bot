@@ -14,7 +14,7 @@ import { JMA_FOOTER, isoToJstLabel, setEventTimestamp } from "./common.js";
 // ------------------------------------------
 export function buildSedimentEmbed(e: SedimentEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
-    .setTitle(`土砂災害警戒情報 ${e.prefName} ${e.cityName}`)
+    .setTitle(`土砂災害警戒情報 ${e.prefName}${e.cityName}`)
     .setColor(0xd32f2f)
     .setFooter({ text: JMA_FOOTER })
     .addFields(

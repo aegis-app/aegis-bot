@@ -157,7 +157,10 @@ export function riverAnchors(
 }
 
 // 📋 洪水予報レポートのパネル項目
-export function floodPanelItems(e: FloodEvent): ReportPanelItem[] {
+// 📌 undrawnCount は河川マスターで引けず地図に描かれなかった
+// 対象河川の件数。パネルには全河川名が並ぶため、描かれていな
+// い分があることを注記に残す（監査 D5）
+export function floodPanelItems(e: FloodEvent, undrawnCount = 0): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
     {
       label: "種別",
@@ -196,6 +199,10 @@ export function floodPanelItems(e: FloodEvent): ReportPanelItem[] {
       sub: "Rivers",
       values: [riverNames.join("、")],
       kind: "epicenter",
+      note:
+        undrawnCount > 0
+          ? `対象河川${undrawnCount}件は特定できず表示していません`
+          : undefined,
     });
   }
   const stationLines = floodStationLines(e);
@@ -284,7 +291,15 @@ export async function buildFloodMapPng(
   if (resolved.length === 0) return null;
   const anchors = riverAnchors(resolved);
   if (anchors.length === 0) return null;
-  const items = floodPanelItems(e);
+  // 📌 対象河川のうちマスターで引けなかった件数（解決側と同じ
+  // 名前集合で数える。パネルの注記用）
+  const uniqueNames = [
+    ...new Set(
+      [e.river, ...(e.rivers ?? [])].filter((n) => typeof n === "string" && n !== ""),
+    ),
+  ];
+  const undrawnCount = uniqueNames.length - resolved.length;
+  const items = floodPanelItems(e, undrawnCount);
   return assembleReportMap({
     titleMain: "指定河川洪水予報",
     titleSub: "Flood Forecast",

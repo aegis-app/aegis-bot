@@ -19,6 +19,7 @@ import {
   resolveVolcanoCoord,
   volcanoPanelItems,
   volcanoPointFrameAnchors,
+  volcanoUnresolvedAreaCount,
   volcanoViewCoords,
   type VolcanoesMaster,
 } from "../src/maps/volcano-map.js";
@@ -88,6 +89,14 @@ test("volcanoPanelItems: レベルがある場合は数字がヒーロー、名�
   assert.equal(items[1].values[0], "火口周辺規制");
   const areas = items.find((i) => i.label === "対象市町村");
   assert.equal(areas?.values[0], "3市町村");
+});
+
+test("volcanoPanelItems: 未解決の対象市町村があると注記に件数が出る（監査 C6）", () => {
+  const areas = volcanoPanelItems(volcanoEvent(), 1).find((i) => i.label === "対象市町村");
+  assert.equal(areas?.values[0], "3市町村");
+  assert.ok(areas?.note?.includes("1件は位置を特定できず表示していません"));
+  const clean = volcanoPanelItems(volcanoEvent(), 0).find((i) => i.label === "対象市町村");
+  assert.ok(!(clean?.note ?? "").includes("特定できず"));
 });
 
 test("volcanoPanelItems: レベルが無い種別（噴火速報）は種別名がヒーロー", () => {
@@ -165,6 +174,15 @@ test("volcanoViewCoords: 対象市町村が引ければ火山＋全市町村を�
   ]);
   // 📌 マスターが無ければ市町村は引けず、火山中心の枠へ戻る
   assert.deepEqual(volcanoViewCoords(e, coord, null), volcanoPointFrameAnchors(coord));
+});
+
+test("volcanoUnresolvedAreaCount: 引けない市町村だけを数え、マスターなしは 0（監査 C6）", () => {
+  const e = volcanoEvent({
+    areas: ["宮崎県宮崎市", "鹿児島県存在しない市", "接頭辞のない名前"],
+  });
+  assert.equal(volcanoUnresolvedAreaCount(e, MUNICIPALITIES), 2);
+  assert.equal(volcanoUnresolvedAreaCount(volcanoEvent(), MUNICIPALITIES), 0);
+  assert.equal(volcanoUnresolvedAreaCount(e, null), 0);
 });
 
 test("火山の画角: 対象市町村なしでは最大ズームで火山がメイン図の中心に来る", () => {

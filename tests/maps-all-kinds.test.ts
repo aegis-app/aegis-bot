@@ -26,7 +26,9 @@ import {
   buildTelecomOutageMapPng,
   resolvePrefectureName,
   resolveTelecomPrefs,
+  telecomOutagePanelItems,
   telecomViewAnchors,
+  type TelecomResolvedPref,
 } from "../src/maps/telecom-outage-map.js";
 import { buildWeatherInfoMapPng } from "../src/maps/weather-info-map.js";
 import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
@@ -319,6 +321,21 @@ test("telecom per-prefecture status wins over the event status (docomo form)", (
   assert.equal(byPref.get("東京都"), "down");
   assert.equal(byPref.get("群馬県"), "degraded");
   assert.deepEqual(unresolved, ["関東地方"]);
+});
+
+test("telecom panel lists first 3 prefectures plus a remaining count when many (audit C8)", () => {
+  const resolved: TelecomResolvedPref[] = ["東京都", "神奈川県", "群馬県", "埼玉県", "千葉県"].map(
+    (prefName) => ({ prefName, status: "degraded", regionNames: ["x"] }),
+  );
+  const areas = telecomOutagePanelItems(telecomEvent(), resolved, []).find(
+    (i) => i.label === "影響エリア",
+  );
+  assert.equal(areas?.values[0], "東京都、神奈川県、群馬県 ほか2件");
+  // 📌 3件までは全件をそのまま並べる
+  const few = telecomOutagePanelItems(telecomEvent(), resolved.slice(0, 2), []).find(
+    (i) => i.label === "影響エリア",
+  );
+  assert.equal(few?.values[0], "東京都、神奈川県");
 });
 
 test("telecom view anchors exclude far island regions for local events only", () => {

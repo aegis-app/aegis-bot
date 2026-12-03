@@ -508,6 +508,35 @@ test("震度図の点解決: 座標を引けない点は数えて外す", () => 
   assert.equal(unresolved, 1);
 });
 
+test("quakePanelItems: 解決できない観測点があると震源地に未表示注記が付く（監査 D2）", () => {
+  const hypo = quakePanelItems(quake(), 2).find((i) => i.label === "震源地");
+  assert.ok(hypo?.note?.includes("2地点は位置を特定できず表示していません"));
+  const clean = quakePanelItems(quake(), 0).find((i) => i.label === "震源地");
+  assert.ok(!(clean?.note ?? "").includes("特定できず"));
+});
+
+test("eewPanelItems: 未解決地域の注記と震源フォールバックの扱い（監査 D3）", () => {
+  const e = {
+    ...BASE, kind: "eew", key: "k", baseKey: "k", time: "2026/11/28 07:00:10",
+    originTime: "2026/11/28 07:00:00", cancel: false, isWarn: true, isFinal: false,
+    serial: 1, eventId: null, isAssumption: false, hypocenter: "群馬県南部",
+    estScale: 50, estMagnitude: 5.4, prefs: ["群馬県"], lat: 36.3, lon: 139.0, depthKm: 40,
+    areaArrivals: [], areaScales: [{ pref: "群馬県", name: "群馬県南部", scale: 50, scaleTo: null }],
+  } as EewEvent;
+  // 📌 件数は全地域基準のまま、描かれていない分を注記で示す
+  const areas = eewPanelItems(e, "3地域", { unresolvedCount: 1 }).find((i) => i.label === "対象地域");
+  assert.equal(areas?.values[0], "3地域");
+  assert.ok(areas?.note?.includes("第1報"));
+  assert.ok(areas?.note?.includes("1件は位置を特定できず表示していません"));
+  // 📌 件数がありフォールバック点も描かれる場合は件数外と明記
+  const both = eewPanelItems(e, "2地域", { fallbackName: "群馬県南部" }).find((i) => i.label === "対象地域");
+  assert.ok(both?.note?.includes("件数に含みません"));
+  // 📌 対象地域データが無くフォールバック点だけの場合は地域名で出す
+  const fb = eewPanelItems(e, null, { fallbackName: "群馬県南部" }).find((i) => i.label === "対象地域");
+  assert.equal(fb?.values[0], "群馬県南部");
+  assert.ok(fb?.note?.includes("震源地域の推定表示"));
+});
+
 test("パネル項目: 地震・EEW・津波の構成が旧 Bot と同じ並びになる", () => {
   assert.deepEqual(
     quakePanelItems(quake({ tsunamiKind: "None" })).map((i) => i.label),
