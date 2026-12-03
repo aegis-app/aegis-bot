@@ -70,13 +70,13 @@ export const KIND_LABELS: Record<string, string> = {
   tsunami: "津波情報",
   warning: "気象警報・注意報",
   typhoon: "台風情報",
-  flood: "洪水予報",
+  flood: "指定河川洪水予報",
   sediment: "土砂災害警戒情報",
   tornado: "竜巻注意情報",
   "record-rain": "記録的短時間大雨情報",
-  "linear-rain": "線状降水帯",
+  "linear-rain": "顕著な大雨に関する情報",
   volcano: "火山情報",
-  river: "河川観測値",
+  river: "河川情報",
   dam: "ダム諸量",
   heat: "熱中症警戒アラート",
   evacuation: "避難情報",
@@ -96,17 +96,17 @@ export const KIND_LABELS_EN: Record<string, string> = {
   tsunami: "Tsunami information",
   warning: "Weather warnings",
   typhoon: "Typhoon information",
-  flood: "Flood forecasts",
-  sediment: "Sediment disaster alerts",
+  flood: "Flood Forecasts for Designated Rivers",
+  sediment: "Landslide Alert Information",
   tornado: "Tornado advisories",
-  "record-rain": "Record short-term heavy rain",
-  "linear-rain": "Linear rain bands",
+  "record-rain": "Record-breaking Short-term Heavy Rain Information",
+  "linear-rain": "Information on Heavy Rain (Linear Rainbands)",
   volcano: "Volcano information",
   river: "River observations",
   dam: "Dam observations",
   heat: "Heatstroke alerts",
   evacuation: "Evacuation information",
-  "quake-advisory": "Earthquake advisories",
+  "quake-advisory": "Earthquake Extra Information & Commentary",
   "weather-info": "Weather information",
   "power-outage": "Power outage information",
   "telecom-outage": "Telecom outage information",
@@ -143,7 +143,7 @@ function buildKindSubcommand(kind: NotifyKind): (sub: SlashCommandSubcommandBuil
   return (sub) => {
     sub
       .setName(kind)
-      .setDescription(`Toggle ${KIND_LABELS_EN[kind]} notifications`)
+      .setDescription(`Toggle notifications for ${KIND_LABELS_EN[kind]}`)
       .addBooleanOption((o) =>
         o.setName("enabled").setDescription("Whether to receive these notifications (default: ON)"),
       );
@@ -387,7 +387,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
         "`/help` — このヘルプを表示する",
         "",
-        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 線状降水帯 / 火山情報 / 河川観測値 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報",
+        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 指定河川洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 顕著な大雨に関する情報 / 火山情報 / 河川情報 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報",
         "全種別の通知に、対象地域や河川・座標などの位置情報を特定できる場合は地図画像（レポート形式）が付きます。位置を特定できない場合はテキストのみで通知します。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。",
         "出典: 気象庁・P2P地震情報｜A.A.S 編集電文",
       ].join("\n"),

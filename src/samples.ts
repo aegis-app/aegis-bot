@@ -332,7 +332,7 @@ return {
 kind: "linear-rain",
 key: "sample:linear-rain",
 office: "気象庁",
-title: "線状降水帯に関する情報",
+title: "顕著な大雨に関する情報",
 areas: ["群馬県"],
 reportDatetime: "2099-01-01T10:00:00+09:00",
 time: "2099/01/01 10:00:00",

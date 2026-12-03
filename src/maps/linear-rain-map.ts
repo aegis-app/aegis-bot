@@ -36,7 +36,7 @@ export const LINEAR_RAIN_FILL_COLOR = "#8e24aa";
 export function linearRainPanelItems(e: LinearRainEvent, unresolvedCount = 0): ReportPanelItem[] {
   const items: ReportPanelItem[] = [
     {
-      label: "顕著な大雨",
+      label: "顕著な大雨に関する情報",
       sub: "Linear Rainband",
       values: ["線状降水帯"],
       kind: "grade",
