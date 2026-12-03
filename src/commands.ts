@@ -49,18 +49,17 @@ export interface CommandContext {
   log?: (message: string) => void;
 }
 
-// 📝 最小震度の選択肢（表示名 → 震度コード）。設定コマンド面は
-// 英語のみとする方針（2026-12-03）のため、選択肢名も英語にする
+// 📝 最小震度の選択肢（表示名 → 震度コード）
 const MIN_SCALE_CHOICES: { name: string; value: number }[] = [
-  { name: "Intensity 1 or higher", value: 10 },
-  { name: "Intensity 2 or higher", value: 20 },
-  { name: "Intensity 3 or higher", value: 30 },
-  { name: "Intensity 4 or higher", value: 40 },
-  { name: "Intensity 5- or higher", value: 45 },
-  { name: "Intensity 5+ or higher", value: 50 },
-  { name: "Intensity 6- or higher", value: 55 },
-  { name: "Intensity 6+ or higher", value: 60 },
-  { name: "Intensity 7", value: 70 },
+  { name: "震度1以上", value: 10 },
+  { name: "震度2以上", value: 20 },
+  { name: "震度3以上", value: 30 },
+  { name: "震度4以上", value: 40 },
+  { name: "震度5弱以上", value: 45 },
+  { name: "震度5強以上", value: 50 },
+  { name: "震度6弱以上", value: 55 },
+  { name: "震度6強以上", value: 60 },
+  { name: "震度7", value: 70 },
 ];
 
 // 📝 種別オプションの表示名
@@ -86,32 +85,6 @@ export const KIND_LABELS: Record<string, string> = {
   "telecom-outage": "通信障害情報",
 };
 
-// 📝 種別オプションの表示名（英語）。設定コマンド（/subscribe）の
-// 定義と応答文に使う。設定コマンド面は英語のみ（2026-12-03、
-// DESIGN.md §8）。通知や他コマンドの表示名は KIND_LABELS（日本語）
-// を使う
-export const KIND_LABELS_EN: Record<string, string> = {
-  quake: "Earthquake information",
-  eew: "Earthquake Early Warning",
-  tsunami: "Tsunami information",
-  warning: "Weather warnings",
-  typhoon: "Typhoon information",
-  flood: "Flood Forecasts for Designated Rivers",
-  sediment: "Landslide Alert Information",
-  tornado: "Tornado advisories",
-  "record-rain": "Record-breaking Short-term Heavy Rain Information",
-  "linear-rain": "Information on Heavy Rain (Linear Rainbands)",
-  volcano: "Volcano information",
-  river: "River observations",
-  dam: "Dam observations",
-  heat: "Heatstroke alerts",
-  evacuation: "Evacuation information",
-  "quake-advisory": "Earthquake Extra Information & Commentary",
-  "weather-info": "Weather information",
-  "power-outage": "Power outage information",
-  "telecom-outage": "Telecom outage information",
-};
-
 // 📌 /subscribe から切り替えられる種別（Bot が通知する全19種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 
@@ -119,39 +92,40 @@ const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 // Discord の上限（サブコマンド25件/階層）のため、種別はカテゴリ
 // 別のグループへ分ける。全種別がちょうど1つのグループに属する
 // ことはテストで固定する。ハブ専用種別（Bot が描画しない種別）は
-// ここに含めない（DESIGN.md §5）。グループ名・表示名は設定コマンド
-// 面の英語方針に合わせて英語にする（2026-12-03）
+// ここに含めない（DESIGN.md §5）。グループ名は識別子として英語の
+// まま残し、表示名（ラベル）は日本語にする（2026-12-03、DESIGN.md
+// §8 の判断記録）
 export const SUBSCRIBE_GROUPS: {
-  // 📌 グループ名（Discord の名前規則に合う短い英語）
+  // 📌 グループ名（識別子。Discord の名前規則に合う短い英語のまま）
   name: string;
-  // 📌 表示名（グループの説明と一覧表示の見出しに使う、英語）
+  // 📌 表示名（グループの説明と一覧表示の見出しに使う、日本語）
   label: string;
   kinds: NotifyKind[];
 }[] = [
-  { name: "earthquake", label: "Earthquake & Volcano", kinds: ["quake", "eew", "quake-advisory", "volcano"] },
-  { name: "tsunami", label: "Tsunami", kinds: ["tsunami"] },
+  { name: "earthquake", label: "地震・火山", kinds: ["quake", "eew", "quake-advisory", "volcano"] },
+  { name: "tsunami", label: "津波・海洋", kinds: ["tsunami"] },
   {
     name: "weather",
-    label: "Weather",
+    label: "気象",
     kinds: ["warning", "weather-info", "typhoon", "heat", "tornado", "linear-rain", "record-rain"],
   },
-  { name: "water", label: "Water & Rivers", kinds: ["flood", "sediment", "river", "dam"] },
-  { name: "infrastructure", label: "Infrastructure", kinds: ["power-outage", "telecom-outage", "evacuation"] },
+  { name: "water", label: "水害・河川", kinds: ["flood", "sediment", "river", "dam"] },
+  { name: "infrastructure", label: "生活", kinds: ["power-outage", "telecom-outage", "evacuation"] },
 ];
 
 function buildKindSubcommand(kind: NotifyKind): (sub: SlashCommandSubcommandBuilder) => SlashCommandSubcommandBuilder {
   return (sub) => {
     sub
       .setName(kind)
-      .setDescription(`Toggle notifications for ${KIND_LABELS_EN[kind]}`)
+      .setDescription(`${KIND_LABELS[kind]}の通知を切り替える`)
       .addBooleanOption((o) =>
-        o.setName("enabled").setDescription("Whether to receive these notifications (default: ON)"),
+        o.setName("enabled").setDescription("通知を受け取るか（省略時は ON）"),
       );
     if (kind === "quake") {
       sub.addIntegerOption((o) =>
         o
           .setName("min_scale")
-          .setDescription("Minimum seismic intensity to notify (quake only)")
+          .setDescription("通知する最小震度（地震情報のみ）")
           .addChoices(...MIN_SCALE_CHOICES),
       );
     }
@@ -162,19 +136,19 @@ function buildKindSubcommand(kind: NotifyKind): (sub: SlashCommandSubcommandBuil
 function buildSubscribeCommand(): SlashCommandBuilder {
   const cmd = new SlashCommandBuilder()
     .setName("subscribe")
-    .setDescription("Receive disaster alerts in this channel (toggle per kind)")
+    .setDescription("このチャンネルで防災情報の通知を受け取る（種別ごとに切り替え）")
     // 📌 定義側でも「チャンネルの管理」で守る（実行時の canManage 再確認と二重化）
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels);
   for (const group of SUBSCRIBE_GROUPS) {
     cmd.addSubcommandGroup((g) => {
-      g.setName(group.name).setDescription(`${group.label} alerts`);
+      g.setName(group.name).setDescription(`${group.label}の情報`);
       for (const kind of group.kinds) g.addSubcommand(buildKindSubcommand(kind));
       return g;
     });
   }
   // 📌 購読状態の表示はグループに属さない素のサブコマンドにする
   cmd.addSubcommand((sub) =>
-    sub.setName("list").setDescription("Show this channel's subscription state (per-kind ON/OFF)"),
+    sub.setName("list").setDescription("このチャンネルの購読状態（種別ごとの ON/OFF）を表示する"),
   );
   return cmd;
 }
@@ -186,7 +160,7 @@ export const commandDefinitions = [
   buildSubscribeCommand(),
   new SlashCommandBuilder()
     .setName("unsubscribe")
-    .setDescription("Stop disaster alert notifications in this channel")
+    .setDescription("このチャンネルの防災情報の通知を止める")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
   new SlashCommandBuilder()
     .setName("status")
@@ -218,25 +192,19 @@ export function canManage(interaction: ChatInputCommandInteraction): boolean {
   return interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false;
 }
 
-// 📝 購読状態の要約（OFF の種別と最小震度）。/subscribe の応答専用
-// （/status は独自の日本語要約を持つ）。設定コマンドの応答は英語で
-// 統一する（2026-12-03）
-function scaleLabelEn(scale: number): string {
-  const label = scaleLabel(scale);
-  return label === "不明" ? "unknown" : label;
-}
-
+// 📝 購読状態の要約（OFF の種別と最小震度）。/subscribe の応答と
+// /status で共用する
 function subscriptionStateLine(sub: Subscription): string {
   const offKinds = SUBSCRIBABLE_KINDS.filter((k) => !kindEnabled(sub, k));
   const stateLine =
     offKinds.length === 0
-      ? "All kinds: ON"
-      : `Kinds OFF: ${offKinds.map((k) => KIND_LABELS_EN[k]).join(", ")} (all others ON)`;
-  return `${stateLine}\nMinimum quake intensity: ${scaleLabelEn(sub.minScale)}`;
+      ? "全種別: ON"
+      : `OFF の種別: ${offKinds.map((k) => KIND_LABELS[k]).join("、")}（他は ON）`;
+  return `${stateLine}\n地震の最小震度: ${scaleLabel(sub.minScale)}`;
 }
 
 // 📌 /subscribe list: このチャンネルの種別ごとの ON/OFF を
-// カテゴリ別に ephemeral で表示する（文言は英語）
+// カテゴリ別に ephemeral で表示する
 async function handleSubscribeList(
   interaction: ChatInputCommandInteraction,
   ctx: CommandContext,
@@ -244,19 +212,19 @@ async function handleSubscribeList(
   const sub = ctx.store.get(interaction.channelId);
   if (!sub) {
     await interaction.reply({
-      content: "This channel is not subscribed. Use a /subscribe kind subcommand to start.",
+      content: "このチャンネルは通知を受け取っていません。/subscribe の種別サブコマンドで開始できます。",
       ephemeral: true,
     });
     return;
   }
-  const lines = ["**Subscription state for this channel**"];
+  const lines = ["**このチャンネルの購読状態**"];
   for (const group of SUBSCRIBE_GROUPS) {
     const items = group.kinds.map(
-      (k) => `${KIND_LABELS_EN[k]}: ${kindEnabled(sub, k) ? "ON" : "OFF"}`,
+      (k) => `${KIND_LABELS[k]}: ${kindEnabled(sub, k) ? "ON" : "OFF"}`,
     );
-    lines.push(`[${group.label}] ${items.join(" / ")}`);
+    lines.push(`【${group.label}】${items.join(" / ")}`);
   }
-  lines.push(`Minimum quake intensity: ${scaleLabelEn(sub.minScale)}`);
+  lines.push(`地震の最小震度: ${scaleLabel(sub.minScale)}`);
   await interaction.reply({ content: lines.join("\n"), ephemeral: true });
 }
 
@@ -265,11 +233,11 @@ async function handleSubscribe(
   ctx: CommandContext,
 ): Promise<void> {
   if (!canManage(interaction)) {
-    await interaction.reply({ content: "You need the Manage Channels permission to use this command.", ephemeral: true });
+    await interaction.reply({ content: "購読の変更には「チャンネルの管理」権限が必要です。", ephemeral: true });
     return;
   }
   if (!interaction.guildId || interaction.channel?.type !== ChannelType.GuildText) {
-    await interaction.reply({ content: "This command can only be used in a server text channel.", ephemeral: true });
+    await interaction.reply({ content: "サーバーのテキストチャンネルで実行してください。", ephemeral: true });
     return;
   }
   const subcommand = interaction.options.getSubcommand();
@@ -295,8 +263,8 @@ async function handleSubscribe(
     notifyKinds: { [kind]: enabled },
   });
   const head = isNew
-    ? `Subscribed this channel to disaster alerts (${KIND_LABELS_EN[kind]}: ${enabled ? "ON" : "OFF"}).`
-    : `${KIND_LABELS_EN[kind]} is now ${enabled ? "ON" : "OFF"}.`;
+    ? `このチャンネルで防災情報の通知を開始しました。${KIND_LABELS[kind]}は ${enabled ? "ON" : "OFF"} です。`
+    : `${KIND_LABELS[kind]}を ${enabled ? "ON" : "OFF"} にしました。`;
   // 📌 設定コマンドの応答は実行した人だけに見せる（ephemeral、2026-12-03）
   await interaction.reply({ content: `${head}\n${subscriptionStateLine(sub)}`, ephemeral: true });
 }
@@ -306,15 +274,15 @@ async function handleUnsubscribe(
   ctx: CommandContext,
 ): Promise<void> {
   if (!canManage(interaction)) {
-    await interaction.reply({ content: "You need the Manage Channels permission to use this command.", ephemeral: true });
+    await interaction.reply({ content: "購読の変更には「チャンネルの管理」権限が必要です。", ephemeral: true });
     return;
   }
   const removed = ctx.store.remove(interaction.channelId);
   // 📌 設定コマンドの応答は実行した人だけに見せる（ephemeral、2026-12-03）
   await interaction.reply({
     content: removed
-      ? "Removed this channel's subscription."
-      : "This channel has no subscription.",
+      ? "このチャンネルの通知を停止しました。"
+      : "このチャンネルは通知を受け取っていません。",
     ephemeral: true,
   });
 }
@@ -377,9 +345,9 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "A.E.G.I.S は、A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に届ける Bot です。",
         "",
         "**コマンド**",
-        "`/subscribe` — Toggle notifications per kind (one subcommand per kind, grouped by category; e.g. `/subscribe earthquake quake`. Quakes also accept a minimum intensity. Requires the Manage Channels permission)",
-        "`/subscribe list` — Show this channel's subscription state (per-kind ON/OFF). Replies are only visible to you",
-        "`/unsubscribe` — Stop notifications in this channel (requires the Manage Channels permission)",
+        "`/subscribe` — 種別ごとに通知の ON/OFF を切り替える（カテゴリ別のサブコマンド。例: `/subscribe earthquake quake`。地震は最小震度も指定できます。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
+        "`/subscribe list` — このチャンネルの購読状態（種別ごとの ON/OFF）を表示する（応答は実行した人だけに表示されます）",
+        "`/unsubscribe` — このチャンネルの通知を止める（要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/status` — A.A.S との接続状態と購読状態を表示する",
         "`/quake` — 最新の地震情報を表示する",
         "`/monitor` — A.A.S の稼働状態と Bot の状態を表示する",
