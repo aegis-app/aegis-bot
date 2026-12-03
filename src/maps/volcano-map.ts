@@ -29,6 +29,7 @@ import {
   dropPanelItemsToFit,
   isValidCoord,
   panelYsFor,
+  type PanelLadderSpec,
   type ReportPanelItem,
 } from "./core.js";
 import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
@@ -157,6 +158,41 @@ export function volcanoUnresolvedAreaCount(
   return count;
 }
 
+// 🪜 噴火警戒レベルの段（公式のレベル表: 名称と色）。
+// 色は Embed の volcanoColor の段階（3=橙／4以上=赤）を段ごと
+// に展開し、下位は黄・緑で受ける（1=緑／2=黄／3=橙／4=赤／
+// 5=紫。5 は「避難」で最も重い段として赤より濃い紫にする）
+export const VOLCANO_LEVEL_STEPS = [
+  { level: 1, name: "活火山であることに留意", color: "#43a047", darkText: false },
+  { level: 2, name: "火口周辺規制", color: "#fdd835", darkText: true },
+  { level: 3, name: "入山規制", color: "#ef6c00", darkText: false },
+  { level: 4, name: "避難準備", color: "#d32f2f", darkText: false },
+  { level: 5, name: "避難", color: "#8e24aa", darkText: false },
+] as const;
+
+/**
+ * 🪜 噴火警戒レベルラダーの指定を作る（純粋関数）。レベルが
+ * 1〜5 の範囲に無い（噴火速報などレベル自体が無い場合を含
+ * む）場合は null を返し、呼び出し側は従来表示に倒す。現在
+ * の段の名称は、電文が持つ levelName を正とし（公式表記の
+ * ゆれをそのまま出す）、無い場合だけ公式表の名称を使う。
+ */
+export function volcanoLadderSpec(
+  e: Pick<VolcanoEvent, "level" | "levelName">,
+): PanelLadderSpec | null {
+  if (e.level === null || e.level === undefined) return null;
+  const idx = VOLCANO_LEVEL_STEPS.findIndex((s) => s.level === e.level);
+  if (idx < 0) return null;
+  return {
+    steps: VOLCANO_LEVEL_STEPS.map((s, i) => ({
+      label: `レベル${s.level} ${i === idx && e.levelName ? e.levelName : s.name}`,
+      color: s.color,
+      darkText: s.darkText,
+    })),
+    currentIndex: idx,
+  };
+}
+
 // 📋 火山レポートのパネル項目
 // 📌 unresolvedAreaCount は地図に描かれなかった対象市町村の
 // 件数。件数表示（N市町村）は全件基準のため、描かれていない
@@ -164,6 +200,7 @@ export function volcanoUnresolvedAreaCount(
 export function volcanoPanelItems(e: VolcanoEvent, unresolvedAreaCount = 0): ReportPanelItem[] {
   const color = colorHex(volcanoColor(e));
   const items: ReportPanelItem[] = [];
+  let ladderShown = false;
   if (e.level !== null && e.level !== undefined) {
     // 📌 ヒーローは噴火警戒レベルの数字。レベルの名称は次の
     // 項目で示す
@@ -174,7 +211,19 @@ export function volcanoPanelItems(e: VolcanoEvent, unresolvedAreaCount = 0): Rep
       kind: "big",
       color,
     });
-    if (e.levelName) {
+    const ladder = volcanoLadderSpec(e);
+    if (ladder) {
+      ladderShown = true;
+      // 🪜 レベルが 1〜5 に収まる場合は段階ラダーを出す。
+      // 現在の段に名称が出るため「レベル名称」項目は置かない
+      items.push({
+        label: "警戒レベルの段階",
+        sub: "Level Ladder",
+        values: [],
+        kind: "ladder",
+        ladder,
+      });
+    } else if (e.levelName) {
       items.push({
         label: "レベル名称",
         sub: "Level Name",
@@ -247,7 +296,10 @@ export function volcanoPanelItems(e: VolcanoEvent, unresolvedAreaCount = 0): Rep
   items.push({
     label: "発表日時",
     sub: "Date",
-    values: dateValues(isoToJstLabel(e.reportDatetime)),
+    // 📌 ラダーを出す場合は発表日時を1行に寄せ、対象市町村が
+    // あふれで落ちないようにする（ラダーが無い場合は従来の
+    // 2行表示のまま）
+    values: ladderShown ? [isoToJstLabel(e.reportDatetime)] : dateValues(isoToJstLabel(e.reportDatetime)),
     kind: "date",
   });
   const areas = (e.areas ?? []).filter((a) => typeof a === "string" && a !== "");

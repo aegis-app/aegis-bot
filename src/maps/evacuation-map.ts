@@ -32,6 +32,7 @@ import {
   dropPanelItemsToFit,
   panelYsFor,
   type MapPoint,
+  type PanelLadderSpec,
   type ReportPanelItem,
 } from "./core.js";
 import { fillSpecForRegions } from "./area-fill.js";
@@ -49,6 +50,48 @@ export function evacuationMapCredit(e: Pick<EvacuationEvent, "official">): strin
   return e.official
     ? "地図: 国土地理院 / 出典: 都道府県防災ポータル｜A.A.S 編集電文"
     : "地図: 国土地理院 / 出典: Yahoo!天気・災害｜A.A.S 編集電文";
+}
+
+// 🪜 警戒レベルの段（公式スキーム: 名称と色）。色は公式の
+// 段階色（2=黄／3=赤／4=紫／5=黒）に Embed の evacuationColor
+// 正典（3=#d32f2f／4=#8e24aa／5=#212121）を合わせ、レベル1は
+// 公式資料の水色にする。レベル4（避難指示）・レベル5（緊急
+// 安全確保）は、住民の行動が切り替わる段として公式スキーム
+// どおり強調する（非現在でもラベルを段色で出す）
+export const EVACUATION_LEVEL_STEPS = [
+  { level: 1, name: "早期注意情報", color: "#4fc3f7", darkText: true, emphasized: false },
+  { level: 2, name: "大雨・洪水・高潮注意報", color: "#fdd835", darkText: true, emphasized: false },
+  { level: 3, name: "高齢者等避難", color: "#d32f2f", darkText: false, emphasized: false },
+  { level: 4, name: "避難指示", color: "#8e24aa", darkText: false, emphasized: true },
+  // 📌 レベル5の段色は黒（#212121）で暗地では読めないため、
+  // 強調ラベルだけ明色にする（公式の黒帯＋白文字の関係）
+  { level: 5, name: "緊急安全確保", color: "#212121", darkText: false, emphasized: true, labelColor: "#e0e0e0" },
+] as const;
+
+/**
+ * 🪜 警戒レベルラダーの指定を作る（純粋関数）。出すのは
+ * 発令中で最大警戒レベルが 1〜5 に収まる場合だけ。解除と
+ * レベル不明の発令では null を返し、従来表示に倒す。ラダー
+ * が示すのはイベント全体の最大レベル（maxLevel）で、地区
+ * ごとの内訳は従来どおり対象地区の項目が担う。
+ */
+export function evacuationLadderSpec(
+  e: Pick<EvacuationEvent, "status" | "maxLevel">,
+): PanelLadderSpec | null {
+  if (e.status === "lifted") return null;
+  if (e.maxLevel === null || e.maxLevel === undefined) return null;
+  const idx = EVACUATION_LEVEL_STEPS.findIndex((s) => s.level === e.maxLevel);
+  if (idx < 0) return null;
+  return {
+    steps: EVACUATION_LEVEL_STEPS.map((s) => ({
+      label: `レベル${s.level} ${s.name}`,
+      color: s.color,
+      darkText: s.darkText,
+      emphasized: s.emphasized,
+      labelColor: "labelColor" in s ? s.labelColor : undefined,
+    })),
+    currentIndex: idx,
+  };
 }
 
 // 📋 避難情報レポートのパネル項目
@@ -86,6 +129,19 @@ export function evacuationPanelItems(e: EvacuationEvent): ReportPanelItem[] {
     values: [`${e.prefName}${e.cityName}`],
     kind: "epicenter",
   });
+  // 🪜 発令中でレベルが読める場合は、ヒーローの下に段階
+  // ラダーを出す（最大レベルの位置を示す。地区ごとの内訳は
+  // 対象地区の項目が担い、ラダーは置き換えではなく補完）
+  const ladder = evacuationLadderSpec(e);
+  if (ladder) {
+    items.splice(1, 0, {
+      label: "警戒レベルの段階",
+      sub: "Level Ladder",
+      values: [],
+      kind: "ladder",
+      ladder,
+    });
+  }
   const announced = e.announcedAt ?? (e.time || null);
   if (announced) {
     items.push({
@@ -125,9 +181,11 @@ export function evacuationPanelItems(e: EvacuationEvent): ReportPanelItem[] {
   // 📌 見出し（headline）はパネルに載せない。見出しの全文は
   // Embed の「発表」項目に載る（判断記録: 全種別の画像生成の
   // 見直しの判断反映）
-  // 📐 あふれる場合は対象世帯数・人数を落とす（ヒーロー・
-  // 対象市区町村・発表は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "対象世帯数・人数");
+  // 📐 あふれる場合は対象世帯数・人数→対象地区の順に落とす
+  // （ヒーロー・ラダー・対象市区町村・発表は落とさない。
+  // dropPanelItemsToFit は末尾側から落とすため、項目の並び
+  // 順どおり世帯数・人数が先に落ちる）
+  return dropPanelItemsToFit(items, (i) => i.label === "対象世帯数・人数" || i.label === "対象地区");
 }
 
 /**
