@@ -110,6 +110,7 @@ assert.deepEqual(list?.options?? [], []);
 // 📌 ハンドラのテスト
 // ------------------------------------------
 interface FakeSpec {
+commandName?: string;
 group?: string | null;
 subcommand: string;
 enabled?: boolean | null;
@@ -129,7 +130,7 @@ replies: ReplyPayload[];
 } {
 const replies: ReplyPayload[] = [];
 const interaction = {
-commandName: "subscribe",
+commandName: spec.commandName ?? "subscribe",
 guildId: "g1",
 channelId: "c1",
 channel: { type: spec.channelType?? ChannelType.GuildText},
@@ -184,7 +185,7 @@ minScale: 40,
 notifyKinds: { quake: true},
 });
 const { interaction, replies} = fakeInteraction({
-group: "きしょう",
+group: "weather",
 subcommand: "warning",
 enabled: false,
 });
@@ -196,7 +197,8 @@ assert.equal(sub.notifyKinds.quake, true);
 assert.equal(sub.minScale, 40);
 assert.equal(kindEnabled(sub, "tsunami"), true);
 assert.equal(replies.length, 1);
-assert.ok(replies[0].content?.includes("気象警報・注意報を OFF にしました"));
+assert.equal(replies[0].ephemeral, true);
+assert.ok(replies[0].content?.includes("Weather warnings is now OFF."));
 }),
 );
 
@@ -204,7 +206,7 @@ test(
 "ハンドラ: 未購読チャンネルでの切り替えは購読を作成し、他種別は既定 ON のまま",
 withStore(async (store) => {
 const { interaction, replies} = fakeInteraction({
-group: "せいかつ",
+group: "infrastructure",
 subcommand: "power-outage",
 enabled: false,
 });
@@ -214,7 +216,8 @@ assert.ok(sub);
 assert.deepEqual(sub.notifyKinds, { "power-outage": false});
 assert.equal(kindEnabled(sub, "quake"), true);
 assert.equal(sub.minScale, 30);
-assert.ok(replies[0].content?.includes("通知を開始しました"));
+assert.equal(replies[0].ephemeral, true);
+assert.ok(replies[0].content?.includes("Subscribed this channel to disaster alerts (Power outage information: OFF)."));
 }),
 );
 
@@ -223,7 +226,7 @@ test(
 withStore(async (store) => {
 store.upsert({ guildId: "g1", channelId: "c1", notifyKinds: { quake: false}});
 const { interaction} = fakeInteraction({
-group: "じしん",
+group: "earthquake",
 subcommand: "quake",
 minScale: 50,
 });
@@ -240,7 +243,7 @@ test(
 "ハンドラ: quake で enabled=false を明示すれば min_scale は更新しても OFF のまま",
 withStore(async (store) => {
 const { interaction} = fakeInteraction({
-group: "じしん",
+group: "earthquake",
 subcommand: "quake",
 enabled: false,
 minScale: 50,
@@ -258,7 +261,7 @@ test(
 withStore(async (store) => {
 store.upsert({ guildId: "g1", channelId: "c1", minScale: 40});
 const { interaction} = fakeInteraction({
-group: "つなみ",
+group: "tsunami",
 subcommand: "tsunami",
 enabled: true,
 minScale: 70,
@@ -282,12 +285,12 @@ await handleInteraction(interaction, makeCtx(store));
 assert.equal(replies.length, 1);
 assert.equal(replies[0].ephemeral, true);
 const content = replies[0].content?? "";
-assert.ok(content.includes("気象警報・注意報: OFF"));
-assert.ok(content.includes("河川観測値: ON"));
-assert.ok(content.includes("地震情報: ON"));
-assert.ok(content.includes("地震の最小震度: 5+"));
+assert.ok(content.includes("Weather warnings: OFF"));
+assert.ok(content.includes("River observations: ON"));
+assert.ok(content.includes("Earthquake information: ON"));
+assert.ok(content.includes("Minimum quake intensity: 5+"));
 for (const group of SUBSCRIBE_GROUPS) {
-assert.ok(content.includes(``), `${group.label} の見出し`);
+assert.ok(content.includes(`[${group.label}]`), `${group.label} heading`);
 }
 }),
 );
@@ -298,7 +301,7 @@ withStore(async (store) => {
 const { interaction, replies} = fakeInteraction({ subcommand: "list"});
 await handleInteraction(interaction, makeCtx(store));
 assert.equal(replies[0].ephemeral, true);
-assert.ok(replies[0].content?.includes("通知を受け取っていません"));
+assert.ok(replies[0].content?.includes("This channel is not subscribed."));
 }),
 );
 
@@ -306,14 +309,14 @@ test(
 "ハンドラ: 権限が無ければ種別サブコマンドも list も拒否し、ストアは変わらない",
 withStore(async (store) => {
 for (const spec of [
-{ group: "じしん", subcommand: "quake", enabled: true},
+{ group: "earthquake", subcommand: "quake", enabled: true},
 { subcommand: "list"},
 ] as FakeSpec[]) {
 const { interaction, replies} = fakeInteraction({...spec, canManage: false});
 await handleInteraction(interaction, makeCtx(store));
 assert.equal(replies.length, 1);
 assert.equal(replies[0].ephemeral, true);
-assert.ok(replies[0].content?.includes("「チャンネルの管理」権限が必要です"));
+assert.ok(replies[0].content?.includes("You need the Manage Channels permission to use this command."));
 }
 assert.equal(store.size, 0);
 }),
@@ -323,14 +326,91 @@ test(
 "ハンドラ: サーバーのテキストチャンネル以外では拒否する",
 withStore(async (store) => {
 const { interaction, replies} = fakeInteraction({
-group: "じしん",
+group: "earthquake",
 subcommand: "quake",
 enabled: true,
 channelType: ChannelType.GuildVoice,
 });
 await handleInteraction(interaction, makeCtx(store));
 assert.equal(replies[0].ephemeral, true);
-assert.ok(replies[0].content?.includes("サーバーのテキストチャンネルで実行してください"));
+assert.ok(replies[0].content?.includes("This command can only be used in a server text channel."));
 assert.equal(store.size, 0);
+}),
+);
+
+// ------------------------------------------
+// 📌 英語化＋ephemeral 化のテスト（2026-12-03）
+// ------------------------------------------
+// 📝 日本語（ひらがな・カタカナ・漢字）の検出。設定コマンドの
+// 定義ツリーには一切含まれないことを固定する
+const JAPANESE_RE = /[぀-ヿ㐀-鿿]/;
+
+function collectStrings(value: unknown, out: string[]): void {
+if (typeof value === "string") {
+out.push(value);
+} else if (Array.isArray(value)) {
+for (const v of value) collectStrings(v, out);
+} else if (value !== null && typeof value === "object") {
+for (const v of Object.values(value)) collectStrings(v, out);
+}
+}
+
+test("定義: /subscribe と /unsubscribe のツリーに日本語が一切含まれない", () => {
+const json = commandDefinitions.map((c) => c.toJSON());
+for (const name of ["subscribe", "unsubscribe"]) {
+const cmd = json.find((c) => c.name === name);
+assert.ok(cmd, `${name} の定義がある`);
+const strings: string[] = [];
+collectStrings(cmd, strings);
+assert.ok(strings.length > 0);
+for (const s of strings) {
+assert.ok(!JAPANESE_RE.test(s), `/${name} の定義に日本語が含まれる: ${s}`);
+}
+}
+});
+
+test("定義: グループ名は英語の候補どおり（earthquake/tsunami/weather/water/infrastructure）", () => {
+assert.deepEqual(
+SUBSCRIBE_GROUPS.map((g) => g.name),
+["earthquake", "tsunami", "weather", "water", "infrastructure"],
+);
+for (const g of SUBSCRIBE_GROUPS) {
+assert.ok(!JAPANESE_RE.test(g.label), `ラベルが英語: ${g.label}`);
+}
+});
+
+test(
+"ハンドラ: /unsubscribe は購読を削除し、応答は ephemeral かつ英語",
+withStore(async (store) => {
+store.upsert({ guildId: "g1", channelId: "c1", notifyKinds: { quake: true } });
+const { interaction, replies } = fakeInteraction({ commandName: "unsubscribe", subcommand: "" });
+await handleInteraction(interaction, makeCtx(store));
+assert.equal(store.get("c1"), undefined);
+assert.equal(replies.length, 1);
+assert.equal(replies[0].ephemeral, true);
+assert.ok(replies[0].content?.includes("Removed this channel's subscription."));
+assert.ok(!JAPANESE_RE.test(replies[0].content ?? ""));
+}),
+);
+
+test(
+"ハンドラ: /unsubscribe は未購読でも ephemeral かつ英語で返す",
+withStore(async (store) => {
+const { interaction, replies } = fakeInteraction({ commandName: "unsubscribe", subcommand: "" });
+await handleInteraction(interaction, makeCtx(store));
+assert.equal(replies[0].ephemeral, true);
+assert.ok(replies[0].content?.includes("This channel has no subscription."));
+}),
+);
+
+test(
+"ハンドラ: /unsubscribe も権限が無ければ ephemeral かつ英語で拒否する",
+withStore(async (store) => {
+store.upsert({ guildId: "g1", channelId: "c1", notifyKinds: { quake: true } });
+const { interaction, replies } = fakeInteraction({ commandName: "unsubscribe", subcommand: "", canManage: false });
+await handleInteraction(interaction, makeCtx(store));
+assert.equal(replies[0].ephemeral, true);
+assert.ok(replies[0].content?.includes("You need the Manage Channels permission to use this command."));
+assert.ok(store.get("c1"));
 }),
 );
