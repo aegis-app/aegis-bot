@@ -79,11 +79,24 @@ export function resolvePowerOutageMunicipalities(
   const out: PowerOutageResolved[] = [];
   for (const muni of e.municipalities ?? []) {
     if (!muni || typeof muni.name !== "string" || muni.name === "") continue;
-    const entry = resolveMunicipality(master, {
+    // 📌 解決の順序は 完全一致 → 郡名プレフィックスを落とした
+    // 名前での一致。正規化はマスター検索にだけ使い、イベントの
+    // 名前（表示用）には手を入れない
+    let entry = resolveMunicipality(master, {
       prefCode: e.prefCode || null,
       prefName: e.prefName,
       cityName: muni.name,
     });
+    if (!entry) {
+      const stripped = stripCountyPrefix(muni.name);
+      if (stripped !== muni.name) {
+        entry = resolveMunicipality(master, {
+          prefCode: e.prefCode || null,
+          prefName: e.prefName,
+          cityName: stripped,
+        });
+      }
+    }
     if (!entry) continue;
     out.push({
       entry,
@@ -92,6 +105,28 @@ export function resolvePowerOutageMunicipalities(
     });
   }
   return out;
+}
+
+// 📌 郡名プレフィックスの除去。中国電力ネットワークのように、
+// 発表側が「熊毛郡 田布施町」（郡名＋空白＋町村名）の形で出す
+// ことがある。マスターは町村名だけ（「田布施町」）を持つため、
+// そのままでは名前解決できない。先頭の「<郡名>郡」＋任意の空白
+// （半角・全角）だけを落とす。誤爆を防ぐ条件は2つ:
+// - 郡名部分に市区町村の字（市区町村郡）を含まない（「郡山市」
+//   のように郡が先頭の名前は対象にならない）
+// - 残りが町・村で終わる場合だけ落とす。郡に属するのは町村だ
+//   けで市は郡に属さないため、「大和郡山市」（残りが「山市」）
+//   のような市名の一部を郡名と誤認しない
+// 除去後に何も残らなければ元の名前を返す（郡名だけの名前は
+// 落とさない）
+const COUNTY_PREFIX_RE = /^[^市区町村郡]+郡[ 　]*/;
+
+export function stripCountyPrefix(name: string): string {
+  const m = COUNTY_PREFIX_RE.exec(name);
+  if (!m) return name;
+  const rest = name.slice(m[0].length);
+  if (rest === "" || !/[町村]$/.test(rest)) return name;
+  return rest;
 }
 
 // 📋 停電レポートのパネル項目
@@ -139,7 +174,10 @@ export function powerOutagePanelItems(
     const top = [...resolved]
       .sort((a, b) => (b.muni.households ?? -1) - (a.muni.households ?? -1))
       .slice(0, 3)
-      .map((r) => (r.muni.householdsLabel ? `${r.entry.name} ${r.muni.householdsLabel}` : r.entry.name));
+      // 📌 表示名は発表側の元の名前のまま（郡名つきで解決した
+      // 市区町村も「熊毛郡 田布施町」と出す。正規化した名前は
+      // マスター検索専用）
+      .map((r) => (r.muni.householdsLabel ? `${r.muni.name} ${r.muni.householdsLabel}` : r.muni.name));
     items.push({
       label: recovered ? "復旧した市区町村" : "停電中の市区町村",
       sub: "Municipalities",
