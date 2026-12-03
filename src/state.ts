@@ -1,6 +1,7 @@
 // ==========================================
 // 📌 有効集合・遷移の状態トラッカー
 // ==========================================
+import { classifyRegion } from "./regions.js";
 import { eventIdentity } from "./types.js";
 import type {
   DamEvent,
@@ -61,6 +62,11 @@ import type {
 //   記録だけし、更新は記録済みの最大震度を上回った場合だけ通知する
 //   （古い電文の再配信が updatedAt を進めて届いても、新規通知として
 //   再投稿しないための Bot 側ガード。判断記録は DESIGN.md）
+// - quake（国外）: 千島・カムチャツカと台湾以外の国外地震は、
+//   M6.0 以上か、津波の可能性が示されている場合だけ通知する
+//   （日本語プロファイルの投稿ゲート。ハブの取り込み・保存、
+//   日次まとめ、/quake 検索は対象外で、抑制したイベントも
+//   集計・検索には残る。2026-12-03 の判断記録）
 
 export type TrackDecision =
   | { type: "notify"; change: "publish" | "change" }
@@ -193,6 +199,63 @@ export function weatherInfoSeriesKey(
   e: Pick<WeatherInfoEvent, "office" | "title">,
 ): string {
   return `${e.office}\n${e.title}`;
+}
+
+// ------------------------------------------
+// 🌍 国外地震の投稿ゲート（2026-12-03 の判断記録）
+// ------------------------------------------
+// 🌍 影響の無い遠方の地震まで投稿されていたため、日本語プロファイル
+// の投稿だけを地域と規模で絞る。千島・カムチャツカと台湾は日本への
+// 影響が近いため従来どおり全件投稿し、それ以外の地域は規模の下限
+// （既定 M6.0）以上か、津波の可能性が示されている場合だけ投稿する。
+// 値は既定を正とし、環境変数で上書きできる（運用調整用）。
+export interface ForeignQuakePolicy {
+  // 🌍 免除地域以外の国外地震を投稿するマグニチュードの下限
+  minMagnitude: number;
+}
+
+export const DEFAULT_FOREIGN_QUAKE_POLICY: ForeignQuakePolicy = {
+  minMagnitude: 6.0,
+};
+
+// 📌 環境変数からポリシーを読む。不正値の扱いは他のポリシーと同じ
+// （数値でない・負数は既定へ倒す）
+export function foreignQuakePolicyFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): ForeignQuakePolicy {
+  const v = Number(env["FOREIGN_QUAKE_MIN_MAGNITUDE"]);
+  return {
+    minMagnitude:
+      Number.isFinite(v) && v >= 0 ? v : DEFAULT_FOREIGN_QUAKE_POLICY.minMagnitude,
+  };
+}
+
+// 🌊 津波の可能性が「示されている」と言える tsunamiKind の値。
+// 語彙は閉じた集合（共通仕様）で、国外経路（USGS / EMSC / BMKG /
+// CWA）が出すのは {None, Warning, Unknown} のみであり、可能性を
+// 明確に示すのは Warning だけ。国内経路の Forecast / Advisory も
+// 可能性の明示なので含める。None（可能性なし）・NonEffective・
+// Checking（調査中）・Unknown（不明）は「示されている」とは
+// 言えないため満たさない
+const TSUNAMI_POTENTIAL_KINDS: ReadonlySet<string> = new Set([
+  "Warning",
+  "Advisory",
+  "Forecast",
+]);
+
+// 🌍 国外地震を投稿するか（日本語プロファイルの投稿ゲート）。
+// 国内地震は常に対象外（true）。地域分類は regions.ts の
+// classifyRegion（震源座標）で取る
+export function foreignQuakeShouldNotify(
+  e: Pick<QuakeEvent, "foreign" | "lat" | "lon" | "magnitude" | "tsunamiKind">,
+  policy: ForeignQuakePolicy = DEFAULT_FOREIGN_QUAKE_POLICY,
+): boolean {
+  if (!e.foreign) return true;
+  const region = classifyRegion(e.lat, e.lon);
+  // 📌 千島・カムチャツカと台湾は従来どおり全件投稿する
+  if (region === "kamchatka-kuril" || region === "taiwan") return true;
+  if (e.magnitude !== null && e.magnitude >= policy.minMagnitude) return true;
+  return TSUNAMI_POTENTIAL_KINDS.has(e.tsunamiKind);
 }
 
 // 🕐 地震の発生時刻（epoch ミリ秒）。表示（embeds/quake.ts）と同じく、
