@@ -20,7 +20,8 @@ import {
   stripCountyPrefix,
   POWER_OUTAGE_RECOVERED_FILL,
 } from "../src/maps/power-outage-map.js";
-import { mapCreditForSources } from "../src/maps/core.js";
+import { computeMapView, drawMunicipalityBoundaryUnderlay, mapCreditForSources } from "../src/maps/core.js";
+import { createCanvas } from "@napi-rs/canvas";
 import { MUNICIPALITY_POLYGON_CREDIT_SUFFIX } from "../src/maps/municipality-polygons.js";
 import {
   buildTelecomOutageMapPng,
@@ -291,6 +292,35 @@ test("power-outage recovered map uses the recovered fill", () => {
   const resolved = resolvePowerOutageMunicipalities(powerEvent({ status: "recovered" }), MUNICIPALITIES);
   assert.ok(resolved.length > 0);
   assert.ok(resolved.every((r) => r.color === POWER_OUTAGE_RECOVERED_FILL));
+});
+
+// 🏙️ 市区町村境界の下敷き: 広い範囲（都道府県規模）では表示範囲
+// 内の全市区町村を引き、狭い範囲では下地が高精度の単位境界線を
+// 既に引いているため二重描きしない
+test("municipality boundary underlay draws in-view municipalities only at wide spans", () => {
+  const ctx = createCanvas(960, 720).getContext("2d");
+  // 📐 広い画角（経度幅 4 度超）: 範囲と重なる2市区町村を引く
+  const wide = computeMapView(
+    [
+      { lat: 35.0, lon: 137.5 },
+      { lat: 37.5, lon: 140.5 },
+    ],
+    960,
+    720,
+  );
+  assert.equal(drawMunicipalityBoundaryUnderlay(ctx, wide, 0, 0, 960, 720, MUNI_POLYGONS), 2);
+  // 📐 狭い画角（経度幅 4 度以下）: 下地と二重になるため引かない
+  const narrow = computeMapView(
+    [
+      { lat: 36.3, lon: 138.95 },
+      { lat: 36.45, lon: 139.1 },
+    ],
+    960,
+    720,
+  );
+  assert.equal(drawMunicipalityBoundaryUnderlay(ctx, narrow, 0, 0, 960, 720, MUNI_POLYGONS), 0);
+  // 📐 マスターが無ければ何も引かない
+  assert.equal(drawMunicipalityBoundaryUnderlay(ctx, wide, 0, 0, 960, 720, null), 0);
 });
 
 // ------------------------------------------

@@ -13,11 +13,16 @@ import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { FONT_STACK } from "../src/fonts.js";
 import {
+  NOTE_LINE_H,
   OVERVIEW_Y,
   PANEL_W,
   fitValueFontSize,
+  panelItemContentBottom,
+  panelItemHeight,
   panelLayout,
+  panelNoteLines,
   wrapText,
+  type ReportPanelItem,
 } from "../src/maps/core.js";
 import { quakePanelItems } from "../src/maps/quake-map.js";
 import { riverPanelItems, riverThresholdLadder } from "../src/maps/river-map.js";
@@ -157,4 +162,53 @@ test("tsunami map title does not duplicate the grade label", () => {
   assert.equal(tsunamiMapTitle("MajorWarning"), "津波情報（大津波警報）");
   assert.equal(tsunamiMapTitle("Warning"), "津波情報（津波警報）");
   assert.equal(tsunamiMapTitle("Watch"), "津波情報（津波注意報）");
+});
+
+// 📝 パネル注記の折り返し: 2026-12-03 20:20 の本番停電マップで、
+// 市区町村リストが1行で描かれて右端で切れた（「留寿都村 約1」まで）。
+// 注記は値と同じくパネル幅で折り返し、配置モデルも行数分だけ伸びる
+test("panel notes wrap within the panel width and grow the layout", () => {
+  const note = "蘭越町 約90戸、弟子屈町 約30戸、留寿都村 約10戸";
+  const item: ReportPanelItem = {
+    label: "停電中の市区町村",
+    sub: "Municipalities",
+    values: ["3市区町村"],
+    kind: "value",
+    note,
+  };
+  const lines = panelNoteLines(item, ctx);
+  assert.ok(lines.length >= 2, `note wraps to multiple lines, got: ${lines.join("/")}`);
+  assert.equal(lines.join(""), note, "short note wraps without loss or ellipsis");
+  ctx.font = `14px ${FONT_STACK}`;
+  for (const line of lines) {
+    assert.ok(ctx.measureText(line).width <= PANEL_TEXT_W, `line too wide: ${line}`);
+  }
+  // 📐 配置モデル: 注記の行数分だけ下端とスロット高さが伸びる
+  const plain: ReportPanelItem = { ...item, note: undefined };
+  assert.equal(panelItemContentBottom(item), 73 + NOTE_LINE_H * (lines.length - 1));
+  assert.equal(panelItemHeight(item), 82 + NOTE_LINE_H * (lines.length - 1));
+  assert.ok(panelItemContentBottom(item) > panelItemContentBottom(plain));
+  // 📐 注記が無い項目は従来寸法のまま
+  assert.equal(panelItemContentBottom(plain), 53);
+  assert.equal(panelItemHeight(plain), 60);
+});
+
+// 📝 震源地の注記（地震の「N地点は位置を特定できず」等）も同じく
+// 折り返し、下端は値の行数と注記の行数の両方で伸びる
+test("epicenter notes wrap and extend the content bottom", () => {
+  const item: ReportPanelItem = {
+    label: "震源地",
+    sub: "Epicenter",
+    values: ["熊本県天草・芦北地方"],
+    kind: "epicenter",
+    note: "水俣市牧ノ内など3地点は位置を特定できず表示していません",
+  };
+  const lines = panelNoteLines(item, ctx);
+  assert.ok(lines.length >= 2, `note wraps, got: ${lines.join("/")}`);
+  assert.equal(panelItemContentBottom(item), 53 + 29 + NOTE_LINE_H * (lines.length - 1));
+  // 📐 行数上限を超える注記は「…」で省略を明示する（無言で切らない）
+  const long: ReportPanelItem = { ...item, note: "あ".repeat(200) };
+  const capped = panelNoteLines(long, ctx);
+  assert.equal(capped.length, 3);
+  assert.ok(capped[capped.length - 1].endsWith("…"));
 });
