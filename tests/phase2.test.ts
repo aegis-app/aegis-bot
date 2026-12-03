@@ -145,13 +145,21 @@ function river(over: Partial<RiverEvent> = {}): RiverEvent {
   } as RiverEvent;
 }
 
-test("トラッカー river: 氾濫注意以上への遷移と回復だけを通知する", () => {
-  const t = new EventStateTracker();
-  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "skip" });
+test("トラッカー river: 氾濫注意以上への悪化だけを通知する（2026-12-03 の量抑制）", () => {
+  // 🕐 クールダウン（既定3時間）を時計で制御する
+  let nowMs = 1_700_000_000_000;
+  const t = new EventStateTracker(() => nowMs);
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "skip" }); // 📌 下限未満
   assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "notify", change: "publish" });
-  assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "skip" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "skip" }); // 📌 横ばい
+  // 📌 2→3 の悪化はクールダウン中は抑える（最上位への到達だけが例外）。
+  // 抑えた悪化も比較基準は進むため、同じ深刻度の再送は悪化にならない
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 3 }), false), { type: "skip" });
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 2 }), false), { type: "skip" }); // 📌 低下
+  nowMs += 3 * 60 * 60 * 1000;
   assert.deepEqual(t.applyRiver(river({ stateSeverity: 3 }), false), { type: "notify", change: "publish" });
-  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "notify", change: "change" });
+  // 📌 回復は通知しない
+  assert.deepEqual(t.applyRiver(river({ stateSeverity: 1 }), false), { type: "skip" });
   // 📌 欠測（-1）は回復として扱わない
   const t2 = new EventStateTracker();
   t2.applyRiver(river({ stateSeverity: 3 }), false);

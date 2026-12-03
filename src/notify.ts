@@ -2,13 +2,19 @@
 // 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
 import type { EmbedBuilder } from "discord.js";
-import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent } from "./types.js";
+import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent, RiverEvent } from "./types.js";
 import { isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
-import { SubscriptionStore } from "./store.js";
+import { SubscriptionStore, type Subscription } from "./store.js";
 import { describeError } from "./log.js";
 import { formatPostLog } from "./post-log.js";
-import { EventStateTracker, telecomOutageShouldNotify, type TrackDecision } from "./state.js";
+import {
+  EventStateTracker,
+  riverDamPolicyFromEnv,
+  telecomOutageShouldNotify,
+  type RiverDamPolicy,
+  type TrackDecision,
+} from "./state.js";
 
 export { telecomOutageShouldNotify };
 import { buildQuakeEmbed, isQuakeDetailStage } from "./embeds/quake.js";
@@ -22,7 +28,7 @@ import { buildTornadoEmbed } from "./embeds/tornado.js";
 import { buildRecordRainEmbed } from "./embeds/record-rain.js";
 import { buildLinearRainEmbed } from "./embeds/linear-rain.js";
 import { buildVolcanoEmbed } from "./embeds/volcano.js";
-import { buildRiverEmbed } from "./embeds/river.js";
+import { buildRiverEmbed, buildRiverBatchEmbed } from "./embeds/river.js";
 import { buildDamEmbed } from "./embeds/dam.js";
 import { buildHeatEmbed, buildHeatAllReleasedEmbed } from "./embeds/heat.js";
 import { buildEvacuationEmbed } from "./embeds/evacuation.js";
@@ -187,6 +193,18 @@ export class Notifier {
     string,
     { messageId: string; maxScale: number; detailApplied: boolean; at: number }
   >();
+  // 🌊 河川の集約バッチ。水系名をキーに、窓（既定60秒）内に届いた
+  // 悪化イベントを観測所コード単位で保持する（同じ観測所は最も
+  // 深刻な版だけを残す）。窓の満了で1件にまとめて送る。メモリ
+  // 上のみの保持で、Bot の終了・再起動を跨ぐと未送信のバッチは
+  // 破棄される（判断記録に明記。窓は最大60秒のため喪失範囲は
+  // その分に限られる）
+  private readonly riverBatches = new Map<
+    string,
+    { events: Map<string, RiverEvent>; timer: ReturnType<typeof setTimeout> | null }
+  >();
+  // 🌊 河川・ダムの通知量抑制ポリシー（state.ts。環境変数で上書き可）
+  private readonly policy: RiverDamPolicy;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -195,8 +213,11 @@ export class Notifier {
     private readonly maps?: MapProvider,
     // 🕐 現在時刻の供給元（地震の古さガード用。テストで固定できる）
     now: () => number = () => Date.now(),
+    // 🌊 河川・ダムのポリシー（既定は環境変数から解決する）
+    policy: RiverDamPolicy = riverDamPolicyFromEnv(),
   ) {
-    this.state = new EventStateTracker(now);
+    this.policy = policy;
+    this.state = new EventStateTracker(now, policy);
     this.log = log ?? (() => {});
     this.now = now;
   }
@@ -216,6 +237,8 @@ export class Notifier {
         return this.state.applyHeat(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
+      case "dam":
+        return this.state.applyDam(event, replay);
       case "power-outage":
         return powerOutageShouldNotify(event)
           ? { type: "notify", change: "publish" }
@@ -254,6 +277,12 @@ export class Notifier {
       if (postedChannels > 0) {
         this.log(formatPostLog(event, postedChannels, this.now()));
       }
+      return;
+    }
+    // 🌊 河川は即時に送らず、水系単位の集約バッチへ回す（同一水系
+    // の悪化を窓の分だけ待って1件にまとめる。2026-12-03 の判断記録）
+    if (event.kind === "river") {
+      this.enqueueRiver(event);
       return;
     }
     const targets = this.store.targetsFor(event);
@@ -300,6 +329,78 @@ export class Notifier {
         `通知の送信に失敗しました (channel=${channelId}): ${describeError(err)}`,
       );
       return false;
+    }
+  }
+
+  // 🌊 河川の悪化を水系単位のバッチへ積む。窓はバッチの最初の
+  // イベントから数え、窓内の後続はタイマーを延長しない（雨の
+  // ピークで無期限に先送りされないため）。同じ観測所が窓内で
+  // さらに悪化した場合は、最も深刻な版だけを残す
+  private enqueueRiver(event: RiverEvent): void {
+    const key = event.systemName || event.riverName || "(水系不明)";
+    let batch = this.riverBatches.get(key);
+    if (!batch) {
+      batch = { events: new Map(), timer: null };
+      this.riverBatches.set(key, batch);
+    }
+    const prev = batch.events.get(event.stationCode);
+    if (!prev || event.stateSeverity >= prev.stateSeverity) {
+      batch.events.set(event.stationCode, event);
+    }
+    if (batch.timer === null) {
+      batch.timer = setTimeout(() => {
+        void this.flushRiverBatch(key);
+      }, this.policy.riverBatchWindowMs);
+      // 📌 バッチのタイマーだけでプロセスを生かし続けない
+      batch.timer.unref?.();
+    }
+  }
+
+  // 🌊 溜まっている河川バッチを全て即時に送る（テスト・検証用）
+  async flushRiverBatches(): Promise<void> {
+    for (const key of [...this.riverBatches.keys()]) {
+      await this.flushRiverBatch(key);
+    }
+  }
+
+  // 🌊 1水系分のバッチを1件の通知として送る。宛先はバッチ内の
+  // 各イベントの購読判定の和集合（河川の購読判定は種別の ON/OFF
+  // だけなので通常は全イベントで一致するが、判定は従来どおり
+  // イベント単位で通す）。Embed は1観測所なら従来の単独 Embed、
+  // 複数なら集約 Embed。地図は最も深刻な観測所のものを付ける
+  // （集約 Embed の一覧には全観測所が載る）
+  private async flushRiverBatch(key: string): Promise<void> {
+    const batch = this.riverBatches.get(key);
+    if (!batch) return;
+    this.riverBatches.delete(key);
+    if (batch.timer !== null) clearTimeout(batch.timer);
+    const events = [...batch.events.values()].sort((a, b) => b.stateSeverity - a.stateSeverity);
+    if (events.length === 0) return;
+    const representative = events[0];
+    const byChannel = new Map<string, Subscription>();
+    for (const e of events) {
+      for (const sub of this.store.targetsFor(e)) byChannel.set(sub.channelId, sub);
+    }
+    const targets = [...byChannel.values()];
+    if (targets.length === 0) return;
+    const embed = events.length === 1 ? buildRiverEmbed(events[0]) : buildRiverBatchEmbed(events);
+    let attachment: OutgoingAttachment | undefined;
+    if (this.maps) {
+      try {
+        attachment = (await this.maps.generate(representative)) ?? undefined;
+      } catch (err) {
+        this.log(
+          `地図の生成に失敗しました (kind=river): ${describeError(err)}`,
+        );
+      }
+      if (attachment) embed.setImage(`attachment://${attachment.name}`);
+    }
+    let postedChannels = 0;
+    for (const sub of targets) {
+      if (await this.trySend(sub.channelId, { embed, attachment })) postedChannels++;
+    }
+    if (postedChannels > 0) {
+      this.log(formatPostLog(representative, postedChannels, this.now()));
     }
   }
 
