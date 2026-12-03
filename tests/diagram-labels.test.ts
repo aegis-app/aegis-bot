@@ -312,9 +312,12 @@ test("市区町村ポリゴンの塗り: 色と出典クレジットが指定ど
     MUNICIPALITY_POLYGON_CREDIT_SUFFIX,
   );
   assert.equal(evacSpec?.colorByName?.get("四街道市"), "#8e24aa");
-  // 📌 クレジットは国土数値情報（N03）の出典を名指しする
-  assert.ok(MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("国土数値情報"));
-  assert.ok(MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("N03-2024"));
+  // 📌 クレジットは国土数値情報の出典を短い名前で名指しする
+  // （フッター短名ルール。正式な帰属表示は CREDITS.md が正で、
+  // 長文の帰属文は地図へ出さない）
+  assert.equal(MUNICIPALITY_POLYGON_CREDIT_SUFFIX, "／境界：国土数値情報");
+  assert.ok(!MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("N03"));
+  assert.ok(!MUNICIPALITY_POLYGON_CREDIT_SUFFIX.includes("を加工"));
 });
 
 function sedimentEvent(patch: Partial<SedimentEvent> = {}): SedimentEvent {

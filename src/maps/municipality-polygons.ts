@@ -33,9 +33,12 @@ export interface MunicipalityPolygonsMaster {
 }
 
 // 📝 市区町村ポリゴンの出典クレジット追記（国土数値情報利用
-// 約款の出典明示。塗った場合だけクレジットへ付く）
-export const MUNICIPALITY_POLYGON_CREDIT_SUFFIX =
-  "／境界：国土数値情報（行政区域データ）N03-2024（国土交通省）を加工";
+// 約款の出典明示。塗った場合だけクレジットへ付く）。
+// 📌 地図フッターはライセンスで必須の出典を短い名前だけで示す
+// 家族ルール（2026-12-02 決定、COMMON-SPEC §7）のため、ここも
+// 短名だけにする。正式な帰属表示（「国土数値情報（行政区域
+// データ）（国土交通省）を加工して作成」等）は CREDITS.md が正
+export const MUNICIPALITY_POLYGON_CREDIT_SUFFIX = "／境界：国土数値情報";
 
 /**
  * 🗺️ 市区町村のポリゴンを区域塗り用の表（名前 → ポリゴン、1件
