@@ -116,6 +116,26 @@ test("Embed タイムスタンプ: 発生時刻（JST）を設定する", () => 
   assert.equal(buildQuakeEmbed(quake({ time: "不明" })).toJSON().timestamp, undefined);
 });
 
+test("地震 Embed: 国外地震の有感情報は津波コメントと分け、専用項目で出す", () => {
+  // 📌 2026-12-03 の本番事象の回帰: BMKG の有感文が津波の見出しで
+  // 表示された。feltText は「有感情報」項目へ、説明文 (津波コメント)
+  // には入れない
+  const felt = "Gempa ini dirasakan untuk diteruskan pada masyarakat";
+  const embed = buildQuakeEmbed(
+    quake({ foreign: true, hypocenter: "インドネシア付近", tsunamiKind: "Unknown", tsunamiText: null, feltText: felt }),
+  ).toJSON();
+  const fields = Object.fromEntries((embed.fields ?? []).map((f) => [f.name, f.value]));
+  assert.equal(fields["有感情報"], felt);
+  assert.equal(embed.description, undefined);
+  // 📌 津波コメントがある場合は説明文が津波側、有感は項目側で共存する
+  const both = buildQuakeEmbed(
+    quake({ foreign: true, hypocenter: "インドネシア付近", tsunamiText: "津波の可能性を調査中", feltText: felt }),
+  ).toJSON();
+  const f2 = Object.fromEntries((both.fields ?? []).map((x) => [x.name, x.value]));
+  assert.equal(both.description, "津波の可能性を調査中");
+  assert.equal(f2["有感情報"], felt);
+});
+
 test("地震 Embed: 深さ 0 は「ごく浅い」、未判明（null）の項目は出さない", () => {
   const shallow = buildQuakeEmbed(quake({ depthKm: 0 })).toJSON();
   const f1 = Object.fromEntries((shallow.fields ?? []).map((f) => [f.name, f.value]));

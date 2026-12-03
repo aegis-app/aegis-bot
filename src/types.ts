@@ -103,6 +103,10 @@ export interface QuakeEvent extends A2sEventBase {
   tsunamiKind: string;
   // 🌊 電文コメントの原文。無ければ null
   tsunamiText: string | null;
+  // 📳 有感報告の原文 (BMKG の Dirasakan)。津波の見通しではないため
+  // tsunamiText とは別フィールドで届く (aegis-lib-foreign v0.1.2〜)。
+  // 旧ハブのイベントには無いため任意
+  feltText?: string | null;
   // 🌍 国外地震情報かどうか
   foreign: boolean;
   // 📌 issue の種別（DetailScale / ScalePrompt / Foreign 等）

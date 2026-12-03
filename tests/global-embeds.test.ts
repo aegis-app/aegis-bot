@@ -116,6 +116,25 @@ test("tsunami text adds a Tsunami field; unknown depth renders as Unknown", () =
   const fields = Object.fromEntries((data.fields ?? []).map((f) => [f.name, f.value]));
   assert.equal(fields["Depth"], "Unknown");
   assert.equal(fields["Tsunami"], "Tsunami forecast in effect for coastal areas.");
+  assert.equal(fields["Felt report"], undefined);
+});
+
+test("felt text renders as Felt report, never under Tsunami (2026-12-03 BMKG regression)", () => {
+  // 📌 Production incident: the BMKG felt sentence for the Indonesia
+  // M5.5 (2026-12-03 20:32) was posted in the Tsunami field. The
+  // felt text is the actual sentence shown in production.
+  const felt = "Gempa ini dirasakan untuk diteruskan pada masyarakat";
+  const only = buildAlertEmbed(makeQuake({ feltText: felt })).data;
+  const onlyFields = Object.fromEntries((only.fields ?? []).map((f) => [f.name, f.value]));
+  assert.equal(onlyFields["Felt report"], felt);
+  assert.equal(onlyFields["Tsunami"], undefined);
+  // 📌 Both texts present: each stays under its own label
+  const both = buildAlertEmbed(
+    makeQuake({ tsunamiText: "Tidak berpotensi tsunami", feltText: felt }),
+  ).data;
+  const bothFields = Object.fromEntries((both.fields ?? []).map((f) => [f.name, f.value]));
+  assert.equal(bothFields["Tsunami"], "Tidak berpotensi tsunami");
+  assert.equal(bothFields["Felt report"], felt);
 });
 
 test("alert footer names the actual source agencies", () => {
