@@ -17,6 +17,7 @@ import {
 } from "../src/maps/dam-map.js";
 import {
   buildEvacuationMapPng,
+  evacuationLadderSpec,
   evacuationMapCredit,
   evacuationPanelItems,
 } from "../src/maps/evacuation-map.js";
@@ -494,12 +495,36 @@ test("riverPanelItems: ヒーローは現在値で、基準水位はゲージが
   assert.ok(gauge);
   assert.equal(gauge.kind, "gauge");
   assert.equal(gauge.gauge?.currentLabel, "現在 3.42m");
-  // 📌 雨量観測所にはゲージも階段も付かず、10分雨量が付く
+  // 📌 雨量観測所には基準水位のゲージも階段も付かず、10分雨量が付く
   const rain = riverPanelItems(
     riverEvent({ metric: "rain", value: 12, rain10m: 3, levelState: "平常", stateSeverity: 0 }),
   );
   assert.equal(rain.find((i) => i.label === "基準水位"), undefined);
   assert.equal(rain.find((i) => i.label === "10分雨量")?.values[0], "3mm");
+});
+
+test("riverPanelItems: 雨量観測所は絶対スケールの雨量ゲージが付く", () => {
+  const items = riverPanelItems(
+    riverEvent({ metric: "rain", value: 55, rain10m: 9, levelState: "平常", stateSeverity: 0 }),
+  );
+  const gauge = items.find((i) => i.label === "雨量");
+  assert.ok(gauge);
+  assert.equal(gauge.kind, "gauge");
+  assert.equal(gauge.gauge?.current, 55);
+  assert.equal(gauge.gauge?.currentLabel, "現在 55mm");
+  assert.deepEqual(
+    gauge.gauge?.boundaries.map((b) => b.value),
+    [50, 80, 100],
+  );
+  // 📌 数値項目（現在値・10分雨量）は従来どおり残る
+  assert.equal(items[0].values[0], "55mm");
+  assert.equal(items.find((i) => i.label === "10分雨量")?.values[0], "9mm");
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  // 📌 欠測（現在値なし）ではゲージを出さない
+  const missing = riverPanelItems(
+    riverEvent({ metric: "rain", value: null, rain10m: null, levelState: "欠測", stateSeverity: -1 }),
+  );
+  assert.equal(missing.find((i) => i.label === "雨量"), undefined);
 });
 
 test("buildRiverMapPng: 河川が引ければ PNG、引けなければ null", async () => {
@@ -651,7 +676,7 @@ test("buildRiverMapPng: ゲージ・フォールバックの各形で PNG にな
     RIVERS,
   );
   assert.ok(missing);
-  // 📌 雨量観測所（ゲージなし・10分雨量）
+  // 📌 雨量観測所（雨量ゲージ・10分雨量）
   const rain = await buildRiverMapPng(
     riverEvent({ metric: "rain", value: 12, rain10m: 3, levelState: "平常", stateSeverity: 0 }),
     RIVERS,
@@ -886,7 +911,9 @@ test("evacuationPanelItems: ヒーローは警戒レベルで、地区と世帯�
   assert.equal(items[0].values[0], "レベル4 避難指示");
   assert.equal(items[0].color, "#8e24aa");
   assert.equal(items.find((i) => i.label === "対象地区")?.values[0], "1地区");
-  assert.equal(items.find((i) => i.label === "対象世帯数・人数")?.values[0], "464世帯 / 996人");
+  // 📌 ラダーが付く場合は対象世帯数・人数が間引き対象になる
+  // （従来からの指定どおり。Embed には残る）
+  assert.equal(items.find((i) => i.label === "対象世帯数・人数"), undefined);
   // 📌 解除は灰色の解除表示、レベル不明の発令はオレンジの発令中
   const lifted = evacuationPanelItems(evacuationEvent({ status: "lifted", maxLevel: null }));
   assert.equal(lifted[0].values[0], "解除");
@@ -894,6 +921,43 @@ test("evacuationPanelItems: ヒーローは警戒レベルで、地区と世帯�
   const noLevel = evacuationPanelItems(evacuationEvent({ maxLevel: null }));
   assert.equal(noLevel[0].values[0], "発令中");
   assert.equal(noLevel[0].color, "#ef6c00");
+  // 📌 ラダーが無い場合は対象世帯数・人数も従来どおり付く
+  assert.equal(noLevel.find((i) => i.label === "対象世帯数・人数")?.values[0], "464世帯 / 996人");
+});
+
+test("evacuationLadderSpec: 最大レベルの段を示し、解除・不明では出さない", () => {
+  const spec = evacuationLadderSpec(evacuationEvent());
+  assert.ok(spec);
+  assert.equal(spec.steps.length, 5);
+  assert.equal(spec.currentIndex, 3);
+  assert.equal(spec.steps[3].label, "レベル4 避難指示");
+  assert.equal(spec.steps[4].label, "レベル5 緊急安全確保");
+  // 📌 公式スキームの強調段（レベル4・5）
+  assert.equal(spec.steps[3].emphasized, true);
+  assert.equal(spec.steps[4].emphasized, true);
+  assert.equal(spec.steps[2].emphasized, false);
+  // 📌 色は Embed 正典と一致（3=赤／4=紫／5=黒）
+  assert.equal(spec.steps[2].color, "#d32f2f");
+  assert.equal(spec.steps[3].color, "#8e24aa");
+  assert.equal(spec.steps[4].color, "#212121");
+  // 📌 レベル5の段色（黒）は暗地で読めないため強調ラベルは明色
+  assert.equal(spec.steps[4].labelColor, "#e0e0e0");
+  const l5 = evacuationLadderSpec(evacuationEvent({ maxLevel: 5 }));
+  assert.equal(l5?.currentIndex, 4);
+  assert.equal(evacuationLadderSpec(evacuationEvent({ status: "lifted", maxLevel: null })), null);
+  assert.equal(evacuationLadderSpec(evacuationEvent({ maxLevel: null })), null);
+});
+
+test("evacuationPanelItems: 発令中はラダーが付き、解除・不明では付かない", () => {
+  const items = evacuationPanelItems(evacuationEvent());
+  const ladder = items.find((i) => i.kind === "ladder");
+  assert.ok(ladder);
+  assert.equal(ladder.ladder?.currentIndex, 3);
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  const lifted = evacuationPanelItems(evacuationEvent({ status: "lifted", maxLevel: null }));
+  assert.equal(lifted.find((i) => i.kind === "ladder"), undefined);
+  const noLevel = evacuationPanelItems(evacuationEvent({ maxLevel: null }));
+  assert.equal(noLevel.find((i) => i.kind === "ladder"), undefined);
 });
 
 test("evacuationMapCredit: 出典は由来で出し分ける", () => {
