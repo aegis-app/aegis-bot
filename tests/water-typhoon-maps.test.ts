@@ -96,16 +96,18 @@ const MUNICIPALITIES: MunicipalitiesMaster["municipalities"] = {
 };
 
 // 🏞️ テスト用の河川マスター（多摩川下流の形を模した線）
-const RIVERS: RiversMaster["rivers"] = {
-  多摩川: {
-    lines: [
-      [
-        [139.4, 35.6],
-        [139.55, 35.62],
-        [139.68, 35.58],
-        [139.78, 35.53],
+const RIVERS: RiversMaster = {
+  rivers: {
+    多摩川: {
+      lines: [
+        [
+          [139.4, 35.6],
+          [139.55, 35.62],
+          [139.68, 35.58],
+          [139.78, 35.53],
+        ],
       ],
-    ],
+    },
   },
 };
 

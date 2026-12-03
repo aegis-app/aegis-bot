@@ -26,7 +26,7 @@ import {
   type ReportPanelItem,
 } from "./core.js";
 import {
-  resolveRiverLinesByNames,
+  resolveRiverLinesForSystem,
   riverAnchors,
   riverLineUnderlay,
   riverOverviewLines,
@@ -190,10 +190,10 @@ function buildDamPanelItems(e: DamEvent, spec: PanelGaugeSpec | null): ReportPan
  */
 export async function buildDamMapPng(
   e: DamEvent,
-  rivers: RiversMaster["rivers"] | null,
+  master: RiversMaster | null,
   opts: { now?: Date } = {},
 ): Promise<Buffer | null> {
-  const resolved = resolveRiverLinesByNames([e.riverName], rivers);
+  const resolved = resolveRiverLinesForSystem(e.systemName, e.riverName, master);
   if (resolved.length === 0) return null;
   const anchors = riverAnchors(resolved);
   if (anchors.length === 0) return null;

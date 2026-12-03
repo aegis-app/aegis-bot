@@ -19,8 +19,13 @@ import {
   type ReportPanelItem,
 } from "./core.js";
 
-// 📦 A2S /v1/master/rivers の形式（ポリラインは [経度, 緯度]）
+// 📦 A2S /v1/master/rivers の形式（ポリラインは [経度, 緯度]）。
+// v2 (ハブ判断記録 42) は (水系名, 河川名) キーの systems を正とし、
+// 河川名だけのフォールバック索引 rivers を併せ持つ。v1 形式
+// (systems 無し) もそのまま読める
 export interface RiversMaster {
+  version?: string;
+  systems?: Record<string, Record<string, { lines: [number, number][][] }>>;
   rivers: Record<string, { lines: [number, number][][] }>;
 }
 
@@ -114,6 +119,28 @@ export function resolveRiverLinesByNames(
     }
   }
   return out;
+}
+
+/**
+ * 🏞️ 水系名と河川名でマスターを引く（河川観測値・ダム諸量用）。
+ * v2 マスターの systems に (水系名, 河川名) があればその線を
+ * 返し、同名河川の混線を水系で断ち切る。systems に無い場合
+ * （v1 マスター、水系の表記ゆれ等）は河川名だけの従来解決へ
+ * 倒す。どちらでも線は主クラスタに限る（混線への防御として
+ * 併用する）。
+ */
+export function resolveRiverLinesForSystem(
+  systemName: string | null | undefined,
+  riverName: string,
+  master: RiversMaster | null,
+): { name: string; lines: [number, number][][] }[] {
+  if (!master) return [];
+  const entry =
+    systemName && master.systems ? master.systems[systemName]?.[riverName] : undefined;
+  if (entry && Array.isArray(entry.lines) && entry.lines.length > 0) {
+    return [{ name: riverName, lines: mainLineCluster(entry.lines) }];
+  }
+  return resolveRiverLinesByNames([riverName], master.rivers ?? null);
 }
 
 /**
