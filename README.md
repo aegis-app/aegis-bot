@@ -72,7 +72,7 @@ inventory and the decision log.
 
 | Command | Description | Notes |
 |---|---|---|
-| `/subscribe` | Start notifications in this channel | Per-kind on/off (all 19 kinds) and minimum intensity. Requires the Manage Channel permission |
+| `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 19 kinds), grouped by category; the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. Requires the Manage Channel permission |
 | `/unsubscribe` | Stop notifications in this channel | Requires the Manage Channel permission |
 | `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of all 9 master datasets (index re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
