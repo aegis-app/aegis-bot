@@ -354,11 +354,18 @@ test("国外地震の同程度の更新は二重投稿しない（2026-12-02 台
   try {
     // 📌 先に CWA 版が届いて投稿され、その直後にハブが EMSC を
     // 統合した同じ系列が再配信される（震度は同じ 4）
+    // 📌 座標とマグニチュードは実イベント（台湾東部海域 M4.5）に
+    // 合わせる。従来のフィクスチャは詳細報の既定形（天草灘の座標・
+    // M3.8）のまま foreign だけを付け替えており、国外地震の投稿
+    // ゲート（地域は座標で分類する）では台湾として扱えなかった
     const cwaOnly = detailQuake({
       foreign: true,
       issueType: "Foreign",
       originTime: "2026/12/02 13:32:19",
       hypocenter: "宜蘭縣政府南南東方 38.8 公里（位於臺灣東部海域）",
+      magnitude: 4.5,
+      lat: 23.9,
+      lon: 122.0,
       source: "cwa",
       sources: ["cwa"],
       updatedAt: "2026-12-02T04:41:30.000Z",
@@ -368,6 +375,9 @@ test("国外地震の同程度の更新は二重投稿しない（2026-12-02 台
       issueType: "Foreign",
       originTime: "2026/12/02 13:32:19",
       hypocenter: "TAIWAN",
+      magnitude: 4.5,
+      lat: 23.9,
+      lon: 122.0,
       source: "emsc",
       sources: ["cwa", "emsc"],
       updatedAt: "2026-12-02T04:41:59.000Z",
@@ -384,12 +394,19 @@ test("国外地震の同程度の更新は二重投稿しない（2026-12-02 台
 test("国外地震でも最大震度が上がれば新規投稿する", async () => {
   const { notifier, sender, cleanup } = makeNotifier();
   try {
+    // 📌 座標とマグニチュードは投稿ゲートを通る実形（インドネシア
+    // M6.2）に合わせる。本テストの主題は系列の振る舞い（震度上昇で
+    // 新規投稿）であり、ゲート自体の境界は foreign-quake-gate.test.ts
+    // が固定する
     const foreign = (maxScale: number, updatedAt: string): QuakeEvent =>
       detailQuake({
         foreign: true,
         issueType: "Foreign",
         originTime: "2026/11/29 21:48:00",
         hypocenter: "インドネシア付近",
+        magnitude: 6.2,
+        lat: -2.5,
+        lon: 118.5,
         maxScale,
         updatedAt,
       });
