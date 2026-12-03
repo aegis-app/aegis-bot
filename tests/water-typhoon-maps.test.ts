@@ -23,6 +23,7 @@ import {
 } from "../src/maps/municipalities.js";
 import {
   buildRiverMapPng,
+  riverGaugeSpec,
   riverPanelItems,
   riverThresholdLadder,
   riverValueLabel,
@@ -44,7 +45,18 @@ import {
   typhoonTrackAnchors,
   typhoonTrackPoints,
 } from "../src/maps/typhoon-map.js";
-import { computeMapView, MAP_H, MAP_W, projectInView, TILE_SIZE, VIEW_MARGIN } from "../src/maps/core.js";
+import {
+  computeMapView,
+  gaugeMarkerY,
+  MAP_H,
+  MAP_W,
+  OVERVIEW_Y,
+  panelLayout,
+  planGaugeLabelYs,
+  projectInView,
+  TILE_SIZE,
+  VIEW_MARGIN,
+} from "../src/maps/core.js";
 import type {
   DamEvent,
   EvacuationEvent,
@@ -466,14 +478,15 @@ test("riverThresholdLadder: 基準水位の昇順に現在値を差し込む", (
   );
 });
 
-test("riverPanelItems: ヒーローは現在値で、基準水位の階段が付く", () => {
+test("riverPanelItems: ヒーローは現在値で、基準水位はゲージが付く", () => {
   const items = riverPanelItems(riverEvent());
   assert.equal(items[0].kind, "big");
   assert.equal(items[0].values[0], "3.42m");
-  const ladder = items.find((i) => i.label === "基準水位");
-  assert.ok(ladder);
-  assert.match(ladder.values[0], /現在 3\.42m/);
-  // 📌 雨量観測所には階段が付かず、10分雨量が付く
+  const gauge = items.find((i) => i.label === "基準水位");
+  assert.ok(gauge);
+  assert.equal(gauge.kind, "gauge");
+  assert.equal(gauge.gauge?.currentLabel, "現在 3.42m");
+  // 📌 雨量観測所にはゲージも階段も付かず、10分雨量が付く
   const rain = riverPanelItems(
     riverEvent({ metric: "rain", value: 12, rain10m: 3, levelState: "平常", stateSeverity: 0 }),
   );
@@ -490,6 +503,152 @@ test("buildRiverMapPng: 河川が引ければ PNG、引けなければ null", as
   // 📌 座標つき（将来のマスタ）の場合も PNG になる
   const withCoord = await buildRiverMapPng(riverEvent({ lat: 35.62, lon: 139.55 }), RIVERS);
   assert.ok(withCoord);
+});
+
+test("riverGaugeSpec: 全基準水位があれば帯と境界が状態色で並ぶ", () => {
+  const spec = riverGaugeSpec(riverEvent());
+  assert.ok(spec);
+  // 📐 スケールは幅 4m の両端に 25%（1m）ずつの余白
+  assert.equal(spec.min, 0);
+  assert.equal(spec.max, 6);
+  assert.equal(spec.baseColor, "#42a5f5");
+  assert.deepEqual(
+    spec.boundaries.map((b) => [b.label, b.color]),
+    [
+      ["待機 1m", "#f9a825"],
+      ["注意 2m", "#ef6c00"],
+      ["避難判断 3m", "#e64a19"],
+      ["危険 4m", "#d32f2f"],
+      ["発生 5m", "#8e24aa"],
+    ],
+  );
+  assert.equal(spec.current, 3.42);
+  assert.equal(spec.currentLabel, "現在 3.42m");
+});
+
+test("riverGaugeSpec: 一部の基準水位だけでも出せるものだけで作る", () => {
+  const spec = riverGaugeSpec(
+    riverEvent({ thresholds: { standby: null, caution: 2, refuge: null, danger: 4, flood: null } }),
+  );
+  assert.ok(spec);
+  assert.deepEqual(
+    spec.boundaries.map((b) => b.label),
+    ["注意 2m", "危険 4m"],
+  );
+  // 📐 スケールは設定のある基準水位（2〜4m）の両端に 25% ずつ
+  assert.equal(spec.min, 1.5);
+  assert.equal(spec.max, 4.5);
+});
+
+test("riverGaugeSpec: 同じ値の基準水位は1境界へ寄せ、色は深刻度の高い側", () => {
+  const spec = riverGaugeSpec(
+    riverEvent({
+      value: 2.5,
+      thresholds: { standby: 2, caution: 2, refuge: null, danger: null, flood: null },
+    }),
+  );
+  assert.ok(spec);
+  assert.equal(spec.boundaries.length, 1);
+  assert.equal(spec.boundaries[0].label, "待機・注意 2m");
+  assert.equal(spec.boundaries[0].color, "#ef6c00");
+  // 📐 基準水位が1つだけ（幅 0）でもスケールが潰れない
+  assert.ok(spec.min < 2 && spec.max > 2);
+});
+
+test("riverGaugeSpec: 雨量・欠測・基準水位なしでは null（文字の階段へ倒す）", () => {
+  assert.equal(
+    riverGaugeSpec(riverEvent({ metric: "rain", value: 12, levelState: "平常", stateSeverity: 0 })),
+    null,
+  );
+  assert.equal(riverGaugeSpec(riverEvent({ value: null, levelState: "欠測", stateSeverity: -1 })), null);
+  assert.equal(
+    riverGaugeSpec(
+      riverEvent({ thresholds: { standby: null, caution: null, refuge: null, danger: null, flood: null } }),
+    ),
+    null,
+  );
+});
+
+test("riverPanelItems: ゲージが出せる場合は階段の代わりにゲージ項目になる", () => {
+  const items = riverPanelItems(riverEvent());
+  const gauge = items.find((i) => i.label === "基準水位");
+  assert.ok(gauge);
+  assert.equal(gauge.kind, "gauge");
+  assert.equal(gauge.gauge?.boundaries.length, 5);
+  // 📌 数値情報（現在値・状態・観測所・観測時刻）は従来どおり残る
+  assert.deepEqual(
+    items.map((i) => i.label),
+    ["現在水位", "状態", "観測所", "基準水位", "観測時刻"],
+  );
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  // 📌 一部の基準水位でもゲージになる
+  const partial = riverPanelItems(
+    riverEvent({ thresholds: { standby: null, caution: 2, refuge: null, danger: 4, flood: null } }),
+  );
+  assert.equal(partial.find((i) => i.label === "基準水位")?.kind, "gauge");
+});
+
+test("riverPanelItems: 欠測では従来の文字の階段へ戻る", () => {
+  const items = riverPanelItems(riverEvent({ value: null, levelState: "欠測", stateSeverity: -1 }));
+  const ladder = items.find((i) => i.label === "基準水位");
+  assert.ok(ladder);
+  assert.equal(ladder.kind, "epicenter");
+  assert.match(ladder.values[0], /待機 1m/);
+});
+
+test("gaugeMarkerY: スケール外の現在値は端へクランプして方向を返す", () => {
+  const spec = riverGaugeSpec(riverEvent());
+  assert.ok(spec);
+  const top = 100;
+  const mid = gaugeMarkerY(spec, 3.42, top);
+  assert.equal(mid.clamped, null);
+  assert.ok(mid.y > top && mid.y < top + 74);
+  // 📌 最高の基準水位を超えた現在値（6.1m）は上端へクランプ
+  const above = gaugeMarkerY(spec, 6.1, top);
+  assert.equal(above.clamped, "above");
+  assert.equal(above.y, top);
+  const below = gaugeMarkerY(spec, -1, top);
+  assert.equal(below.clamped, "below");
+  assert.equal(below.y, top + 74);
+});
+
+test("planGaugeLabelYs: 密集した境界ラベルは間隔を保って本体の内側に収まる", () => {
+  // 📌 境界が下端近くに密集したケース（y がほぼ同じ）
+  const ys = planGaugeLabelYs([170, 171, 172, 173], 100, 174);
+  for (let i = 1; i < ys.length; i++) {
+    assert.ok(ys[i] - ys[i - 1] >= 13, `label ${i} keeps the gap`);
+  }
+  assert.ok(ys[0] >= 100 && ys[ys.length - 1] <= 174);
+  // 📌 間隔が十分なら元の位置のまま
+  assert.deepEqual(planGaugeLabelYs([110, 140, 165], 100, 174), [110, 140, 165]);
+});
+
+test("buildRiverMapPng: ゲージ・フォールバックの各形で PNG になる", async () => {
+  // 📌 一部の基準水位（ゲージ）
+  const partial = await buildRiverMapPng(
+    riverEvent({ thresholds: { standby: null, caution: 2, refuge: null, danger: 4, flood: null } }),
+    RIVERS,
+  );
+  assert.ok(partial);
+  assert.deepEqual(pngSize(partial), { w: 1280, h: 720 });
+  // 📌 現在値が最高の基準水位を超える（マーカーはクランプ描画）
+  const above = await buildRiverMapPng(
+    riverEvent({ value: 6.1, levelState: "氾濫発生水位超過", stateSeverity: 5 }),
+    RIVERS,
+  );
+  assert.ok(above);
+  // 📌 欠測（文字の階段へフォールバック）
+  const missing = await buildRiverMapPng(
+    riverEvent({ value: null, levelState: "欠測", stateSeverity: -1 }),
+    RIVERS,
+  );
+  assert.ok(missing);
+  // 📌 雨量観測所（ゲージなし・10分雨量）
+  const rain = await buildRiverMapPng(
+    riverEvent({ metric: "rain", value: 12, rain10m: 3, levelState: "平常", stateSeverity: 0 }),
+    RIVERS,
+  );
+  assert.ok(rain);
 });
 
 // ------------------------------------------

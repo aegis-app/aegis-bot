@@ -735,6 +735,37 @@ export interface MapPoint {
   labelDropIfBlocked?: boolean;
 }
 
+// 📏 水位ゲージの境界（基準水位1件分）。この境界より上の帯は、
+// その水位帯に入ったときの状態色で塗る
+export interface PanelGaugeBoundary {
+  // 📌 境界の値（スケール座標）
+  value: number;
+  // 📝 境界のラベル（名称＋数値。例: 「危険 4m」）
+  label: string;
+  // 🎨 この境界より上の帯の色
+  color: string;
+}
+
+// 📏 水位ゲージの指定（パネル項目 kind="gauge" が持つ）。
+// スケールは [min, max] で、境界列の外側（最低の基準水位より下・
+// 最高の基準水位より上）まで余白を持たせた範囲をビルダー側が
+// 決める。現在値がスケール外なら描画時に端へクランプし、
+// 端に三角の印を付ける（値を偽らないため、ラベルは実値を出す）
+export interface PanelGaugeSpec {
+  // 📌 スケール下限
+  min: number;
+  // 📌 スケール上限
+  max: number;
+  // 🎨 最下の境界より下の帯の色（平常の状態色）
+  baseColor: string;
+  // 📌 境界列（値の昇順）
+  boundaries: PanelGaugeBoundary[];
+  // 📌 現在値
+  current: number;
+  // 📝 現在値のラベル（例: 「現在 3.42m」）
+  currentLabel: string;
+}
+
 export interface ReportPanelItem {
   // 📝 項目名（日本語）
   label: string;
@@ -743,13 +774,15 @@ export interface ReportPanelItem {
   // 📝 値（複数行になる場合は複数要素）
   values: string[];
   // 📌 項目の種別
-  kind: "big" | "date" | "epicenter" | "grade" | "value";
+  kind: "big" | "date" | "epicenter" | "grade" | "value" | "gauge";
   // 📝 補足（任意）
   note?: string;
   // 📌 区分バンドの色（grade のみ）
   color?: string;
   // 📐 折り返しの最大行数（epicenter のみ。既定 2）
   maxLines?: number;
+  // 📏 水位ゲージの指定（gauge のみ）
+  gauge?: PanelGaugeSpec;
 }
 
 // 🕐 日時文字列をパネルの日付項目用に [日付, 時刻] へ分ける
@@ -776,8 +809,161 @@ export function drawLabelRect(ctx: SKRSContext2D, label: PlacedPointLabel, ox: n
 }
 
 // ------------------------------------------
+// 📏 水位ゲージのジオメトリ（項目内の相対座標）
+// ------------------------------------------
+// 📐 本体は項目見出しの下（+28）から GAUGE_BODY_H の高さで置く。
+// 左に境界ラベル（右寄せ）、中央に帯、右に現在値ラベルを並べる
+export const GAUGE_BODY_TOP = 28;
+export const GAUGE_BODY_H = 74;
+// 📐 境界ラベルの最小間隔（12px フォントの行高相当）
+export const GAUGE_LABEL_GAP = 13;
+// 📐 境界ラベルの右端（項目左端からの相対 px）。この左側に
+// ラベルを右寄せで置く
+export const GAUGE_LABEL_RIGHT = 148;
+// 📐 帯の左端と幅（項目左端からの相対 px）
+export const GAUGE_BAR_X = 160;
+export const GAUGE_BAR_W = 30;
+
+/**
+ * 📏 値をゲージ本体内の Y へ写す（純粋関数）。スケール外の値は
+ * 本体の端へクランプし、clamped に方向（"above" = 上限超え、
+ * "below" = 下限未満）を返す。クランプしてもラベルは実値を
+ * 出すため、ここでは座標だけを丸める。
+ */
+export function gaugeMarkerY(
+  spec: PanelGaugeSpec,
+  value: number,
+  bodyTop: number,
+): { y: number; clamped: "above" | "below" | null } {
+  const t = (spec.max - value) / (spec.max - spec.min);
+  if (t < 0) return { y: bodyTop, clamped: "above" };
+  if (t > 1) return { y: bodyTop + GAUGE_BODY_H, clamped: "below" };
+  return { y: bodyTop + t * GAUGE_BODY_H, clamped: null };
+}
+
+/**
+ * 📏 境界ラベルの Y 配置を計画する（純粋関数）。境界の Y
+ * （desired、入力順）を、最小間隔 GAUGE_LABEL_GAP を保ちながら
+ * [top, bottom] の内側へ寄せる。前方パスで間隔を確保し、
+ * 下端からはみ出す場合は後方パスで引き上げる。戻り値は入力と
+ * 同じ順序のラベル中心 Y。
+ */
+export function planGaugeLabelYs(desired: number[], top: number, bottom: number): number[] {
+  const half = 6;
+  const lo = top + half;
+  const hi = bottom - half;
+  const order = desired.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y);
+  const ys = order.map((o) => Math.min(hi, Math.max(lo, o.y)));
+  for (let i = 1; i < ys.length; i++) {
+    ys[i] = Math.max(ys[i], ys[i - 1] + GAUGE_LABEL_GAP);
+  }
+  if (ys.length > 0 && ys[ys.length - 1] > hi) {
+    ys[ys.length - 1] = hi;
+    for (let i = ys.length - 2; i >= 0; i--) {
+      ys[i] = Math.min(ys[i], ys[i + 1] - GAUGE_LABEL_GAP);
+    }
+  }
+  const result = new Array<number>(desired.length);
+  order.forEach((o, k) => {
+    result[o.i] = ys[k];
+  });
+  return result;
+}
+
+// ------------------------------------------
 // 📋 右パネルを描く
 // ------------------------------------------
+// 📏 水位ゲージを描く（パネル項目 kind="gauge" の本体）。
+// 帯は下端（baseColor）から境界ごとの状態色で積み、境界には
+// 区切り線と目盛り、左に数値ラベル（重なる場合は引き出し線で
+// ずらす）、右に現在値のラベルを出す
+function drawGauge(ctx: SKRSContext2D, spec: PanelGaugeSpec, x: number, y: number): void {
+  const bodyTop = y + GAUGE_BODY_TOP;
+  const bodyBottom = bodyTop + GAUGE_BODY_H;
+  const barX = x + GAUGE_BAR_X;
+  // 🎨 帯: [min, 境界1, …, max] の区間を下から順に塗る
+  const cuts = [spec.min, ...spec.boundaries.map((b) => b.value), spec.max];
+  const colors = [spec.baseColor, ...spec.boundaries.map((b) => b.color)];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const yTop = gaugeMarkerY(spec, cuts[i + 1], bodyTop).y;
+    const yBottom = gaugeMarkerY(spec, cuts[i], bodyTop).y;
+    if (yBottom - yTop <= 0) continue;
+    ctx.fillStyle = colors[i];
+    ctx.fillRect(barX, yTop, GAUGE_BAR_W, yBottom - yTop);
+  }
+  ctx.strokeStyle = "rgba(255,255,255,0.4)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(barX, bodyTop, GAUGE_BAR_W, GAUGE_BODY_H);
+  // 📏 境界の区切り線と目盛り。ラベルは planGaugeLabelYs で
+  // 重ならない位置へ寄せ、ずれた分は引き出し線で結ぶ
+  const bounds = spec.boundaries.map((b) => ({ b, y: gaugeMarkerY(spec, b.value, bodyTop).y }));
+  const labelYs = planGaugeLabelYs(
+    bounds.map((d) => d.y),
+    bodyTop,
+    bodyBottom,
+  );
+  bounds.forEach((d, i) => {
+    ctx.strokeStyle = "rgba(11,15,20,0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(barX, d.y);
+    ctx.lineTo(barX + GAUGE_BAR_W, d.y);
+    ctx.stroke();
+    ctx.strokeStyle = d.b.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(barX - 6, d.y);
+    ctx.lineTo(barX, d.y);
+    ctx.stroke();
+    if (Math.abs(labelYs[i] - d.y) > 2) {
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(barX - 6, d.y);
+      ctx.lineTo(x + GAUGE_LABEL_RIGHT + 4, labelYs[i]);
+      ctx.stroke();
+    }
+  });
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = "#dfe9f5";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  bounds.forEach((d, i) => {
+    ctx.fillText(d.b.label, x + GAUGE_LABEL_RIGHT, labelYs[i]);
+  });
+  // 📍 現在値: 白いマーカー線。スケール外なら端へクランプし、
+  // 帯の内側に三角の印を付ける（ラベルは実値のまま出す）
+  const marker = gaugeMarkerY(spec, spec.current, bodyTop);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(barX - 8, marker.y);
+  ctx.lineTo(barX + GAUGE_BAR_W + 8, marker.y);
+  ctx.stroke();
+  if (marker.clamped) {
+    const cx = barX + GAUGE_BAR_W / 2;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    if (marker.clamped === "above") {
+      ctx.moveTo(cx, bodyTop + 1);
+      ctx.lineTo(cx - 6, bodyTop + 9);
+      ctx.lineTo(cx + 6, bodyTop + 9);
+    } else {
+      ctx.moveTo(cx, bodyBottom - 1);
+      ctx.lineTo(cx - 6, bodyBottom - 9);
+      ctx.lineTo(cx + 6, bodyBottom - 9);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.font = `bold 14px ${FONT}`;
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  const labelY = Math.min(bodyBottom - 7, Math.max(bodyTop + 7, marker.y));
+  ctx.fillText(spec.currentLabel, barX + GAUGE_BAR_W + 10, labelY);
+  ctx.textBaseline = "alphabetic";
+}
+
 export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: number[]): void {
   ctx.fillStyle = PANEL_BG;
   ctx.fillRect(PANEL_X, 0, PANEL_W, H);
@@ -847,6 +1033,10 @@ export function drawPanel(ctx: SKRSContext2D, items: ReportPanelItem[], ys: numb
           ctx.font = `14px ${FONT}`;
           ctx.fillText(item.note, x, y + 16 + 34 + 22);
         }
+        break;
+      }
+      case "gauge": {
+        if (item.gauge) drawGauge(ctx, item.gauge, x, y);
         break;
       }
     }
@@ -958,6 +1148,9 @@ export function panelItemContentBottom(item: ReportPanelItem, ctx: SKRSContext2D
       // 📌 値のベースライン +50。注記がある場合は注記の
       // ベースライン +72 が下端になる
       return item.note ? 73 : 53;
+    case "gauge":
+      // 📌 ゲージ本体の下端（見出しの下 +28 から高さ 74）
+      return GAUGE_BODY_TOP + GAUGE_BODY_H;
   }
 }
 
@@ -980,6 +1173,9 @@ export function panelItemHeight(item: ReportPanelItem, ctx: SKRSContext2D = meas
       return panelItemContentBottom(item, ctx) + 10;
     case "value":
       return item.note ? 82 : 60;
+    case "gauge":
+      // 📌 中身の下端 + 8
+      return GAUGE_BODY_TOP + GAUGE_BODY_H + 8;
   }
 }
 

@@ -119,11 +119,28 @@ const RIVER = {
   updatedAt: "2026-11-30T00:00:00.000Z",
 } as unknown as RiverEvent;
 
-// 📏 基準水位の階段: 3行まで許し、危険・発生まで欠かさず収まる
-test("river threshold ladder is fully visible within the panel", () => {
-  const ladder = riverThresholdLadder(RIVER);
-  assert.ok(ladder.includes("危険 4m") && ladder.includes("発生 5m"));
+// 📏 基準水位: 現在値があればゲージで出し、全ての基準水位が
+// 境界ラベルとして欠けずに残り、パネルに収まる
+test("river panel shows the water-level gauge with all thresholds", () => {
   const items = riverPanelItems(RIVER);
+  const item = items.find((i) => i.label === "基準水位");
+  assert.ok(item, "gauge item survives the fit check");
+  assert.equal(item.kind, "gauge");
+  assert.deepEqual(
+    item.gauge?.boundaries.map((b) => b.label),
+    ["待機 1m", "注意 2m", "避難判断 3m", "危険 4m", "発生 5m"],
+  );
+  // 📐 パネル全体が概観図の上端までに収まる
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+});
+
+// 📏 欠測では文字の階段へ戻り、3行まで許して危険・発生まで
+// 欠かさず収まる（従来の固定）
+test("river threshold ladder is fully visible within the panel when the value is missing", () => {
+  const missing = { ...RIVER, value: null } as RiverEvent;
+  const ladder = riverThresholdLadder(missing);
+  assert.ok(ladder.includes("危険 4m") && ladder.includes("発生 5m"));
+  const items = riverPanelItems(missing);
   const item = items.find((i) => i.label === "基準水位");
   assert.ok(item, "ladder item survives the fit check");
   assert.equal(item.maxLines, 3);

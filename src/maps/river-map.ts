@@ -16,8 +16,11 @@ import {
   assembleReportMap,
   dropPanelItemsToFit,
   isValidCoord,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
   type MapPoint,
+  type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
 import {
@@ -65,8 +68,85 @@ export function riverThresholdLadder(e: Pick<RiverEvent, "thresholds" | "value">
   return parts.join(" / ");
 }
 
+// 📏 基準水位の段階（名称と、その水位帯に入ったときの深刻度。
+// riverColor の canon と対応する）
+const THRESHOLD_STEPS = [
+  { key: "standby", name: "待機", severity: 1 },
+  { key: "caution", name: "注意", severity: 2 },
+  { key: "refuge", name: "避難判断", severity: 3 },
+  { key: "danger", name: "危険", severity: 4 },
+  { key: "flood", name: "発生", severity: 5 },
+] as const;
+
+/**
+ * 📏 水位ゲージの指定を作る（純粋関数）。ゲージを出せるのは
+ * 水位観測所で現在値があり（欠測でない）、基準水位が1つ以上
+ * 設定されている場合だけ。それ以外（雨量観測所・欠測・基準
+ * 水位なし）は null を返し、呼び出し側は従来の文字の階段に
+ * 倒す（判断記録: 河川マップの水位ゲージ）。
+ * 📐 スケールは最低の基準水位の下から最高の基準水位の上まで、
+ * 両端に基準水位の幅の 25% の余白を取る。基準水位が1つだけ
+ * （幅 0）の場合は、その値の 10%（下限 0.5m）を余白にする。
+ * 現在値がスケール外でも指定は実値のまま返し、クランプと
+ * 三角の印は描画側（core の gaugeMarkerY）が担う。
+ * 📌 同じ値の基準水位が複数ある場合は1つの境界へ寄せ、帯の色
+ * は深刻度の高い側、ラベルは名称を「・」で併記する。
+ */
+export function riverGaugeSpec(
+  e: Pick<RiverEvent, "metric" | "value" | "stateSeverity" | "thresholds">,
+): PanelGaugeSpec | null {
+  if (e.metric !== "level") return null;
+  if (e.value === null || e.value === undefined) return null;
+  if (e.stateSeverity < 0) return null;
+  const t = e.thresholds;
+  if (!t) return null;
+  const byValue = new Map<number, { names: string[]; severity: number }>();
+  for (const step of THRESHOLD_STEPS) {
+    const v = t[step.key];
+    if (v === null || v === undefined) continue;
+    const cur = byValue.get(v);
+    if (cur) {
+      cur.names.push(step.name);
+      cur.severity = Math.max(cur.severity, step.severity);
+    } else {
+      byValue.set(v, { names: [step.name], severity: step.severity });
+    }
+  }
+  if (byValue.size === 0) return null;
+  const values = [...byValue.keys()].sort((a, b) => a - b);
+  const lo = values[0];
+  const hi = values[values.length - 1];
+  const span = hi - lo;
+  const pad = span > 0 ? span * 0.25 : Math.max(0.5, Math.abs(hi) * 0.1);
+  return {
+    min: lo - pad,
+    max: hi + pad,
+    baseColor: colorHex(riverColor(0)),
+    boundaries: values.map((v) => {
+      const g = byValue.get(v)!;
+      return { value: v, label: `${g.names.join("・")} ${v}m`, color: colorHex(riverColor(g.severity)) };
+    }),
+    current: e.value,
+    currentLabel: `現在 ${e.value}m`,
+  };
+}
+
 // 📋 河川観測値レポートのパネル項目
 export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
+  const spec = riverGaugeSpec(e);
+  let items = buildRiverPanelItems(e, spec);
+  // 📐 ゲージを入れると概観図へあふれる場合は、文字の階段へ
+  // 倒す（階段の方が行数次第で低く収まることがある）。それ
+  // でもあふれる場合は従来どおり階段ごと落とす安全弁が働く
+  if (spec && panelLayout(items).bottom > OVERVIEW_Y) {
+    items = buildRiverPanelItems(e, null);
+  }
+  // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・
+  // 観測時刻は落とさない）
+  return dropPanelItemsToFit(items, (i) => i.label === "基準水位");
+}
+
+function buildRiverPanelItems(e: RiverEvent, spec: PanelGaugeSpec | null): ReportPanelItem[] {
   const color = colorHex(riverColor(e.stateSeverity));
   const items: ReportPanelItem[] = [
     {
@@ -97,18 +177,30 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
     },
   ];
   if (e.metric === "level") {
-    const ladder = riverThresholdLadder(e);
-    if (ladder) {
+    if (spec) {
+      // 📏 ゲージが出せる場合は文字の階段の代わりにゲージを
+      // 置く（基準水位の数値はゲージの境界ラベルに残る）
       items.push({
         label: "基準水位",
         sub: "Thresholds",
-        values: [ladder],
-        kind: "epicenter",
-        // 📐 階段は安全側の情報（危険・発生の基準水位）まで
-        // 欠かさず見せるため3行まで許す。収まらなければ従来
-        // どおり dropPanelItemsToFit が階段ごと落とす
-        maxLines: 3,
+        values: [],
+        kind: "gauge",
+        gauge: spec,
       });
+    } else {
+      const ladder = riverThresholdLadder(e);
+      if (ladder) {
+        items.push({
+          label: "基準水位",
+          sub: "Thresholds",
+          values: [ladder],
+          kind: "epicenter",
+          // 📐 階段は安全側の情報（危険・発生の基準水位）まで
+          // 欠かさず見せるため3行まで許す。収まらなければ従来
+          // どおり dropPanelItemsToFit が階段ごと落とす
+          maxLines: 3,
+        });
+      }
     }
   } else if (e.rain10m !== null && e.rain10m !== undefined) {
     items.push({
@@ -127,9 +219,7 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
     values: [e.observedAt],
     kind: "date",
   });
-  // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・
-  // 観測時刻は落とさない）
-  return dropPanelItemsToFit(items, (i) => i.label === "基準水位");
+  return items;
 }
 
 /**
