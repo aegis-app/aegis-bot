@@ -125,6 +125,10 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
     }
   }
   if (e.foreign && e.tsunamiText) embed.setDescription(e.tsunamiText);
+  // 📳 有感報告 (BMKG の Dirasakan) は津波の見通しではないため、
+  // 津波コメント (説明文) へは混ぜず専用の項目で出す
+  // (aegis-lib-foreign v0.1.2〜、別フィールドで届く)
+  if (e.feltText) embed.addFields({ name: "有感情報", value: e.feltText });
   setEventTimestamp(embed, e.foreign && e.originTime ? e.originTime : e.time);
   return embed;
 }

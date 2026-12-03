@@ -115,6 +115,16 @@ export function buildAlertEmbed(event: QuakeEvent): EmbedBuilder {
     embed.addFields({ name: "Tsunami", value: event.tsunamiText, inline: false });
   }
 
+  // 📳 Felt report (BMKG's Dirasakan): a report that shaking was
+  // felt, NOT a tsunami assessment. It arrives in its own field
+  // (aegis-lib-foreign v0.1.2+) and is shown under its own label —
+  // it must never appear under "Tsunami" (2026-12-03 production
+  // incident: an Indonesian felt sentence was posted as the
+  // Tsunami field of the M5.5 BMKG event)
+  if (event.feltText) {
+    embed.addFields({ name: "Felt report", value: event.feltText, inline: false });
+  }
+
   return embed;
 }
 
