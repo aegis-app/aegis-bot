@@ -25,8 +25,11 @@ import {
   dateValues,
   dropPanelItemsToFit,
   isValidCoord,
+  OVERVIEW_Y,
+  panelLayout,
   panelYsFor,
   type MapPoint,
+  type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
 import { pointInPolygon, type RegionPolygons } from "./region-fill.js";
@@ -176,6 +179,40 @@ export function heatStationPoints(stations: HeatStationPoint[]): MapPoint[] {
   });
 }
 
+// 📏 WBGT ゲージの境界（環境省の暑さ指数の目安: 注意 21 /
+// 警戒 25 / 厳重警戒 28 / 危険 31）。color はその境界より上
+// の帯の色で、地点ドットの帯色（wbgtBandColor）と同じ段階
+const WBGT_BANDS = [
+  { value: 21, label: "注意 21", aboveColor: "#42a5f5" },
+  { value: 25, label: "警戒 25", aboveColor: "#fdd835" },
+  { value: 28, label: "厳重警戒 28", aboveColor: "#ef6c00" },
+  { value: 31, label: "危険 31", aboveColor: "#d32f2f" },
+] as const;
+
+/**
+ * 📏 WBGT ゲージの指定を作る（純粋関数）。イベントは日最高
+ * WBGT（数値）を運ぶため数値ゲージにできる。出せるのは
+ * 未解除で日最高 WBGT がある場合だけとし、それ以外は null
+ * （従来表示に戻す）。スケールは境界の幅（21–31）の両端に
+ * 25% の余白を取る（河川ゲージと同じ作法）
+ */
+export function heatWbgtGaugeSpec(e: Pick<HeatEvent, "maxWbgt" | "released">): PanelGaugeSpec | null {
+  if (e.released) return null;
+  const v = e.maxWbgt;
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  const lo = WBGT_BANDS[0].value;
+  const hi = WBGT_BANDS[WBGT_BANDS.length - 1].value;
+  const pad = (hi - lo) * 0.25;
+  return {
+    min: lo - pad,
+    max: hi + pad,
+    baseColor: "#90a4ae",
+    boundaries: WBGT_BANDS.map((b) => ({ value: b.value, label: b.label, color: b.aboveColor })),
+    current: v,
+    currentLabel: `現在 ${v}`,
+  };
+}
+
 // 📋 熱中症レポートのパネル項目
 // 📌 地点ドットは座標解決できた地点だけが描かれる。解決できな
 // かった地点がある場合と、パネルに名前が出る最高地点が描かれ
@@ -248,7 +285,28 @@ export function heatPanelItems(
     const target = items.find((i) => i.label === "最高地点") ?? items[0];
     if (target) target.note = stationNote;
   }
-  return dropPanelItemsToFit(items, (i) => i.label === "対象日");
+  // 📏 WBGT ゲージはヒーロー（日最高 WBGT の数値）の直下に
+  // 補完として置く。対象日を落としても概観図へあふれる
+  // 場合はゲージごと落とす（判断記録: 津波・台風・熱中症の
+  // ゲージ）
+  const spec = heatWbgtGaugeSpec(e);
+  if (spec) {
+    items.splice(1, 0, {
+      label: "暑さ指数",
+      sub: "WBGT",
+      values: [],
+      kind: "gauge",
+      gauge: spec,
+    });
+  }
+  const fitted = dropPanelItemsToFit(items, (i) => i.label === "対象日");
+  if (spec && panelLayout(fitted).bottom > OVERVIEW_Y) {
+    return dropPanelItemsToFit(
+      fitted.filter((i) => i.kind !== "gauge"),
+      (i) => i.label === "対象日",
+    );
+  }
+  return fitted;
 }
 
 /**
