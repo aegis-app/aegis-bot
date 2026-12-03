@@ -401,6 +401,42 @@ test("headline items are absent from all map panels", () => {
 });
 
 // ------------------------------------------
+// 4. 警報パネルの対象地域は都道府県名と区域名が同じなら1回だけ
+// ------------------------------------------
+// 📌 一次細分区域が1つだけの大阪府では区域名＝都道府県名で、
+// パネルに「大阪府 大阪府」と重複して出ていた（2026-12-03 本番）
+test("warning panel area label: same pref/area name shown once, different names shown both", () => {
+  const plan: WarningFillPlan = {
+    matched: [],
+    color: "#f9a825",
+    anchors: [],
+    prefFallback: false,
+    fillRegions: {},
+    usedPrimary: false,
+  };
+  const areaOf = (prefName: string, areaName: string): string[] | undefined =>
+    warningPanelItems(
+      {
+        ...BASE,
+        kind: "warning",
+        key: "warning:label",
+        officeCode: "270000",
+        prefName,
+        areaCode: "270000",
+        areaName,
+        reportDatetime: "2026-12-03T09:52:00+09:00",
+        time: "2026/12/03 09:52:00",
+        warnings: [{ code: "15", name: "雷注意報", status: "発表", severity: 2 }],
+        maxSeverity: 2,
+        released: false,
+      } as unknown as WarningEvent,
+      plan,
+    ).find((i) => i.label === "対象地域")?.values;
+  assert.deepEqual(areaOf("大阪府", "大阪府"), ["大阪府"]);
+  assert.deepEqual(areaOf("和歌山県", "北部"), ["和歌山県 北部"]);
+});
+
+// ------------------------------------------
 // 4. 津波パネルの高さ注記
 // ------------------------------------------
 test("tsunami panel height note states plainly what the value means", () => {

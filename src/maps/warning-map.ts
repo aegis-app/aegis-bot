@@ -13,7 +13,7 @@
 // 対象区域が特定できる情報なので淡色で塗って出す（どの区域の
 // 解除かが一目で分かることが価値になる）。
 import { isoToJstLabel } from "../embeds/common.js";
-import { warningLines, warningSeverityLabel } from "../embeds/warning.js";
+import { warningAreaLabel, warningLines, warningSeverityLabel } from "../embeds/warning.js";
 import type { WarningEvent } from "../types.js";
 import {
   fillSpecForRegions,
@@ -148,7 +148,7 @@ export function warningPanelItems(e: WarningEvent, plan: WarningFillPlan): Repor
   items.push({
     label: "対象地域",
     sub: "Area",
-    values: [`${e.prefName} ${e.areaName}`],
+    values: [warningAreaLabel(e.prefName, e.areaName)],
     kind: "epicenter",
     note: plan.prefFallback ? "細分区域を特定できず都道府県範囲で表示" : undefined,
   });

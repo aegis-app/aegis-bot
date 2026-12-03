@@ -16,7 +16,7 @@ import { buildTornadoEmbed } from "../src/embeds/tornado.js";
 import { buildTsunamiEmbed } from "../src/embeds/tsunami.js";
 import { buildTyphoonEmbed } from "../src/embeds/typhoon.js";
 import { buildVolcanoEmbed } from "../src/embeds/volcano.js";
-import { buildWarningEmbed } from "../src/embeds/warning.js";
+import { buildWarningEmbed, warningAreaLabel } from "../src/embeds/warning.js";
 import type {
   EewEvent,
   QuakeEvent,
@@ -256,6 +256,19 @@ test("warning Embed: 発表はタイトル・色・フッター・警報一覧�
   const listField = (embed.fields ?? []).find((f) => f.name === "発表中の警報・注意報");
   assert.ok(listField?.value.includes("大雨警報"));
   assert.ok(listField?.value.includes("洪水注意報"));
+});
+
+test("warningAreaLabel: 区域名が都道府県名と同じなら1回だけ、違えば両方出す", () => {
+  // 📌 一次細分区域が1つだけの都道府県（大阪府）は区域名＝
+  // 都道府県名で「大阪府 大阪府」と重複していた
+  assert.equal(warningAreaLabel("大阪府", "大阪府"), "大阪府");
+  assert.equal(warningAreaLabel("和歌山県", "北部"), "和歌山県 北部");
+  assert.equal(warningAreaLabel("群馬県", "南部"), "群馬県 南部");
+});
+
+test("warning Embed: 大阪府（区域名＝都道府県名）はタイトルで重複しない", () => {
+  const embed = buildWarningEmbed(warning({ prefName: "大阪府", areaName: "大阪府" }), "publish").toJSON();
+  assert.equal(embed.title, "気象警報・注意報（発表） 大阪府");
 });
 
 test("warning Embed: 特別警報は紫、切替はタイトルに反映される", () => {

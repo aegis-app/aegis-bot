@@ -10,6 +10,14 @@ import { EmbedBuilder } from "discord.js";
 import type { WarningEvent } from "../types.js";
 import { JMA_FOOTER, isoToJstLabel, setEventTimestamp } from "./common.js";
 
+// 📝 対象地域の表示名（都道府県名＋区域名）。一次細分区域が
+// 1つだけの都道府県では区域名＝都道府県名になり「大阪府
+// 大阪府」と重複するため、同名なら都道府県名だけにする
+export function warningAreaLabel(prefName: string, areaName: string): string {
+  if (!areaName || areaName === prefName) return prefName;
+  return `${prefName} ${areaName}`;
+}
+
 export function warningSeverityLabel(severity: number): string {
   switch (severity) {
     case 4:
@@ -50,7 +58,7 @@ export function warningLines(e: WarningEvent): string[] {
 // 📌 change は通知の種別: "publish" = 新規発表、"change" = 切替（続報）
 export function buildWarningEmbed(e: WarningEvent, change: "publish" | "change" = "publish"): EmbedBuilder {
   const embed = new EmbedBuilder()
-    .setTitle(`気象警報・注意報（${change === "publish" ? "発表" : "切替"}） ${e.prefName} ${e.areaName}`)
+    .setTitle(`気象警報・注意報（${change === "publish" ? "発表" : "切替"}） ${warningAreaLabel(e.prefName, e.areaName)}`)
     .setColor(warningColor(e.maxSeverity))
     .setFooter({ text: JMA_FOOTER })
     .addFields(
