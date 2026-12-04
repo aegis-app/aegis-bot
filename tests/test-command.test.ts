@@ -65,14 +65,15 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は全19種別（種別順）、kind 指定でその種別だけになる", () => {
+test("sampleEvents: 既定は全20種別（種別順）、kind 指定でその種別だけになる", () => {
   const all = sampleEvents(null);
-  // 📌 19種別＋通信障害の復旧側で20件。並びは EVENT_KINDS の定義順で、
-  // 通信障害だけ発生側（degraded）・復旧側（recovered）が続く
-  assert.equal(all.length, 20);
+  // 📌 20種別＋通信障害の復旧側＋道路規制の解除側で22件。並びは
+  // EVENT_KINDS の定義順で、通信障害は発生側（degraded）・復旧側
+  // （recovered）、道路規制は開始側（active）・解除側（lifted）が続く
+  assert.equal(all.length, 22);
   assert.deepEqual(
     all.map((e) => e.kind),
-    EVENT_KINDS.flatMap((k) => (k === "telecom-outage" ? [k, k] : [k])),
+    EVENT_KINDS.flatMap((k) => (k === "telecom-outage" || k === "road-closure" ? [k, k] : [k])),
   );
   assert.deepEqual(sampleEvents(undefined).map((e) => e.kind), all.map((e) => e.kind));
   assert.deepEqual(sampleEvents("unknown-kind").map((e) => e.kind), all.map((e) => e.kind));
@@ -87,9 +88,14 @@ test("sampleEvents: 既定は全19種別（種別順）、kind 指定でその�
     sampleEvents("telecom-outage").map((e) => (e.kind === "telecom-outage" ? e.status : "")),
     ["degraded", "recovered"],
   );
+  assert.equal(sampleEvents("road-closure").length, 2);
+  assert.deepEqual(
+    sampleEvents("road-closure").map((e) => (e.kind === "road-closure" ? e.status : "")),
+    ["active", "lifted"],
+  );
 });
 
-test("サンプル: 全19種別が実経路の検証（JSON 往復＋通知対象判定）を通る", () => {
+test("サンプル: 全20種別が実経路の検証（JSON 往復＋通知対象判定）を通る", () => {
   assert.deepEqual([...TEST_SAMPLE_KINDS], [...EVENT_KINDS]);
   for (const kind of EVENT_KINDS) {
     const fixture = sampleEventForKind(kind);
@@ -268,7 +274,7 @@ test("コマンド定義: 購読変更とテスト投稿は定義側でも Manag
   assert.equal(byName.get("help")?.default_member_permissions, undefined);
 });
 
-test("コマンド定義: /test の kind 選択肢は「すべて」＋全19種別（種別順）", () => {
+test("コマンド定義: /test の kind 選択肢は「すべて」＋全20種別（種別順）", () => {
   const json = commandDefinitions.map((c) => c.toJSON());
   const testCmd = json.find((c) => c.name === "test");
   assert.ok(testCmd);

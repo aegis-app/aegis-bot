@@ -2,8 +2,8 @@
 // 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
 import type { EmbedBuilder } from "discord.js";
-import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent, RiverEvent } from "./types.js";
-import { isNotifiableEvent } from "./types.js";
+import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent, RiverEvent, RoadClosureEvent } from "./types.js";
+import { eventIdentity, isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore, type Subscription } from "./store.js";
 import { describeError } from "./log.js";
@@ -14,10 +14,12 @@ import {
   foreignQuakeShouldNotify,
   infoPolicyFromEnv,
   riverDamPolicyFromEnv,
+  roadClosurePolicyFromEnv,
   telecomOutageShouldNotify,
   type ForeignQuakePolicy,
   type InfoPolicy,
   type RiverDamPolicy,
+  type RoadClosurePolicy,
   type TrackDecision,
 } from "./state.js";
 
@@ -41,9 +43,10 @@ import { buildQuakeAdvisoryEmbed } from "./embeds/quake-advisory.js";
 import { buildWeatherInfoEmbed } from "./embeds/weather-info.js";
 import { buildPowerOutageEmbed } from "./embeds/power-outage.js";
 import { buildTelecomOutageEmbed } from "./embeds/telecom-outage.js";
+import { buildRoadClosureEmbed, buildRoadClosureBatchEmbed, roadClosureGroupLabel } from "./embeds/road-closure.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全19種別）。
+// 🔄 イベントを Embed に変換する（全20種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -88,6 +91,8 @@ export function buildNotificationEmbed(
       return buildPowerOutageEmbed(event);
     case "telecom-outage":
       return buildTelecomOutageEmbed(event);
+    case "road-closure":
+      return buildRoadClosureEmbed(event);
   }
 }
 
@@ -208,12 +213,23 @@ export class Notifier {
     string,
     { events: Map<string, RiverEvent>; timer: ReturnType<typeof setTimeout> | null }
   >();
+  // 🛣️ 道路規制の集約バッチ。「状態＋都道府県グループ」をキーに、
+  // 窓（既定60秒）内に届いた開始／解除を同一性単位で保持する。
+  // 降雪や冬期通行止めの一覧切替で同じポーリングから数十〜数百件が
+  // 同時に届いても、グループごとに1件へまとまる。保持の作法は
+  // 河川バッチと同じ（メモリ上のみ、再起動で未送信分は破棄）
+  private readonly roadClosureBatches = new Map<
+    string,
+    { events: Map<string, RoadClosureEvent>; timer: ReturnType<typeof setTimeout> | null }
+  >();
   // 🌊 河川・ダムの通知量抑制ポリシー（state.ts。環境変数で上書き可）
   private readonly policy: RiverDamPolicy;
   // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー（state.ts。同上）
   private readonly infoPolicy: InfoPolicy;
   // 🌍 国外地震の投稿ゲートのポリシー（state.ts。同上）
   private readonly foreignPolicy: ForeignQuakePolicy;
+  // 🛣️ 道路規制情報の通知量抑制ポリシー（state.ts。同上）
+  private readonly roadPolicy: RoadClosurePolicy;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -228,11 +244,14 @@ export class Notifier {
     infoPolicy: InfoPolicy = infoPolicyFromEnv(),
     // 🌍 国外地震の投稿ゲートのポリシー（既定は環境変数から解決する）
     foreignPolicy: ForeignQuakePolicy = foreignQuakePolicyFromEnv(),
+    // 🛣️ 道路規制情報のポリシー（既定は環境変数から解決する）
+    roadPolicy: RoadClosurePolicy = roadClosurePolicyFromEnv(),
   ) {
     this.policy = policy;
     this.infoPolicy = infoPolicy;
     this.foreignPolicy = foreignPolicy;
-    this.state = new EventStateTracker(now, policy, infoPolicy);
+    this.roadPolicy = roadPolicy;
+    this.state = new EventStateTracker(now, policy, infoPolicy, roadPolicy);
     this.log = log ?? (() => {});
     this.now = now;
   }
@@ -282,6 +301,10 @@ export class Notifier {
         // 📶 通信障害はハブが transition を付けないため、前回状態を
         // 保持するトラッカーで発生・悪化・復旧だけを通す
         return this.state.applyTelecomOutage(event, replay);
+      case "road-closure":
+        // 🛣️ 道路規制は開始と解除の節目だけをトラッカーで通す
+        // （内容の更新は抑え、初回誤認は古さガードで防ぐ）
+        return this.state.applyRoadClosure(event, replay);
       default:
         return { type: "notify", change: "publish" };
     }
@@ -318,6 +341,13 @@ export class Notifier {
     // の悪化を窓の分だけ待って1件にまとめる。2026-12-03 の判断記録）
     if (event.kind === "river") {
       this.enqueueRiver(event);
+      return;
+    }
+    // 🛣️ 道路規制も即時に送らず、都道府県単位の集約バッチへ回す
+    // （同じポーリングで同時に始まる規制の束を1件にまとめる。
+    // 2026-12-04 の判断記録）
+    if (event.kind === "road-closure") {
+      this.enqueueRoadClosure(event);
       return;
     }
     const targets = this.store.targetsFor(event);
@@ -433,6 +463,65 @@ export class Notifier {
     let postedChannels = 0;
     for (const sub of targets) {
       if (await this.trySend(sub.channelId, { embed, attachment })) postedChannels++;
+    }
+    if (postedChannels > 0) {
+      this.log(formatPostLog(representative, postedChannels, this.now()));
+    }
+  }
+
+  // 🛣️ 道路規制の開始／解除を都道府県単位のバッチへ積む。キーは
+  // 「状態＋グループ」で、開始と解除は別バッチにする（Embed の
+  // 形が違うため）。窓は河川と同じくバッチの最初のイベントから
+  // 数え、窓内の後続はタイマーを延長しない。同じ規制が窓内で
+  // 再び届いた場合は新しい版で置き換える
+  private enqueueRoadClosure(event: RoadClosureEvent): void {
+    const key = `${event.status}\n${roadClosureGroupLabel(event)}`;
+    let batch = this.roadClosureBatches.get(key);
+    if (!batch) {
+      batch = { events: new Map(), timer: null };
+      this.roadClosureBatches.set(key, batch);
+    }
+    batch.events.set(eventIdentity(event), event);
+    if (batch.timer === null) {
+      batch.timer = setTimeout(() => {
+        void this.flushRoadClosureBatch(key);
+      }, this.roadPolicy.batchWindowMs);
+      // 📌 バッチのタイマーだけでプロセスを生かし続けない
+      batch.timer.unref?.();
+    }
+  }
+
+  // 🛣️ 溜まっている道路規制バッチを全て即時に送る（テスト・検証用）
+  async flushRoadClosureBatches(): Promise<void> {
+    for (const key of [...this.roadClosureBatches.keys()]) {
+      await this.flushRoadClosureBatch(key);
+    }
+  }
+
+  // 🛣️ 1グループ分のバッチを1件の通知として送る。宛先はバッチ内の
+  // 各イベントの購読判定の和集合（河川バッチと同じ）。Embed は
+  // 1件なら通常の単独 Embed、複数なら集約 Embed。道路規制情報は
+  // 座標を持たないため地図は付けない（MapService もこの種別には
+  // 添付を返さない）
+  private async flushRoadClosureBatch(key: string): Promise<void> {
+    const batch = this.roadClosureBatches.get(key);
+    if (!batch) return;
+    this.roadClosureBatches.delete(key);
+    if (batch.timer !== null) clearTimeout(batch.timer);
+    const events = [...batch.events.values()];
+    if (events.length === 0) return;
+    const representative = events[0];
+    const byChannel = new Map<string, Subscription>();
+    for (const e of events) {
+      for (const sub of this.store.targetsFor(e)) byChannel.set(sub.channelId, sub);
+    }
+    const targets = [...byChannel.values()];
+    if (targets.length === 0) return;
+    const embed =
+      events.length === 1 ? buildRoadClosureEmbed(events[0]) : buildRoadClosureBatchEmbed(events);
+    let postedChannels = 0;
+    for (const sub of targets) {
+      if (await this.trySend(sub.channelId, { embed })) postedChannels++;
     }
     if (postedChannels > 0) {
       this.log(formatPostLog(representative, postedChannels, this.now()));
