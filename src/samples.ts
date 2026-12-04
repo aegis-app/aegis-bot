@@ -16,6 +16,7 @@ QuakeAdvisoryEvent,
 QuakeEvent,
 RecordRainEvent,
 RiverEvent,
+RoadClosureEvent,
 SedimentEvent,
 TelecomOutageEvent,
 TornadoEvent,
@@ -48,7 +49,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全19種別）
+// 📌 /test で選べる種別（A2S の全20種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -542,6 +543,46 @@ reportedAt: "2099-01-01T11:50:00+09:00",
 };
 }
 
+export function sampleRoadClosureEvent(): RoadClosureEvent {
+return {
+...base,
+kind: "road-closure",
+key: "sample:road-closure",
+provider: "mlit",
+administrator: "国土交通省",
+roadName: "国道17号",
+routeCode: null,
+direction: null,
+section: "高崎市～前橋市",
+sectionStart: "高崎市",
+sectionEnd: "前橋市",
+category: "accident",
+causeText: "交通事故",
+status: "active",
+startedAt: "2099-01-01T09:00:00+09:00",
+liftPlannedAt: null,
+announcedAt: null,
+prefecture: "群馬県",
+roadClass: "national",
+winter: false,
+lengthKm: 2.5,
+note: null,
+title: "国道17号 高崎市～前橋市 通行止（交通事故）",
+time: "2099-01-01T09:00:00+09:00",
+sourceUrl: "https://www.road-info-prvs.mlit.go.jp/roadinfo/pc/",
+};
+}
+
+// 🛣️ 道路規制の解除側サンプル。開始側と対で出し、状態で
+// 見た目（タイトル・色）が変わることを1回で確認できるようにする
+export function sampleRoadClosureLiftedEvent(): RoadClosureEvent {
+return {
+...sampleRoadClosureEvent(),
+key: "sample:road-closure:lifted",
+status: "lifted",
+};
+}
+
 // 📌 種別ごとの代表サンプル1件
 export function sampleEventForKind(kind: EventKind): NotifiableEvent {
 switch (kind) {
@@ -583,6 +624,8 @@ case "power-outage":
 return samplePowerOutageEvent();
 case "telecom-outage":
 return sampleTelecomOutageEvent();
+case "road-closure":
+return sampleRoadClosureEvent();
 }
 }
 
@@ -592,13 +635,16 @@ export function sampleEventsForKind(kind: EventKind): NotifiableEvent[] {
 if (kind === "telecom-outage") {
 return [sampleTelecomOutageEvent(), sampleTelecomOutageRecoveredEvent()];
 }
+if (kind === "road-closure") {
+return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
+}
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全19種別のいずれか / all）から投稿する
+// 📌 kind オプション（全20種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
-// （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を加えた
-// 2件になるため、合計は20件）
+// （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
+// 情報は解除側を加えた2件になるため、合計は22件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);

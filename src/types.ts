@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の全19種別を定義し、フェーズ2で扱いを広げられる
+// 種別そのものは A2S の全20種別を定義し、フェーズ2で扱いを広げられる
 // ようにしておく。
 
 // ------------------------------------------
@@ -29,7 +29,8 @@ export type EventKind =
   | "quake-advisory"
   | "weather-info"
   | "power-outage"
-  | "telecom-outage";
+  | "telecom-outage"
+  | "road-closure";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -51,6 +52,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "weather-info",
   "power-outage",
   "telecom-outage",
+  "road-closure",
 ];
 
 // ------------------------------------------
@@ -751,7 +753,7 @@ export interface EvacuationEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全19種別）
+// 📡 自動通知の対象になるイベント（A2S の全20種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -772,7 +774,8 @@ export type NotifiableEvent =
   | QuakeAdvisoryEvent
   | WeatherInfoEvent
   | PowerOutageEvent
-  | TelecomOutageEvent;
+  | TelecomOutageEvent
+  | RoadClosureEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
@@ -948,6 +951,88 @@ export interface TelecomOutageEvent extends A2sEventBase {
   // 🕐 代表時刻（= startedAt。無い場合は reportedAt、それも無ければ ""）
   time: string;
   // 🌐 出典ページの URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 🛣️ 道路規制情報
+// ------------------------------------------
+// 📌 国土交通省「道路情報提供システム」の通行規制一覧と NEXCO東日本
+// の発表 RSS を単一の種別にまとめたもの（形の正本はハブの
+// aegis-lib-road-closure）。スナップショット型（現在有効な通行止めの
+// 全リスト）で、ライブラリ・ハブの保持分は status: "active" のみ。
+// "lifted" はハブが解除（取得に成功した都道府県・経路のリストから
+// 消えた）を検知したときに作る配信専用の形で、保持はされない。
+// 座標は出典のどちらにも無いため、地図は付けない（地震関連の
+// 臨時・解説情報と同じテキストのみの扱い）
+// 📌 通行止めの原因分類（出典の原因表記から導出。元表記は causeText）
+export type RoadClosureCategory =
+  | "accident" // 事故
+  | "debris" // 落下物
+  | "vehicle" // 故障車
+  | "emergency-work" // 緊急工事・災害復旧工事など
+  | "weather-disaster" // 気象・災害（積雪・凍結・土砂崩れ等）
+  | "planned-work" // 計画工事・作業
+  | "other"; // その他・不明
+
+// 📌 どちらの提供元から来たか。封筒の source（経路）は両提供元とも
+// "mlit-road" で単一に扱われる
+export type RoadClosureProvider = "mlit" | "nexco-east-rss";
+
+// 📌 道路種別（MLIT 一覧のグルーピングに対応）
+export type RoadClass = "expressway" | "national" | "prefectural";
+
+export interface RoadClosureEvent extends A2sEventBase {
+  kind: "road-closure";
+  // 📌 提供元（mlit = 道路情報提供システムの一覧、
+  // nexco-east-rss = ドラぷら発表 RSS）
+  provider: RoadClosureProvider;
+  // 🏢 管理者表記。MLIT は一覧のグルーピングからの導出（国道は
+  // 「国土交通省」、高速道路（国交省分）は「国土交通省（高速道路）」、
+  // 都道府県道は都道府県名）で、実際の道路管理者と異なる場合が
+  // ある近似。RSS は「NEXCO東日本」
+  administrator: string;
+  // 🛣️ 路線名（例: 国道4号 / 道道3号 札幌夕張線 / 東北自動車道）
+  roadName: string;
+  // 🔢 路線番号（E5 等。RSS 由来のみ、MLIT 由来は null）
+  routeCode: string | null;
+  // 🧭 方向（上り / 下り / 両方向 等）。MLIT 一覧表に記載が無いため
+  // MLIT 由来は null、RSS はタイトルから抽出する
+  direction: string | null;
+  // 📍 区間表記（"<開始地点>～<終了地点>"。地点型は地点のみ）
+  section: string;
+  // 📍 区間開始地点（RSS で抽出できない場合は null）
+  sectionStart: string | null;
+  // 📍 区間終了地点（同上）
+  sectionEnd: string | null;
+  // 📌 原因分類（causeText からの導出）
+  category: RoadClosureCategory;
+  // 📝 出典の原因表記そのまま
+  causeText: string;
+  // 📌 通行止めの状態。保持されるのは常に "active" で、"lifted" は
+  // ハブが解除を検知したときに作る配信専用の形
+  status: "active" | "lifted";
+  // 🕐 規制開始日時（ISO 8601 JST）。RSS 由来は null
+  startedAt: string | null;
+  // 🕐 規制解除予定日時（ISO 8601 JST）。未定は null
+  liftPlannedAt: string | null;
+  // 🕐 発表時刻（RSS の pubDate。MLIT 由来は null）
+  announcedAt: string | null;
+  // 📍 都道府県名（JIS 順の正式名）。RSS 由来は null
+  prefecture: string | null;
+  // 📌 道路種別。RSS 由来は "expressway"
+  roadClass: RoadClass | null;
+  // ❄️ 冬期通行規制（冬期通行止め）の一覧由来かどうか（MLIT）
+  winter: boolean;
+  // 📏 規制延長（km）。RSS 由来は null
+  lengthKm: number | null;
+  // 📝 備考（MLIT 一覧の備考欄。空欄は null）
+  note: string | null;
+  // 📰 見出し（MLIT は組み立て、RSS は発表タイトルそのまま）
+  title: string;
+  // 🕐 代表時刻（= startedAt ?? announcedAt ?? 取得時刻。ISO 8601）
+  time: string;
+  // 🔗 出典 URL（MLIT は地域別一覧ページ、RSS は発表記事）
   sourceUrl: string;
 }
 

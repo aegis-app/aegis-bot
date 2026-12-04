@@ -39,7 +39,7 @@ assert.ok(cmd);
 return cmd as unknown as OptionJson & { options?: OptionJson[]};
 }
 
-test("/subscribe 定義: 5グループ＋list サブコマンドで、全19種別がちょうど1回ずつ現れる", () => {
+test("/subscribe 定義: 5グループ＋list サブコマンドで、全20種別がちょうど1回ずつ現れる", () => {
 const cmd = subscribeJson();
 const top = cmd.options?? [];
 // 📌 Discord の上限（25件/階層）に収まる

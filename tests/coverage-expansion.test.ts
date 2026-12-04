@@ -1,5 +1,5 @@
 // ==========================================
-// 🧪 カバレッジ拡張（19種別・長周期地震動・津波観測値）のテスト
+// 🧪 カバレッジ拡張（20種別・長周期地震動・津波観測値）のテスト
 // ==========================================
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { EVENT_KINDS, NOTIFIABLE_KINDS, isNotifiableEvent } from "../src/types.js";
-import type { PowerOutageEvent, QuakeAdvisoryEvent, TelecomOutageEvent, WeatherInfoEvent } from "../src/types.js";
+import type { PowerOutageEvent, QuakeAdvisoryEvent, RoadClosureEvent, TelecomOutageEvent, WeatherInfoEvent } from "../src/types.js";
 import { buildQuakeAdvisoryEmbed, quakeAdvisoryColor } from "../src/embeds/quake-advisory.js";
 import { buildWeatherInfoEmbed } from "../src/embeds/weather-info.js";
 import { buildPowerOutageEmbed, powerOutageMunicipalityLines } from "../src/embeds/power-outage.js";
@@ -18,6 +18,15 @@ import {
   telecomOutageStatusLabel,
   TELECOM_OUTAGE_AREA_LIMIT,
 } from "../src/embeds/telecom-outage.js";
+import {
+  buildRoadClosureEmbed,
+  buildRoadClosureBatchEmbed,
+  roadClosureBatchLine,
+  roadClosureCategoryLabel,
+  roadClosureColor,
+  roadClosureGroupLabel,
+  ROAD_CLOSURE_BATCH_MAX_LINES,
+} from "../src/embeds/road-closure.js";
 import { buildEewEmbed, areaScaleLine } from "../src/embeds/eew.js";
 import { buildQuakeEmbed } from "../src/embeds/quake.js";
 import { buildTsunamiEmbed, tsunamiObservationLines } from "../src/embeds/tsunami.js";
@@ -34,11 +43,11 @@ const BASE = {
   updatedAt: "2026-11-28T00:00:00.000Z",
 };
 
-test("種別列挙: 19種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
-  assert.equal(EVENT_KINDS.length, 19);
-  assert.equal(NOTIFIABLE_KINDS.length, 19);
-  assert.equal(subscribableKinds().length, 19);
-  for (const kind of ["quake-advisory", "weather-info", "power-outage", "telecom-outage"] as const) {
+test("種別列挙: 20種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
+  assert.equal(EVENT_KINDS.length, 20);
+  assert.equal(NOTIFIABLE_KINDS.length, 20);
+  assert.equal(subscribableKinds().length, 20);
+  for (const kind of ["quake-advisory", "weather-info", "power-outage", "telecom-outage", "road-closure"] as const) {
     assert.ok(EVENT_KINDS.includes(kind), kind);
     assert.ok(subscribableKinds().includes(kind), kind);
     assert.ok(KIND_LABELS[kind], kind);
@@ -273,6 +282,195 @@ test("Notifier: telecom-outage の再生分は通知せず、前回状態の構�
     // 📌 悪化は送る
     await notifier.handleEvent(telecom({ updatedAt: "2026-11-28T00:02:00.000Z", status: "down" }), { replay: false });
     assert.equal(sent.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function closure(over: Partial<RoadClosureEvent> = {}): RoadClosureEvent {
+  return {
+    ...BASE, kind: "road-closure", key: "rc1",
+    provider: "mlit", administrator: "国土交通省",
+    roadName: "国道17号", routeCode: null, direction: null,
+    section: "高崎市～前橋市", sectionStart: "高崎市", sectionEnd: "前橋市",
+    category: "accident", causeText: "交通事故", status: "active",
+    startedAt: "2026-11-28T11:30:00+09:00", liftPlannedAt: null, announcedAt: null,
+    prefecture: "群馬県", roadClass: "national", winter: false, lengthKm: 2.5, note: null,
+    title: "国道17号 高崎市～前橋市 通行止（交通事故）",
+    time: "2026-11-28T11:30:00+09:00",
+    sourceUrl: "https://www.road-info-prvs.mlit.go.jp/roadinfo/pc/", ...over,
+  } as RoadClosureEvent;
+}
+
+test("road-closure Embed: 路線・区間・原因・規制開始・出典（MLIT 由来）", () => {
+  const json = buildRoadClosureEmbed(closure()).toJSON();
+  assert.equal(json.title, "道路規制情報 国道17号");
+  const fields = Object.fromEntries((json.fields ?? []).map((f) => [f.name, f.value]));
+  assert.equal(fields["都道府県"], "群馬県");
+  assert.equal(fields["路線"], "国道17号");
+  assert.equal(fields["区間"], "高崎市～前橋市");
+  assert.equal(fields["原因"], "交通事故（事故）");
+  assert.equal(fields["規制開始"], "2026/11/28 11:30");
+  assert.ok(!("方向" in fields), "方向が null の MLIT 由来では方向を出さない");
+  assert.ok(!("解除予定" in fields), "解除予定が null では出さない");
+  assert.equal(fields["規制延長"], "2.5km");
+  assert.ok(fields["出典"].includes("road-info-prvs.mlit.go.jp"));
+  assert.equal(json.footer?.text, "出典: 国土交通省 道路情報提供システム｜A.A.S 編集電文");
+});
+
+test("road-closure Embed: 解除は解除として明示し、RSS 由来は方向と路線番号を出す", () => {
+  const json = buildRoadClosureEmbed(closure({
+    provider: "nexco-east-rss", administrator: "NEXCO東日本",
+    roadName: "道央自動車道", routeCode: "E5", direction: "上り",
+    section: "札幌南IC～北広島IC", sectionStart: null, sectionEnd: null,
+    category: "vehicle", causeText: "故障車", status: "lifted",
+    startedAt: null, announcedAt: "2026-11-28T11:00:00+09:00", prefecture: null,
+    roadClass: "expressway", lengthKm: null,
+    title: "【道央道 上り】故障車のため通行止め",
+    time: "2026-11-28T11:00:00+09:00", sourceUrl: "https://www.driveplaza.com/",
+  })).toJSON();
+  assert.equal(json.title, "道路規制解除 E5 道央自動車道");
+  assert.equal(json.description, "この区間の通行止めは解除されました。");
+  const fields = Object.fromEntries((json.fields ?? []).map((f) => [f.name, f.value]));
+  assert.equal(fields["方向"], "上り");
+  assert.equal(fields["発表時刻"], "2026/11/28 11:00");
+  assert.ok(!("都道府県" in fields), "都道府県が null の RSS 由来では出さない");
+  assert.equal(json.color, 0x43a047);
+  assert.equal(json.footer?.text, "出典: NEXCO東日本 発表情報｜A.A.S 編集電文");
+});
+
+test("road-closure 色と分類ラベル: 事故・気象災害・緊急工事は赤、冬期は青、その他は橙、解除は緑", () => {
+  assert.equal(roadClosureColor(closure({ category: "accident" })), 0xd32f2f);
+  assert.equal(roadClosureColor(closure({ category: "weather-disaster" })), 0xd32f2f);
+  assert.equal(roadClosureColor(closure({ category: "emergency-work" })), 0xd32f2f);
+  assert.equal(roadClosureColor(closure({ category: "planned-work" })), 0xef6c00);
+  assert.equal(roadClosureColor(closure({ category: "planned-work", winter: true })), 0x42a5f5);
+  assert.equal(roadClosureColor(closure({ status: "lifted" })), 0x43a047);
+  assert.equal(roadClosureCategoryLabel("accident"), "事故");
+  assert.equal(roadClosureCategoryLabel("debris"), "落下物");
+  assert.equal(roadClosureCategoryLabel("vehicle"), "故障車");
+  assert.equal(roadClosureCategoryLabel("emergency-work"), "緊急工事");
+  assert.equal(roadClosureCategoryLabel("weather-disaster"), "気象・災害");
+  assert.equal(roadClosureCategoryLabel("planned-work"), "工事・作業");
+  assert.equal(roadClosureCategoryLabel("other"), "その他");
+  assert.equal(roadClosureGroupLabel(closure()), "群馬県");
+  assert.equal(roadClosureGroupLabel(closure({ prefecture: null })), "高速道路");
+});
+
+test("road-closure 集約 Embed: 同じ都道府県の開始を1件にまとめ、全区間を載せる", () => {
+  const events = [
+    closure(),
+    closure({ key: "rc2", roadName: "国道50号", section: "前橋市～伊勢崎市", causeText: "倒木", category: "weather-disaster", title: "国道50号 前橋市～伊勢崎市 通行止（倒木）" }),
+  ];
+  assert.equal(roadClosureBatchLine(events[0]), "国道17号 高崎市～前橋市 （交通事故）");
+  const json = buildRoadClosureBatchEmbed(events).toJSON();
+  assert.equal(json.title, "道路規制情報 群馬県（2件）");
+  const field = (json.fields ?? []).find((f) => f.name === "通行止めの区間");
+  assert.ok(field?.value.includes("国道17号"));
+  assert.ok(field?.value.includes("国道50号"));
+  // 📌 上限を超えたら「ほかN件」で件数を落とさない
+  const many = Array.from({ length: ROAD_CLOSURE_BATCH_MAX_LINES + 3 }, (_, i) =>
+    closure({ key: `rcx${i}`, roadName: `国道${i + 1}号` }));
+  const manyJson = buildRoadClosureBatchEmbed(many).toJSON();
+  const manyField = (manyJson.fields ?? []).find((f) => f.name === "通行止めの区間");
+  assert.ok(manyField?.value.includes("ほか3件"));
+});
+
+test("Notifier: road-closure は開始と解除だけ送り、更新と初見の解除は送らない", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-road-"));
+  try {
+    const store = new SubscriptionStore(join(dir, "subscriptions.json"));
+    store.load();
+    store.upsert({ guildId: "g", channelId: "c1" });
+    const sent: string[] = [];
+    const sender: ChannelSender = {
+      send: async (channelId) => { sent.push(channelId); return "m1"; },
+      edit: async () => {},
+    };
+    // 📌 時計は 2026-11-28 12:00 JST に固定（開始 11:30 は新しい側）
+    const notifier = new Notifier(store, sender, undefined, undefined, () => Date.parse("2026-11-28T12:00:00+09:00"));
+    let seq = 0;
+    const at = () => `2026-11-28T03:0${seq++}:00.000Z`;
+    // 📌 開始は送る（バッチ経由のため flush で送信される）
+    await notifier.handleEvent(closure({ updatedAt: at() }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 1);
+    // 📌 内容の更新（解除予定が入った）は送らない
+    await notifier.handleEvent(closure({ updatedAt: at(), liftPlannedAt: "2026-11-28T18:00:00+09:00" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 1);
+    // 📌 解除は送る
+    await notifier.handleEvent(closure({ updatedAt: at(), status: "lifted" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 2);
+    // 📌 同じ解除の再配信は送らない
+    await notifier.handleEvent(closure({ updatedAt: at(), status: "lifted" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 2);
+    // 📌 開始を見ていない規制の解除は送らない
+    await notifier.handleEvent(closure({ key: "rc-unknown", updatedAt: at(), status: "lifted" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Notifier: road-closure の古さガード（開始から60分以上は初回でも送らず、その解除も送らない）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-road-stale-"));
+  try {
+    const store = new SubscriptionStore(join(dir, "subscriptions.json"));
+    store.load();
+    store.upsert({ guildId: "g", channelId: "c1" });
+    const sent: string[] = [];
+    const sender: ChannelSender = {
+      send: async (channelId) => { sent.push(channelId); return "m1"; },
+      edit: async () => {},
+    };
+    const notifier = new Notifier(store, sender, undefined, undefined, () => Date.parse("2026-11-28T12:00:00+09:00"));
+    let seq = 0;
+    const at = () => `2026-11-28T03:1${seq++}:00.000Z`;
+    // 📌 開始が3時間前の規制（再起動後に内容変更で初めて届いた想定）
+    const stale = { startedAt: "2026-11-28T09:00:00+09:00", time: "2026-11-28T09:00:00+09:00" };
+    await notifier.handleEvent(closure({ key: "rc-old", updatedAt: at(), ...stale }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 0);
+    // 📌 その規制の解除も送らない（開始を通知していないため）
+    await notifier.handleEvent(closure({ key: "rc-old", updatedAt: at(), status: "lifted", ...stale }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 0);
+    // 📌 開始時刻を解釈できない規制はガードを掛けず送る
+    await notifier.handleEvent(closure({ key: "rc-notime", updatedAt: at(), startedAt: null, announcedAt: null, time: "" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(sent.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Notifier: road-closure の同時開始は都道府県ごとに1件へ集約される", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-road-batch-"));
+  try {
+    const store = new SubscriptionStore(join(dir, "subscriptions.json"));
+    store.load();
+    store.upsert({ guildId: "g", channelId: "c1" });
+    const titles: (string | undefined)[] = [];
+    const sender: ChannelSender = {
+      send: async (_channelId, message) => { titles.push(message.embed.toJSON().title); return "m1"; },
+      edit: async () => {},
+    };
+    const notifier = new Notifier(store, sender, undefined, undefined, () => Date.parse("2026-11-28T12:00:00+09:00"));
+    let seq = 0;
+    const at = () => `2026-11-28T03:2${seq++}:00.000Z`;
+    // 📌 群馬県で2件同時に開始 → 集約 Embed が1件
+    await notifier.handleEvent(closure({ updatedAt: at() }), { replay: false });
+    await notifier.handleEvent(closure({ key: "rc2", updatedAt: at(), roadName: "国道50号", section: "前橋市～伊勢崎市" }), { replay: false });
+    // 📌 埼玉県で1件開始 → 単独 Embed が1件
+    await notifier.handleEvent(closure({ key: "rc3", updatedAt: at(), prefecture: "埼玉県", roadName: "国道16号", section: "春日部市～越谷市" }), { replay: false });
+    await notifier.flushRoadClosureBatches();
+    assert.equal(titles.length, 2);
+    assert.ok(titles.includes("道路規制情報 群馬県（2件）"));
+    assert.ok(titles.includes("道路規制情報 国道16号"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

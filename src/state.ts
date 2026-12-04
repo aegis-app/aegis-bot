@@ -9,6 +9,7 @@ import type {
   HeatEvent,
   QuakeEvent,
   RiverEvent,
+  RoadClosureEvent,
   SedimentEvent,
   TelecomOutageEvent,
   TelecomOutageStatus,
@@ -58,6 +59,15 @@ import type {
 //   変動を含む）と復旧に届かない改善（down → degraded）は抑える。
 //   ハブは停電情報のような transition 注釈を通信障害には付けない
 //   ため、前回状態は Bot 側で保持して比較する
+// - road-closure: 通行止めの開始（初回検知）と解除（status:
+//   "lifted"）だけを通知し、内容の更新（解除予定の変更など）は
+//   通知しない。ハブはスナップショット型で SSE 再生からこの種別を
+//   除外するため、再起動後に継続中の規制の更新が「初回」として
+//   届くことがある。その誤認を防ぐため、規制開始から60分以上
+//   経った規制の初回検知は通知しない（地震の古さガードと同じ
+//   作法。その規制の解除も通知されない）。開始を見ていない規制の
+//   解除は通知しない（洪水予報と同じ）。投稿の集約（都道府県
+//   単位のバッチ）は notify.ts 側が担う（2026-12-04 の判断記録）
 // - quake: 発生から60分以上経ったイベントは、初回検知では通知せず
 //   記録だけし、更新は記録済みの最大震度を上回った場合だけ通知する
 //   （古い電文の再配信が updatedAt を進めて届いても、新規通知として
@@ -260,6 +270,54 @@ export function foreignQuakeShouldNotify(
   return TSUNAMI_POTENTIAL_KINDS.has(e.tsunamiKind);
 }
 
+// ------------------------------------------
+// 🛣️ 道路規制情報の通知量抑制ポリシー（2026-12-04 の判断記録）
+// ------------------------------------------
+// 🛣️ 道路規制情報は全国で常時1,200件規模のスナップショットであり、
+// 降雪や冬期通行止めの一覧切替では同じポーリングで数十〜数百件の
+// 開始が同時に届く。節目の判定（開始・解除だけ）と古さガードは
+// トラッカーが担い、同時開始の束は河川と同じ「窓内の集約」で
+// 1件にまとめる（集約自体は notify.ts のバッチが担い、ここは窓の
+// 長さだけを持つ）。値は既定を正とし、環境変数で上書きできる
+// （運用調整用）
+export interface RoadClosurePolicy {
+  // 🕐 道路規制: 同じ都道府県（グループ）・同じ状態の開始／解除を
+  // 1件へ集約する窓（ミリ秒。notify.ts のバッチが使う）
+  batchWindowMs: number;
+}
+
+export const DEFAULT_ROAD_CLOSURE_POLICY: RoadClosurePolicy = {
+  batchWindowMs: 60 * 1000,
+};
+
+// 📌 環境変数からポリシーを読む。不正値の扱いは他のポリシーと同じ
+// （数値でない・負数は既定へ倒す）
+export function roadClosurePolicyFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): RoadClosurePolicy {
+  const v = Number(env["ROAD_CLOSURE_BATCH_WINDOW_MS"]);
+  return {
+    batchWindowMs:
+      Number.isFinite(v) && v >= 0 ? v : DEFAULT_ROAD_CLOSURE_POLICY.batchWindowMs,
+  };
+}
+
+// 🕐 道路規制の古さガードの境界（規制開始からこの時間以上経った
+// 規制は「継続中」として扱う。地震の古さガードと同じ60分）
+export const STALE_ROAD_CLOSURE_MS = 60 * 60 * 1000;
+
+// 🕐 規制の開始時刻（epoch ミリ秒）。MLIT 由来は startedAt、RSS
+// 由来は announcedAt（発表時刻）で代表し、どちらも無ければ代表
+// 時刻 time を使う（いずれも ISO 8601）。解釈できない場合は null
+export function roadClosureStartedAtMs(
+  e: Pick<RoadClosureEvent, "startedAt" | "announcedAt" | "time">,
+): number | null {
+  const text = e.startedAt ?? e.announcedAt ?? e.time;
+  if (!text) return null;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 // 🕐 地震の発生時刻（epoch ミリ秒）。表示（embeds/quake.ts）と同じく、
 // 国外地震は originTime、国内地震は time を使う（どちらも JST 表記
 // "YYYY/MM/DD HH:mm:ss"）。解釈できない場合は null を返す
@@ -318,6 +376,11 @@ export class EventStateTracker {
   // 📶 通信障害キーごとの前回状態（通知要否の比較基準。復旧を
   // 取り込んだら消し、同じキーの再発生を初回として扱えるようにする）
   private telecoms = new Map<string, TelecomOutageStatus>();
+  // 🛣️ 道路規制の同一性ごとの「通行止め中」記録（開始・解除の節目
+  // 判定用。メモリ上のみ。ハブはこの種別を SSE 再生から除外する
+  // ため再起動では再構築できず、継続中の規制の初回誤認は古さ
+  // ガードで防ぐ）
+  private roadClosures = new Set<string>();
   // 🌍 地震の同一性ごとの「取り込み済みの最大震度」（古さガードの比較
   // 基準。通知したものも、古くて記録だけにしたものも同じ基準で数える。
   // 同一性は安定 ID を正とする。types.ts の eventIdentity 参照）
@@ -330,6 +393,8 @@ export class EventStateTracker {
     readonly policy: RiverDamPolicy = DEFAULT_RIVER_DAM_POLICY,
     // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー
     readonly infoPolicy: InfoPolicy = DEFAULT_INFO_POLICY,
+    // 🛣️ 道路規制情報の通知量抑制ポリシー
+    readonly roadPolicy: RoadClosurePolicy = DEFAULT_ROAD_CLOSURE_POLICY,
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
@@ -392,6 +457,48 @@ export class EventStateTracker {
     else this.telecoms.set(eventIdentity(e), e.status);
     if (replay) return SKIP;
     return telecomOutageShouldNotify(e, prev) ? { type: "notify", change: "publish" } : SKIP;
+  }
+
+  // 🛣️ 道路規制情報の通知判定（2026-12-04 の判断記録）。ハブは
+  // スナップショット型で、新規・内容変更・解除（リストからの消失）
+  // を配信する。Bot 側は節目だけを通す:
+  // - 開始（初回検知）は通知する。内容の更新（解除予定・備考の
+  //   変更など、状態が active のままの再配信）は通知しない
+  // - 解除（status: "lifted"）は、開始を通知した規制についてだけ
+  //   1回通知する。開始を見ていない規制の解除は通知しない
+  //   （洪水予報の解除と同じ）
+  // - 古さガード: ハブはこの種別を SSE 再生から除外するため、
+  //   再起動後に継続中の規制が内容変更で届くと初回検知に見える。
+  //   規制開始から60分以上経った規制の初回検知は通知しない
+  //   （地震の古さガードと同じ作法）。この場合その規制は「開始を
+  //   通知した規制」として記録もしないため、後から届く解除も
+  //   通知されない（開始を見ていない解除と同じ扱い）。開始時刻を
+  //   解釈できない場合はガードを掛けない（古さが証明できない
+  //   ものを落とさない）
+  // 📌 状態はメモリ上のみ。再起動すると記録は消えるが、上の古さ
+  // ガードにより、継続中の規制が開始として再通知されることはない
+  // （開始から60分以内の規制だけは、再起動を跨ぐと再通知されうる。
+  // 地震の古さガードと同じ割り切り）
+  applyRoadClosure(e: RoadClosureEvent, replay: boolean): TrackDecision {
+    const id = eventIdentity(e);
+    if (e.status === "lifted") {
+      const had = this.roadClosures.delete(id);
+      if (replay) return SKIP;
+      return had ? { type: "notify", change: "change" } : SKIP;
+    }
+    if (replay) {
+      // 📌 再生分は通知しないが、既知として記録する（後から届く
+      // 解除を「開始を見た規制の解除」として扱えるようにする）
+      this.roadClosures.add(id);
+      return SKIP;
+    }
+    if (this.roadClosures.has(id)) return SKIP; // 📌 内容の更新は節目ではない
+    const startedMs = roadClosureStartedAtMs(e);
+    if (startedMs !== null && this.now() - startedMs >= STALE_ROAD_CLOSURE_MS) {
+      return SKIP; // 📌 継続中の規制の初回誤認（記録もしない）
+    }
+    this.roadClosures.add(id);
+    return { type: "notify", change: "publish" };
   }
 
   // 🌊 河川の通知判定（2026-12-03 の判断記録で量の抑制を強化）。
