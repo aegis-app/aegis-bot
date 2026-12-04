@@ -12,7 +12,7 @@ to Discord channels.
 
 | Item | Detail |
 |---|---|
-| Version | v1.8.0 |
+| Version | v1.10.4 |
 | Status | Live (recreated v1.0.0, cut over to production on 2026-11-29) |
 | Hosting | Server 2 (mabu) |
 | Implementation | TypeScript / discord.js v14 / Node.js 20 or later |
@@ -35,12 +35,13 @@ inventory and the decision log.
 
 ## Features
 
-- **All 19 A.A.S event kinds**: quake, EEW, tsunami, weather warnings,
+- **20 event kinds** (the A.A.S hub provides 27 in total; the other 7
+  are hub-only): quake, EEW, tsunami, weather warnings,
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
   heatstroke alerts, evacuation information, quake advisories,
-  weather information, power outage information, and telecom
-  outage information
+  weather information, power outage information, telecom
+  outage information, and road closure information
 - **Report-style map images** (1280×720) for all 15 kinds — quakes,
   EEW, tsunamis, volcanoes, weather warnings, tornado advisories,
   record-breaking short-duration heavy rain, linear rain bands,
@@ -72,13 +73,13 @@ inventory and the decision log.
 
 | Command | Description | Notes |
 |---|---|---|
-| `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 19 kinds), grouped by category (`earthquake` / `tsunami` / `weather` / `water` / `infrastructure`); the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. The settings commands are English-only and all replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
-| `/unsubscribe` | Stop notifications in this channel | English-only; replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
-| `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of all 9 master datasets (index re-fetched at invocation) |
+| `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 20 kinds), grouped by category (`earthquake` / `tsunami` / `weather` / `water` / `infrastructure`); the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. Command and subcommand group names are English; descriptions and replies are in Japanese, and all replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
+| `/unsubscribe` | Stop notifications in this channel | The command name is English; the description and replies are in Japanese, and replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
+| `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of 12 master datasets (a fixed subset of the 45 datasets the hub serves; the index is re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
 | `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
 | `/stats` | Show quake statistics for the retention window (up to 72 hours) | Counts, maximum intensity, per-intensity counts |
-| `/test` | Post sample notifications to this channel (display check) | Kind: any of the 19 kinds / all (20 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
+| `/test` | Post sample notifications to this channel (display check) | Kind: any of the 20 kinds / all (22 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
 | `/help` | Show usage | |
 
 ## Requirements
