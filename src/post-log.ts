@@ -9,6 +9,11 @@
 // ハブ受信時刻・発表からの経過ミリ秒・送信先チャンネル数）を
 // 組み立てる。日本語プロファイル（src/notify.ts）と英語プロ
 // ファイル（src/global/profile.ts）の両方から使う共通ヘルパー。
+// あわせて、ハブ取り込み時刻（receivedAt: 初回取り込み、
+// updatedAt: 最終更新＝状態遷移の時刻）から投稿完了までの経過
+// ミリ秒（receivedLagMs / updatedLagMs）も載せる。スナップ
+// ショット型の種別では receivedAt が初回取り込みのまま残るため、
+// 遷移から投稿までの実時間は updatedLagMs で読む。
 import type { A2sEventBase } from "./types.js";
 
 // 🕐 イベントの公式発表時刻（announcedTime フィールドを持つ種別
@@ -49,16 +54,34 @@ export function computeLagMs(announcedAt: string | null, postedAtMs: number): nu
   return announcedMs === null ? null : postedAtMs - announcedMs;
 }
 
-// 📝 投稿記録の本文を組み立てる。値が無い項目は "-" で示す
+// ハブ初回取り込み（receivedAt）から投稿完了までの経過ミリ秒。
+// 時刻が無い・解釈できない場合は null
+export function computeReceivedLagMs(event: A2sEventBase, postedAtMs: number): number | null {
+  return computeLagMs(event.receivedAt ?? null, postedAtMs);
+}
+
+// ハブ最終更新（updatedAt）から投稿完了までの経過ミリ秒。
+// 時刻が無い・解釈できない場合は null
+export function computeUpdatedLagMs(event: A2sEventBase, postedAtMs: number): number | null {
+  return computeLagMs(event.updatedAt ?? null, postedAtMs);
+}
+
+// 投稿記録の本文を組み立てる。値が無い項目は "-" で示す
 // （後日の集計で欠損として扱えるようにする）
 export function formatPostLog(event: A2sEventBase, channels: number, postedAtMs: number): string {
   const announcedAt = announcedTimeOf(event);
   const lagMs = computeLagMs(announcedAt, postedAtMs);
   const receivedAt =
     typeof event.receivedAt === "string" && event.receivedAt !== "" ? event.receivedAt : null;
+  const updatedAt =
+    typeof event.updatedAt === "string" && event.updatedAt !== "" ? event.updatedAt : null;
+  const receivedLagMs = computeReceivedLagMs(event, postedAtMs);
+  const updatedLagMs = computeUpdatedLagMs(event, postedAtMs);
   return (
     `通知を投稿しました kind=${event.kind} key=${event.key} ` +
     `announcedAt=${announcedAt ?? "-"} receivedAt=${receivedAt ?? "-"} ` +
-    `lagMs=${lagMs ?? "-"} channels=${channels}`
+    `updatedAt=${updatedAt ?? "-"} ` +
+    `lagMs=${lagMs ?? "-"} receivedLagMs=${receivedLagMs ?? "-"} ` +
+    `updatedLagMs=${updatedLagMs ?? "-"} channels=${channels}`
   );
 }

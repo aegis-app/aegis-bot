@@ -14,6 +14,8 @@ import { Notifier, type ChannelSender, type OutgoingMessage } from "../src/notif
 import {
   announcedTimeOf,
   computeLagMs,
+  computeReceivedLagMs,
+  computeUpdatedLagMs,
   formatPostLog,
   parseEventTimeMs,
 } from "../src/post-log.js";
@@ -89,20 +91,41 @@ test("computeLagMs: 発表から投稿までの経過ミリ秒を返す", () => 
   assert.equal(computeLagMs("不明", posted), null);
 });
 
+test("computeReceivedLagMs / computeUpdatedLagMs: 取り込み・更新から投稿までの経過ミリ秒を返す", () => {
+  const posted = Date.parse("2026-11-27T22:03:30.000Z");
+  const event = quake({
+    receivedAt: "2026-11-27T22:03:00.000Z",
+    updatedAt: "2026-11-27T22:03:10.000Z",
+  });
+  assert.equal(computeReceivedLagMs(event, posted), 30_000);
+  assert.equal(computeUpdatedLagMs(event, posted), 20_000);
+  const missing = { ...BASE, kind: "eew", key: "eew-1", receivedAt: "", updatedAt: "" } as unknown as A2sEventBase;
+  assert.equal(computeReceivedLagMs(missing, posted), null);
+  assert.equal(computeUpdatedLagMs(missing, posted), null);
+});
+
 test("formatPostLog: 項目を key=value 形式で並べ、欠損は - にする", () => {
   const posted = Date.parse("2026-11-27T22:03:30.000Z");
   assert.equal(
-    formatPostLog(quake(), 2, posted),
+    formatPostLog(
+      quake({
+        receivedAt: "2026-11-27T22:03:00.000Z",
+        updatedAt: "2026-11-27T22:03:10.000Z",
+      }),
+      2,
+      posted,
+    ),
     "通知を投稿しました kind=quake " +
       "key=551:2026/11/28 07:00:00|@36.3,139.0 " +
-      "announcedAt=2026/11/28 07:02:00 receivedAt=2026-11-28T00:01:00.000Z " +
-      "lagMs=90000 channels=2",
+      "announcedAt=2026/11/28 07:02:00 receivedAt=2026-11-27T22:03:00.000Z " +
+      "updatedAt=2026-11-27T22:03:10.000Z " +
+      "lagMs=90000 receivedLagMs=30000 updatedLagMs=20000 channels=2",
   );
-  const eew = { ...BASE, kind: "eew", key: "eew-1" } as unknown as A2sEventBase;
+  const eew = { ...BASE, kind: "eew", key: "eew-1", receivedAt: "", updatedAt: "" } as unknown as A2sEventBase;
   assert.equal(
     formatPostLog(eew, 1, posted),
     "通知を投稿しました kind=eew key=eew-1 announcedAt=- " +
-      "receivedAt=2026-11-28T00:01:00.000Z lagMs=- channels=1",
+      "receivedAt=- updatedAt=- lagMs=- receivedLagMs=- updatedLagMs=- channels=1",
   );
 });
 
@@ -151,7 +174,7 @@ test("Notifier: 新規投稿が成功するとイベントごとに1行だけ投
     assert.equal(postLogs.length, 1);
     assert.match(postLogs[0], /kind=quake key=q-post-log /);
     assert.match(postLogs[0], /announcedAt=2026\/11\/28 09:06:00 /);
-    assert.match(postLogs[0], /lagMs=240000 channels=2$/);
+    assert.match(postLogs[0], /lagMs=240000 receivedLagMs=210000 updatedLagMs=210000 channels=2$/);
   } finally {
     cleanup();
   }
@@ -192,7 +215,7 @@ test("Notifier: EEW の初回投稿は記録し、続報の編集では記録し
     let postLogs = logs.filter((m) => m.includes("通知を投稿しました"));
     assert.equal(postLogs.length, 1);
     assert.match(postLogs[0], /kind=eew key=eew-1 announcedAt=- /);
-    assert.match(postLogs[0], /lagMs=- channels=1$/);
+    assert.match(postLogs[0], /lagMs=- receivedLagMs=\d+ updatedLagMs=29000 channels=1$/);
 
     await notifier.handleEvent(report(2), { replay: false });
     assert.equal(sender.sends.length, 1, "第2報は編集のみ");
@@ -241,7 +264,7 @@ test("GlobalNotifier: 新規投稿が成功するとイベントごとに1行だ
     const postLogs = logs.filter((m) => m.includes("通知を投稿しました"));
     assert.equal(postLogs.length, 1);
     assert.match(postLogs[0], /kind=quake key=usgs:post-log-1 /);
-    assert.match(postLogs[0], /lagMs=300000 channels=1$/);
+    assert.match(postLogs[0], /lagMs=300000 receivedLagMs=0 updatedLagMs=0 channels=1$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
