@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { EVENT_KINDS, type A2sEventBase, type EventKind, type QuakeEvent } from "./types.js";
 import { classifyRegion, REGION_IDS } from "./regions.js";
+import { FORECAST_CAPITALS } from "./forecast.js";
 import { createLogger, type LogFn } from "./log.js";
 
 // 📦 購読ストア。チャンネル単位の購読を JSON ファイルで永続化する。
@@ -14,6 +15,12 @@ import { createLogger, type LogFn } from "./log.js";
 
 export type NotifyKind = EventKind;
 export const NOTIFY_KINDS: readonly NotifyKind[] = EVENT_KINDS;
+
+// 📰 天気日報の種別 ID。ハブのイベント種別ではなく、Bot ローカルの
+// 定期投稿（毎朝7時の天気予報くらべ）を /subscribe で切り替える
+// ための識別子。イベントとして届くものではないため NOTIFY_KINDS
+// には入れず、購読の状態は Subscription.forecastDaily で保持する
+export const FORECAST_DAILY_KIND = "forecast-daily" as const;
 
 export interface Subscription {
   // 📌 ギルド ID
@@ -32,6 +39,11 @@ export interface Subscription {
   // 🌍 国外地震の地域フィルタ（任意）。"all" または RegionId。
   // 国外地震の配信判定だけが使う。未設定は "all" として解決する
   region?: string;
+  // 📰 天気日報（任意）。毎朝7時に天気予報くらべを投稿する設定で、
+  // 存在すれば有効（location は県庁所在地名）。未設定は無効として
+  // 解決する（イベント種別の「未設定は有効」とは逆。明示的な有効化
+  // なしに定期投稿を始めないため）
+  forecastDaily?: { location: string };
   // 🕐 作成時刻（ISO 8601）
   createdAt: string;
   // 🕐 更新時刻（ISO 8601）
@@ -51,6 +63,12 @@ export const DEFAULT_REGION = "all";
 export function kindEnabled(sub: Subscription, kind: NotifyKind): boolean {
   const explicit = sub.notifyKinds[kind];
   return typeof explicit === "boolean" ? explicit : true;
+}
+
+// 📰 天気日報の有効判定。地点つきの設定が存在する場合だけ有効
+// （イベント種別の kindEnabled と違い、未設定は無効）
+export function forecastDailyEnabled(sub: Subscription): boolean {
+  return sub.forecastDaily !== undefined;
 }
 
 // 📌 この購読にこのイベントを通知すべきか（種別と最小震度の判定）
@@ -87,6 +105,18 @@ export function validRegion(v: unknown): string | undefined {
   return v === "all" || (REGION_IDS as readonly string[]).includes(v) ? v : undefined;
 }
 
+// 📰 天気日報設定の検証。地点は県庁所在地表（forecast.ts）に一致
+// する名前だけを通す。未知の地点は投稿先が解決できないため、値
+// 自体を落として未設定（＝無効）として扱う（validRegion と同じ
+// 作法。旧形式のファイルには項目自体が無いため、そのまま無効に
+// なる）
+export function validForecastDaily(v: unknown): { location: string } | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const location = (v as { location?: unknown }).location;
+  if (typeof location !== "string") return undefined;
+  return FORECAST_CAPITALS.some((c) => c.city === location) ? { location } : undefined;
+}
+
 function isNotifyKind(v: unknown): v is NotifyKind {
   return typeof v === "string" && (NOTIFY_KINDS as readonly string[]).includes(v);
 }
@@ -118,6 +148,7 @@ function normalizeSubscription(v: unknown): Subscription | null {
     minMagnitude:
       typeof o.minMagnitude === "number" && Number.isFinite(o.minMagnitude) ? o.minMagnitude : undefined,
     region: validRegion(o.region),
+    forecastDaily: validForecastDaily(o.forecastDaily),
     createdAt: typeof o.createdAt === "string" ? o.createdAt : now,
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : now,
   };
@@ -186,7 +217,9 @@ export class SubscriptionStore {
 
   // 🔄 購読の作成・更新。notifyKinds は渡された種別だけを上書きする。
   // 国外フィルタ（minMagnitude / region）も、渡された場合だけ
-  // 更新し、省略時は既存値を保つ（Global Aegis の upsert と同じ）
+  // 更新し、省略時は既存値を保つ（Global Aegis の upsert と同じ）。
+  // 天気日報（forecastDaily）は、オブジェクトで設定、null で解除、
+  // 省略時は既存値を保つ
   upsert(input: {
     guildId: string;
     channelId: string;
@@ -194,6 +227,7 @@ export class SubscriptionStore {
     notifyKinds?: Partial<Record<NotifyKind, boolean>>;
     minMagnitude?: number;
     region?: string;
+    forecastDaily?: { location: string } | null;
   }): Subscription {
     const now = new Date().toISOString();
     const existing = this.subs.get(input.channelId);
@@ -207,6 +241,10 @@ export class SubscriptionStore {
           ? input.minMagnitude
           : existing?.minMagnitude,
       region: validRegion(input.region) ?? existing?.region,
+      forecastDaily:
+        input.forecastDaily === null
+          ? undefined
+          : (validForecastDaily(input.forecastDaily) ?? existing?.forecastDaily),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -237,5 +275,10 @@ export class SubscriptionStore {
   // 紐づかない通知用。最小震度フィルタは適用しない）
   targetsForKind(kind: NotifyKind): Subscription[] {
     return this.list().filter((sub) => kindEnabled(sub, kind));
+  }
+
+  // 📰 天気日報の投稿先になる購読を返す（地点つきで有効なものだけ）
+  targetsForForecastDaily(): Subscription[] {
+    return this.list().filter((sub) => forecastDailyEnabled(sub));
   }
 }

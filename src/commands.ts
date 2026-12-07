@@ -16,6 +16,7 @@ import { masterCountLines, type MasterData } from "./master.js";
 import {
   SubscriptionStore,
   kindEnabled,
+  FORECAST_DAILY_KIND,
   NOTIFY_KINDS,
   type NotifyKind,
   type Subscription,
@@ -100,10 +101,18 @@ export const KIND_LABELS: Record<string, string> = {
   "power-outage": "停電情報",
   "telecom-outage": "通信障害情報",
   "road-closure": "道路規制情報",
+  "forecast-daily": "天気日報",
 };
 
 // 📌 /subscribe から切り替えられる種別（Bot が通知する全20種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
+
+// 📌 /subscribe のサブコマンドが扱う対象。イベント種別
+// （NotifyKind）に、Bot ローカルの定期投稿である天気日報
+// （FORECAST_DAILY_KIND）を加えたもの。天気日報はハブのイベント
+// ではないため NOTIFY_KINDS には含めず、購読状態も notifyKinds
+// ではなく Subscription.forecastDaily で保持する（DESIGN.md 判断記録）
+export type SubscribableKind = NotifyKind | typeof FORECAST_DAILY_KIND;
 
 // 📌 /subscribe のカテゴリ（サブコマンドグループ）と種別の対応。
 // Discord の上限（サブコマンド25件/階層）のため、種別はカテゴリ
@@ -117,20 +126,20 @@ export const SUBSCRIBE_GROUPS: {
   name: string;
   // 📌 表示名（グループの説明と一覧表示の見出しに使う、日本語）
   label: string;
-  kinds: NotifyKind[];
+  kinds: SubscribableKind[];
 }[] = [
   { name: "earthquake", label: "地震・火山", kinds: ["quake", "eew", "quake-advisory", "volcano"] },
   { name: "tsunami", label: "津波・海洋", kinds: ["tsunami"] },
   {
     name: "weather",
     label: "気象",
-    kinds: ["warning", "weather-info", "typhoon", "heat", "tornado", "linear-rain", "record-rain"],
+    kinds: ["warning", "weather-info", "typhoon", "heat", "tornado", "linear-rain", "record-rain", FORECAST_DAILY_KIND],
   },
   { name: "water", label: "水害・河川", kinds: ["flood", "sediment", "river", "dam"] },
   { name: "infrastructure", label: "生活", kinds: ["power-outage", "telecom-outage", "evacuation", "road-closure"] },
 ];
 
-function buildKindSubcommand(kind: NotifyKind): (sub: SlashCommandSubcommandBuilder) => SlashCommandSubcommandBuilder {
+function buildKindSubcommand(kind: SubscribableKind): (sub: SlashCommandSubcommandBuilder) => SlashCommandSubcommandBuilder {
   return (sub) => {
     sub
       .setName(kind)
@@ -144,6 +153,14 @@ function buildKindSubcommand(kind: NotifyKind): (sub: SlashCommandSubcommandBuil
           .setName("min_scale")
           .setDescription("通知する最小震度（地震情報のみ）")
           .addChoices(...MIN_SCALE_CHOICES),
+      );
+    }
+    if (kind === FORECAST_DAILY_KIND) {
+      sub.addStringOption((o) =>
+        o
+          .setName("location")
+          .setDescription("天気日報の地点（県庁所在地。ON には指定が必要）")
+          .setAutocomplete(true),
       );
     }
     return sub;
@@ -219,15 +236,18 @@ export function canManage(interaction: ChatInputCommandInteraction): boolean {
   return interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ?? false;
 }
 
-// 📝 購読状態の要約（OFF の種別と最小震度）。/subscribe の応答と
-// /status で共用する
+// 📝 購読状態の要約（OFF の種別と最小震度、天気日報）。/subscribe
+// の応答と /status で共用する
 function subscriptionStateLine(sub: Subscription): string {
   const offKinds = SUBSCRIBABLE_KINDS.filter((k) => !kindEnabled(sub, k));
   const stateLine =
     offKinds.length === 0
       ? "全種別: ON"
       : `OFF の種別: ${offKinds.map((k) => KIND_LABELS[k]).join("、")}（他は ON）`;
-  return `${stateLine}\n地震の最小震度: ${scaleLabel(sub.minScale)}`;
+  const daily = sub.forecastDaily
+    ? `天気日報: ON（${sub.forecastDaily.location}）`
+    : "天気日報: OFF";
+  return `${stateLine}\n地震の最小震度: ${scaleLabel(sub.minScale)}\n${daily}`;
 }
 
 // 📌 /subscribe list: このチャンネルの種別ごとの ON/OFF を
@@ -246,8 +266,10 @@ async function handleSubscribeList(
   }
   const lines = ["**このチャンネルの購読状態**"];
   for (const group of SUBSCRIBE_GROUPS) {
-    const items = group.kinds.map(
-      (k) => `${KIND_LABELS[k]}: ${kindEnabled(sub, k) ? "ON" : "OFF"}`,
+    const items = group.kinds.map((k) =>
+      k === FORECAST_DAILY_KIND
+        ? `${KIND_LABELS[k]}: ${sub.forecastDaily ? `ON（${sub.forecastDaily.location}）` : "OFF"}`
+        : `${KIND_LABELS[k]}: ${kindEnabled(sub, k) ? "ON" : "OFF"}`,
     );
     lines.push(`【${group.label}】${items.join(" / ")}`);
   }
@@ -271,6 +293,11 @@ async function handleSubscribe(
   if (subcommand === "list") {
     return handleSubscribeList(interaction, ctx);
   }
+  // 📌 天気日報はイベント種別ではないため、種別の汎用経路とは
+  // 別に扱う（地点の指定が要るため）
+  if (subcommand === FORECAST_DAILY_KIND) {
+    return handleSubscribeForecastDaily(interaction, ctx, interaction.guildId);
+  }
   // 📌 サブコマンド名 = 種別 ID。定義に無い名前は想定外として無視する
   const kind = subcommand as NotifyKind;
   if (!(SUBSCRIBABLE_KINDS as readonly string[]).includes(kind)) return;
@@ -293,6 +320,61 @@ async function handleSubscribe(
     ? `このチャンネルで防災情報の通知を開始しました。${KIND_LABELS[kind]}は ${enabled ? "ON" : "OFF"} です。`
     : `${KIND_LABELS[kind]}を ${enabled ? "ON" : "OFF"} にしました。`;
   // 📌 設定コマンドの応答は実行した人だけに見せる（ephemeral、2026-12-03）
+  await interaction.reply({ content: `${head}\n${subscriptionStateLine(sub)}`, ephemeral: true });
+}
+
+// 📰 天気日報の切り替え。ON には地点（県庁所在地）が必須で、地点は
+// location オプション（オートコンプリート。/forecast の地点指定と
+// 同じ作法）で受ける。地点の指定が無く保存済みの地点も無い場合は、
+// 状態を変えずに指定を促す。OFF は地点なしで切り替えられる。地点
+// だけを変えたい場合は、地点を指定して再実行する（enabled 省略時は
+// ON として解決する既存規則のまま）。応答は ephemeral
+async function handleSubscribeForecastDaily(
+  interaction: ChatInputCommandInteraction,
+  ctx: CommandContext,
+  guildId: string,
+): Promise<void> {
+  const enabled = interaction.options.getBoolean("enabled") ?? true;
+  const locationInput = interaction.options.getString("location");
+  const existing = ctx.store.get(interaction.channelId);
+  if (!enabled) {
+    const sub = ctx.store.upsert({
+      guildId,
+      channelId: interaction.channelId,
+      forecastDaily: null,
+    });
+    await interaction.reply({
+      content: `天気日報を OFF にしました。\n${subscriptionStateLine(sub)}`,
+      ephemeral: true,
+    });
+    return;
+  }
+  if (locationInput !== null && !findCapital(locationInput)) {
+    await interaction.reply({
+      content: `地点「${locationInput}」は県庁所在地の一覧にありません。入力候補から選んでください。`,
+      ephemeral: true,
+    });
+    return;
+  }
+  const location = locationInput ?? existing?.forecastDaily?.location;
+  if (!location) {
+    await interaction.reply({
+      content:
+        "天気日報を ON するには地点の指定が必要です。location に県庁所在地を指定して実行してください（例: /subscribe weather forecast-daily location:東京）。",
+      ephemeral: true,
+    });
+    return;
+  }
+  const changed =
+    existing?.forecastDaily !== undefined && existing.forecastDaily.location !== location;
+  const sub = ctx.store.upsert({
+    guildId,
+    channelId: interaction.channelId,
+    forecastDaily: { location },
+  });
+  const head = changed
+    ? `天気日報の地点を ${location} に変更しました。`
+    : `天気日報を ON にしました（地点: ${location}）。毎朝7時に天気予報くらべを投稿します。`;
   await interaction.reply({ content: `${head}\n${subscriptionStateLine(sub)}`, ephemeral: true });
 }
 
@@ -378,13 +460,14 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/status` — A.A.S との接続状態と購読状態を表示する",
         "`/quake` — 最新の地震情報を表示する",
         "`/forecast` — 天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する（地点は県庁所在地から選択）",
+        "`/subscribe weather forecast-daily` — 天気日報（毎朝7時に天気予報くらべを投稿）の ON/OFF と地点を設定する（地点は県庁所在地。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/monitor` — A.A.S の稼働状態と Bot の状態を表示する",
         "`/stats` — 保持期間内の地震の集計を表示する",
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
         "`/help` — このヘルプを表示する",
         "",
         "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 指定河川洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 顕著な大雨に関する情報 / 火山情報 / 河川情報 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報 / 道路規制情報",
-        "全種別の通知に、対象地域や河川・座標などの位置情報を特定できる場合は地図画像（レポート形式）が付きます。位置を特定できない場合はテキストのみで通知します。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。",
+        "全種別の通知に、対象地域や河川・座標などの位置情報を特定できる場合は地図画像（レポート形式）が付きます。位置を特定できない場合はテキストのみで通知します。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。天気日報を有効にしたチャンネルには、毎朝7時にその地点の天気予報くらべも投稿します。",
         "出典: 気象庁・P2P地震情報｜A.A.S 編集電文",
       ].join("\n"),
     );
@@ -464,10 +547,17 @@ export async function handleForecastAutocomplete(
   await interaction.respond(choices);
 }
 
-// オートコンプリートの振り分け（対象は /forecast のみ）
+// オートコンプリートの振り分け（/forecast の地点と、/subscribe
+// weather forecast-daily の地点が対象。どちらも県庁所在地の候補）
 export async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
   if (interaction.commandName === "forecast") {
     return handleForecastAutocomplete(interaction);
+  }
+  if (interaction.commandName === "subscribe") {
+    const focused = interaction.options.getFocused(true);
+    if (focused.name === "location") {
+      return handleForecastAutocomplete(interaction);
+    }
   }
 }
 // 🕐 稼働時間の表示（"2日 3時間" / "3時間 12分" / "12分"）
