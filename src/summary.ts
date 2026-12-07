@@ -9,6 +9,7 @@ import type { SubscriptionStore } from "./store.js";
 import type { ChannelSender } from "./notify.js";
 import type { QuakeEvent } from "./types.js";
 import { scaleLabel, magnitudeLabel } from "./scale.js";
+import { displayHypocenter } from "./cwa-text.js";
 import { describeError } from "./log.js";
 import { QUAKE_FOOTER } from "./embeds/quake.js";
 import {
@@ -68,7 +69,7 @@ export function buildDailySummaryEmbed(events: QuakeEvent[], yesterday: string):
       const e = domestic.maxEvent;
       embed.addFields({
         name: "最大震度の地震",
-        value: `${e.hypocenter}（最大震度 ${scaleLabel(e.maxScale)} / ${magnitudeLabel(e.magnitude)} / ${e.time}）`,
+        value: `${displayHypocenter(e)}（最大震度 ${scaleLabel(e.maxScale)} / ${magnitudeLabel(e.magnitude)} / ${e.time}）`,
       });
     }
   } else {
@@ -83,7 +84,7 @@ export function buildDailySummaryEmbed(events: QuakeEvent[], yesterday: string):
     const lines = [`全${summary.foreignCount}件（M5.0以上 ${summary.foreignBigMagnitudeCount}件）`];
     if (summary.foreignLargest) {
       const e = summary.foreignLargest;
-      lines.push(`最大の地震: ${e.hypocenter}（${magnitudeLabel(e.magnitude)} / ${e.time}）`);
+      lines.push(`最大の地震: ${displayHypocenter(e)}（${magnitudeLabel(e.magnitude)} / ${e.time}）`);
     }
     embed.addFields({ name: "国外の地震", value: lines.join("\n") });
   }

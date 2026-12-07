@@ -11,6 +11,7 @@
 // 📍 マーカーの重なり回避で座標データは改変しない。
 import { coordsLabel, scaleLabel, tsunamiKindTerm } from "../scale.js";
 import { quakeMapCredit } from "../attribution.js";
+import { displayHypocenter } from "../cwa-text.js";
 import { regionLabel } from "../regions.js";
 import type { QuakeEvent } from "../types.js";
 import {
@@ -200,7 +201,7 @@ export function quakePanelItems(e: QuakeEvent, unresolved = 0): ReportPanelItem[
     {
       label: "震源地",
       sub: "Epicenter",
-      values: [e.hypocenter || "不明"],
+      values: [e.hypocenter ? displayHypocenter(e) : "不明"],
       kind: "epicenter",
       note: hypoNoteParts.length > 0 ? hypoNoteParts.join(" / ") : undefined,
     },

@@ -12,6 +12,7 @@ import { scaleLabel, depthLabel, magnitudeLabel, TSUNAMI_KIND_TEXTS } from "../s
 import { regionLabel } from "../regions.js";
 import { lgClassLabel } from "./lg.js";
 import { quakeFooterText } from "../attribution.js";
+import { displayHypocenter, displayPrefName } from "../cwa-text.js";
 
 export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
 
@@ -73,7 +74,7 @@ export function prefScaleLine(e: QuakeEvent, limit = 10): string {
   // ハブ側でも除去済みだが、保存済みデータ向けの表示ガード）
   const prefs = e.prefScales.filter((p) => !p.pref.includes("、"));
   if (prefs.length === 0) return "";
-  const parts = prefs.slice(0, limit).map((p) => `${p.pref} ${scaleLabel(p.scale)}`);
+  const parts = prefs.slice(0, limit).map((p) => `${displayPrefName(e, p.pref)} ${scaleLabel(p.scale)}`);
   const rest = prefs.length - parts.length;
   return parts.join(" / ") + (rest > 0 ? ` ほか${rest}都道府県` : "");
 }
@@ -88,7 +89,7 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
   const label = e.foreign ? `国外地震情報（${region}）` : quakeKindLabel(e);
   // 📌 震源地名が未判明の段階ではタイトルに付けない（「地震情報 不明」
   // のようなプレースホルダ入りの見出しにしない）
-  const title = hypocenterKnown(e) ? `${label} ${e.hypocenter}` : label;
+  const title = hypocenterKnown(e) ? `${label} ${displayHypocenter(e)}` : label;
   const embed = new EmbedBuilder()
     .setTitle(title)
     .setColor(quakeColor(e.maxScale))
