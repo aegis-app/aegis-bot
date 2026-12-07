@@ -38,18 +38,40 @@ export function warningColor(maxSeverity: number): number {
   return 0x757575;
 }
 
+// 📝 警報・注意報1件の表示名（発表・切替などの状態を括弧で
+// 付ける。継続は付けない）
+function warningEntryLabel(w: WarningEvent["warnings"][number]): string {
+  return w.status && w.status !== "継続" ? `${w.name}（${w.status}）` : w.name;
+}
+
 // ⚠️ 発表中の警報・注意報を重要度ごとの行にまとめる
 export function warningLines(e: WarningEvent): string[] {
   const lines: string[] = [];
   for (const sev of [4, 3, 2]) {
-    const names = e.warnings
-      .filter((w) => w.severity === sev)
-      .map((w) => (w.status && w.status !== "継続" ? `${w.name}（${w.status}）` : w.name));
+    const names = e.warnings.filter((w) => w.severity === sev).map(warningEntryLabel);
     if (names.length > 0) lines.push(`${names.join("、")}`);
   }
   const others = e.warnings.filter((w) => w.severity !== 4 && w.severity !== 3 && w.severity !== 2);
   if (others.length > 0) lines.push(others.map((w) => w.name).join("、"));
   return lines;
+}
+
+// ⚠️ 発表中の警報・注意報を重要度の高い順に1件ずつ返す
+// （地図パネルのリスト整形用。並びと表示名は warningLines と
+// 同じ作法で、その他の重要度の項目は状態を付けない）
+export function warningEntries(e: WarningEvent): string[] {
+  const entries: string[] = [];
+  for (const sev of [4, 3, 2]) {
+    for (const w of e.warnings.filter((w) => w.severity === sev)) {
+      entries.push(warningEntryLabel(w));
+    }
+  }
+  for (const w of e.warnings.filter(
+    (w) => w.severity !== 4 && w.severity !== 3 && w.severity !== 2,
+  )) {
+    entries.push(w.name);
+  }
+  return entries;
 }
 
 // ------------------------------------------

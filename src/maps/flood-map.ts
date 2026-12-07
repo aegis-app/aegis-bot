@@ -14,6 +14,7 @@ import {
   assembleReportMap,
   dateValues,
   dropPanelItemsToFit,
+  fitPanelListText,
   panelYsFor,
   type OverviewLineSpec,
   type ReportPanelItem,
@@ -224,7 +225,7 @@ export function floodPanelItems(e: FloodEvent, undrawnCount = 0): ReportPanelIte
     items.push({
       label: "対象河川",
       sub: "Rivers",
-      values: [riverNames.join("、")],
+      values: [fitPanelListText(riverNames, 2)],
       kind: "epicenter",
       note:
         undrawnCount > 0

@@ -171,14 +171,14 @@ export class MapService implements MapProvider {
         const sets = await this.stationSets();
         if (!sets) return null;
         const regions = await this.regionPolygons();
-        const png = await buildQuakeMapPng(event as QuakeEvent, sets.coordIndex, {}, regions);
+        const png = await buildQuakeMapPng(event as QuakeEvent, sets.coordIndex, {}, regions, await this.municipalityPolygons());
         return png ? { name: "quake-map.png", data: png } : null;
       }
       if (event.kind === "eew") {
         const sets = await this.stationSets();
         if (!sets) return null;
         const regions = await this.regionPolygons();
-        const png = await buildEewMapPng(event as EewEvent, sets.prefIndex, {}, regions);
+        const png = await buildEewMapPng(event as EewEvent, sets.prefIndex, {}, regions, await this.municipalityPolygons());
         return png ? { name: "eew-map.png", data: png } : null;
       }
       if (event.kind === "tsunami") {
@@ -206,32 +206,32 @@ export class MapService implements MapProvider {
       if (event.kind === "warning") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildWarningMapPng(event as WarningEvent, regions, await this.primaryAreas());
+        const png = await buildWarningMapPng(event as WarningEvent, regions, await this.primaryAreas(), {}, await this.municipalityPolygons());
         return png ? { name: "warning-map.png", data: png } : null;
       }
       if (event.kind === "tornado") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildTornadoMapPng(event as TornadoEvent, regions, await this.primaryAreas());
+        const png = await buildTornadoMapPng(event as TornadoEvent, regions, await this.primaryAreas(), {}, await this.municipalityPolygons());
         return png ? { name: "tornado-map.png", data: png } : null;
       }
       if (event.kind === "record-rain") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildRecordRainMapPng(event as RecordRainEvent, regions, await this.primaryAreas());
+        const png = await buildRecordRainMapPng(event as RecordRainEvent, regions, await this.primaryAreas(), {}, await this.municipalityPolygons());
         return png ? { name: "record-rain-map.png", data: png } : null;
       }
       if (event.kind === "linear-rain") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildLinearRainMapPng(event as LinearRainEvent, regions, await this.primaryAreas());
+        const png = await buildLinearRainMapPng(event as LinearRainEvent, regions, await this.primaryAreas(), {}, await this.municipalityPolygons());
         return png ? { name: "linear-rain-map.png", data: png } : null;
       }
       if (event.kind === "heat") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
         const amedas = (await this.masterCache.get("amedas")) as AmedasMaster | null;
-        const png = await buildHeatMapPng(event as HeatEvent, regions, amedas);
+        const png = await buildHeatMapPng(event as HeatEvent, regions, amedas, {}, await this.municipalityPolygons());
         return png ? { name: "heat-map.png", data: png } : null;
       }
       if (event.kind === "flood") {
@@ -278,6 +278,8 @@ export class MapService implements MapProvider {
           event as WeatherInfoEvent,
           regions,
           await this.primaryAreas(),
+          {},
+          await this.municipalityPolygons(),
         );
         return png ? { name: "weather-info-map.png", data: png } : null;
       }
@@ -293,7 +295,7 @@ export class MapService implements MapProvider {
       if (event.kind === "telecom-outage") {
         const regions = await this.regionPolygons();
         if (!regions) return null;
-        const png = await buildTelecomOutageMapPng(event as TelecomOutageEvent, regions);
+        const png = await buildTelecomOutageMapPng(event as TelecomOutageEvent, regions, {}, await this.municipalityPolygons());
         return png ? { name: "telecom-outage-map.png", data: png } : null;
       }
       return null;

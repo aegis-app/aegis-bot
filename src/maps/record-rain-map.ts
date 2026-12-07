@@ -16,11 +16,13 @@ import {
 } from "./area-fill.js";
 import {
   assembleReportMap,
+  fitPanelListText,
   OVERVIEW_Y,
   panelLayout,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import { rainfallGaugeSpec } from "./rainfall-gauge.js";
 import type { RegionPolygons } from "./region-fill.js";
 
@@ -94,7 +96,7 @@ export function recordRainPanelItems(e: RecordRainEvent, unresolvedCount = 0): R
     items.push({
       label: "対象地域",
       sub: "Areas",
-      values: [areas.join("、")],
+      values: [fitPanelListText(areas, 2)],
       kind: "epicenter",
       note:
         unresolvedCount > 0
@@ -129,6 +131,7 @@ export async function buildRecordRainMapPng(
   regions: RegionPolygons | null,
   primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   // 📌 名前解決が最終段（一次細分区域ポリゴン）を含む
@@ -159,6 +162,7 @@ export async function buildRecordRainMapPng(
       RECORD_RAIN_FILL_COLOR,
       fillCreditSuffix(resolved.usedEew, resolved.usedPrimary),
     ),
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

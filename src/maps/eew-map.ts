@@ -20,6 +20,7 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import {
   resolveEewAreaPoints,
   resolveEewHypocenterPoint,
@@ -241,6 +242,7 @@ export async function buildEewMapPng(
   index: PrefStationIndex,
   opts: { now?: Date } = {},
   regions: RegionPolygons | null = null,
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (e.cancel) return null;
   const hypo = eewHypo(e);
@@ -289,6 +291,7 @@ export async function buildEewMapPng(
     labelMode: "choose",
     legend: legendParts.length > 0 ? legendParts.join("　") : undefined,
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

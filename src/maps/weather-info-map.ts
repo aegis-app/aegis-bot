@@ -24,9 +24,11 @@ import {
   assembleReportMap,
   dateValues,
   dropPanelItemsToFit,
+  fitPanelListText,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import type { RegionPolygons } from "./region-fill.js";
 import { colorHex } from "./river-map.js";
 
@@ -48,7 +50,7 @@ export function weatherInfoPanelItems(
     items.push({
       label: "対象地域",
       sub: "Areas",
-      values: [areas.join("、")],
+      values: [fitPanelListText(areas, 2)],
       kind: "epicenter",
       note:
         unresolvedCount > 0
@@ -83,6 +85,7 @@ export async function buildWeatherInfoMapPng(
   regions: RegionPolygons | null,
   primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   const areas = (e.areas ?? []).filter((a) => typeof a === "string" && a !== "");
@@ -110,6 +113,7 @@ export async function buildWeatherInfoMapPng(
       colorHex(weatherInfoColor(e)),
       fillCreditSuffix(resolved.usedEew, resolved.usedPrimary),
     ),
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

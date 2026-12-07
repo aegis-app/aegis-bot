@@ -32,6 +32,7 @@ import {
   type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import { pointInPolygon, type RegionPolygons } from "./region-fill.js";
 
 // 📦 A2S /v1/master/amedas の形式（気象庁 amedastable.json 原表。
@@ -318,6 +319,7 @@ export async function buildHeatMapPng(
   regions: RegionPolygons | null,
   amedas: AmedasMaster | null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   // 📌 塗る区域: 都道府県の全区域 → 引けなければ区域名から解決
@@ -375,6 +377,7 @@ export async function buildHeatMapPng(
       "地図: 国土地理院 / 熱中症: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文",
     labelMode: "plan",
     regionFill: fillSpecForRegions(regions, matched, color),
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

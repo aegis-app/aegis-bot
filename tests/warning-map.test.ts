@@ -5,6 +5,7 @@
 // の縮退）とヒーロー選定、生成の成否を固定する。
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import {
   buildWarningMapPng,
   warningFillPlan,
@@ -14,6 +15,18 @@ import {
   WARNING_SEVERITY_COLORS,
 } from "../src/maps/warning-map.js";
 import type { PrimaryAreasMaster } from "../src/maps/area-fill.js";
+import {
+  fitPanelListText,
+  FONT,
+  OVERVIEW_Y,
+  PANEL_W,
+  panelLayout,
+  planReportRegions,
+  projectInView,
+  worldXToLon,
+  wrapText,
+} from "../src/maps/core.js";
+import type { MunicipalityPolygonsMaster } from "../src/maps/municipality-polygons.js";
 import type { RegionPolygons } from "../src/maps/region-fill.js";
 import type { WarningEvent } from "../src/types.js";
 
@@ -31,6 +44,21 @@ function square(lon0: number, lat0: number, size = 1): [number, number][][][] {
         [lon0 + size, lat0],
         [lon0 + size, lat0 + size],
         [lon0, lat0 + size],
+        [lon0, lat0],
+      ],
+    ],
+  ];
+}
+
+// 🗺️ テスト用の矩形ポリゴン（[経度, 緯度] の2隅指定）
+function rect(lon0: number, lat0: number, lon1: number, lat1: number): [number, number][][][] {
+  return [
+    [
+      [
+        [lon0, lat0],
+        [lon1, lat0],
+        [lon1, lat1],
+        [lon0, lat1],
         [lon0, lat0],
       ],
     ],
@@ -57,6 +85,12 @@ const REGIONS: RegionPolygons = {
   熊本県阿蘇: { code: 17, pref: "熊本県", polygons: square(131, 32.9) },
   熊本県球磨: { code: 18, pref: "熊本県", polygons: square(130.8, 32.3) },
   熊本県天草・芦北: { code: 19, pref: "熊本県", polygons: square(130.2, 32.5) },
+  // 📌 日高地方の3細分区域は、実マスターの外接矩形（経度
+  // 141.9669–143.3261、緯度 41.9244–43.0094）を3分して再現
+  // する（本番の画角＝ズーム8・経度幅 5.27 度を再現するため）
+  日高地方西部: { code: 20, pref: "北海道", polygons: rect(141.9669, 41.9244, 142.4, 43.0094) },
+  日高地方中部: { code: 21, pref: "北海道", polygons: rect(142.4, 41.9244, 142.9, 43.0094) },
+  日高地方東部: { code: 22, pref: "北海道", polygons: rect(142.9, 41.9244, 143.3261, 43.0094) },
 };
 
 function warningEvent(patch: Partial<WarningEvent> = {}): WarningEvent {
@@ -322,4 +356,197 @@ test("buildWarningMapPng: 宮城県東部はマスター併用で画像が生成
   );
   assert.ok(png);
   assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
+});
+
+// ------------------------------------------
+// 📰 実イベント（2026-12-07 日高地方）: パネルの警報リスト
+// 切り捨てと市町村境界の下敷き
+// ------------------------------------------
+// 📌 本番イベント（ハブ保存イベント warning:015000:015020、
+// 2026-12-07 15:43 日高地方、強風・波浪・着雪の各注意報が
+// 発表）。従来はパネルの「発表中の警報・注意報」が2行制限で
+// 「着雪注…」と単語の途中で切れ、画角（経度幅 5.27 度）では
+// 市区町村境界も出なかった
+function hidakaEvent(): WarningEvent {
+  return warningEvent({
+    key: "warning:015000:015020",
+    officeCode: "015000",
+    areaCode: "015020",
+    areaName: "日高地方",
+    reportDatetime: "2026-12-07T15:43:00+09:00",
+    time: "2026-12-07T15:43:00+09:00",
+    headline:
+      "日高地方では、強風に注意してください。胆振・日高地方では、高波や電線等への着雪に注意してください。",
+    warnings: [
+      { code: "15", name: "強風注意報", status: "発表", severity: 2 },
+      { code: "16", name: "波浪注意報", status: "発表", severity: 2 },
+      { code: "26", name: "着雪注意報", status: "発表", severity: 2 },
+    ],
+    source: "jma-xml",
+    sources: ["jma-xml"],
+  });
+}
+
+test("実イベント（日高地方）: 塗りは日高地方の全3細分区域に一致する", () => {
+  const plan = warningFillPlan(hidakaEvent(), REGIONS);
+  assert.ok(plan);
+  assert.equal(plan.prefFallback, false);
+  assert.deepEqual(plan.matched.sort(), ["日高地方中部", "日高地方東部", "日高地方西部"]);
+});
+
+test("実イベント（日高地方）: 警報リストは全件が全文で読める", () => {
+  const plan = warningFillPlan(hidakaEvent(), REGIONS);
+  assert.ok(plan);
+  const items = warningPanelItems(hidakaEvent(), plan);
+  const item = items.find((i) => i.label === "発表中の警報・注意報");
+  assert.ok(item);
+  // 📌 全3件が全文で入り、「…」の切り捨てが無い
+  assert.equal(item.values[0], "強風注意報（発表）、波浪注意報（発表）、着雪注意報（発表）");
+  assert.ok(!item.values[0].includes("…"));
+  // 📌 描画側の折り返しでも全件が収まり、パネル全体が概観図の
+  // 上端までに収まる
+  const ctx = createCanvas(1, 1).getContext("2d");
+  ctx.font = `bold 23px ${FONT}`;
+  const lines = wrapText(ctx, item.values[0], PANEL_W - 40, item.maxLines ?? 2);
+  assert.ok(lines.join("").includes("着雪注意報（発表）"));
+  assert.ok(!lines.join("").includes("…"));
+  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+});
+
+test("warningPanelItems: 長い警報リストは項目の境界で「ほかN件」になる", () => {
+  // 📌 実在の注意報名だけを使った長いリスト（全て発表・重要度2）
+  const names = [
+    "強風注意報",
+    "波浪注意報",
+    "着雪注意報",
+    "大雪注意報",
+    "暴風雪注意報",
+    "洪水注意報",
+    "高潮注意報",
+    "雷注意報",
+    "濃霧注意報",
+    "乾燥注意報",
+    "なだれ注意報",
+    "低温注意報",
+    "霜注意報",
+    "着氷注意報",
+  ];
+  const e = warningEvent({
+    warnings: names.map((name, i) => ({
+      code: `${10 + i}`,
+      name,
+      status: "発表",
+      severity: 2,
+    })),
+  });
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  const item = warningPanelItems(e, plan).find((i) => i.label === "発表中の警報・注意報");
+  assert.ok(item);
+  const value = item.values[0];
+  // 📌 単語の途中で切れず、落ちた件数が明示される
+  assert.ok(!value.includes("…"));
+  const tail = value.match(/、ほか(\d+)件$/);
+  assert.ok(tail, `末尾が「ほかN件」になっていない: ${value}`);
+  const kept = value.slice(0, -tail[0].length).split("、");
+  // 📌 残った項目は全て全文（名前＋状態）で、件数の辻褄が合う
+  assert.ok(kept.length + Number(tail[1]) === names.length);
+  for (const k of kept) assert.ok(names.some((n) => `${n}（発表）` === k), `途中で切れた項目: ${k}`);
+  // 📌 描画側の折り返しでも上限行数に収まる
+  const ctx = createCanvas(1, 1).getContext("2d");
+  ctx.font = `bold 23px ${FONT}`;
+  const lines = wrapText(ctx, value, PANEL_W - 40, item.maxLines ?? 2);
+  assert.ok(lines.length <= (item.maxLines ?? 2));
+  assert.ok(!lines.join("").includes("…"));
+});
+
+test("fitPanelListText: 収まる場合は全文、溢れる場合は項目境界で落とす", () => {
+  assert.equal(fitPanelListText([], 2), "");
+  assert.equal(fitPanelListText(["強風注意報（発表）"], 2), "強風注意報（発表）");
+  const fitted = fitPanelListText(
+    ["強風注意報（発表）", "波浪注意報（発表）", "着雪注意報（発表）", "大雪注意報（発表）"],
+    2,
+  );
+  assert.ok(!fitted.includes("…"));
+  assert.match(fitted, /、ほか\d+件$/);
+});
+
+// 🏙️ 市区町村ポリゴンの格子（画角内の境界線プローブ用）
+function muniGrid(): MunicipalityPolygonsMaster["municipalities"] {
+  const out: MunicipalityPolygonsMaster["municipalities"] = {};
+  let n = 0;
+  for (let lon = 141.0; lon < 144.5; lon += 0.25) {
+    for (let lat = 41.5; lat < 43.5; lat += 0.25) {
+      n++;
+      out[`test-${n}`] = {
+        name: `テスト市${n}`,
+        pref: "北海道",
+        polygons: rect(lon, lat, lon + 0.25, lat + 0.25),
+      };
+    }
+  }
+  return out;
+}
+
+// 🔍 2枚の PNG を読み、指定した経緯度区間に沿って画素が
+// 異なる箇所を数える（下敷きの有無だけが異なる2枚の差分で、
+// 下地の色味に依存せず境界線の描画を検証する）
+async function segmentDiffPixels(
+  pngA: Buffer,
+  pngB: Buffer,
+  view: Parameters<typeof projectInView>[0],
+  lon: number,
+  lat0: number,
+  lat1: number,
+): Promise<number> {
+  const decode = async (png: Buffer): Promise<Uint8ClampedArray> => {
+    const img = await loadImage(png);
+    const canvas = createCanvas(1280, 720);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, 1280, 720).data;
+  };
+  const a = await decode(pngA);
+  const b = await decode(pngB);
+  let hits = 0;
+  for (let lat = lat0; lat <= lat1; lat += 0.01) {
+    const p = projectInView(view, lat, lon);
+    const y = Math.round(p.y);
+    for (let dx = -2; dx <= 2; dx++) {
+      const x = Math.round(p.x) + dx;
+      if (x < 0 || x >= 960 || y < 0 || y >= 720) continue;
+      const o = (y * 1280 + x) * 4;
+      const diff = Math.max(
+        Math.abs(a[o] - b[o]),
+        Math.abs(a[o + 1] - b[o + 1]),
+        Math.abs(a[o + 2] - b[o + 2]),
+      );
+      if (diff >= 8) hits++;
+    }
+  }
+  return hits;
+}
+
+test("実イベント（日高地方）: 広い画角で市区町村境界の下敷きが引かれる", async () => {
+  const e = hidakaEvent();
+  const plan = warningFillPlan(e, REGIONS);
+  assert.ok(plan);
+  // 📐 前提: 本番と同じ画角（経度幅が4度超＝下地の単位境界線が
+  // 出ない範囲で、下敷きの担当範囲）
+  const main = planReportRegions([], null, { viewCoords: plan.anchors })[0];
+  const span =
+    worldXToLon(main.view.left + main.w, main.view.zoom) - worldXToLon(main.view.left, main.view.zoom);
+  assert.ok(span > 4, `前提の画角になっていない: ${span}`);
+  const withPolygons = await buildWarningMapPng(e, REGIONS, null, {}, muniGrid());
+  assert.ok(withPolygons);
+  const without = await buildWarningMapPng(e, REGIONS, null, {}, null);
+  assert.ok(without);
+  // 📌 塗りの西側（陸上）にある市区町村境界（経度 141.75 の
+  // 格子線）に沿って差分を数える。緯度範囲は格子の横線
+  // （42.50）を跨がない 42.40–42.49 に取る
+  const hits = await segmentDiffPixels(withPolygons, without, main.view, 141.75, 42.4, 42.49);
+  assert.ok(hits > 0, "市区町村境界の下敷きが描かれていない");
+  // 📌 格子の内側（境界の無い経度 141.875）では差分が出ない
+  const hitsMidCell = await segmentDiffPixels(withPolygons, without, main.view, 141.875, 42.4, 42.49);
+  assert.equal(hitsMidCell, 0, "境界の無い場所にも差分が出てしまう");
 });

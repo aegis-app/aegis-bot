@@ -13,7 +13,7 @@
 // 対象区域が特定できる情報なので淡色で塗って出す（どの区域の
 // 解除かが一目で分かることが価値になる）。
 import { isoToJstLabel } from "../embeds/common.js";
-import { warningAreaLabel, warningLines, warningSeverityLabel } from "../embeds/warning.js";
+import { warningAreaLabel, warningEntries, warningSeverityLabel } from "../embeds/warning.js";
 import type { WarningEvent } from "../types.js";
 import {
   fillSpecForRegions,
@@ -27,9 +27,14 @@ import {
 import {
   assembleReportMap,
   dateValues,
+  fitPanelListText,
+  OVERVIEW_Y,
+  PANEL_TOP,
+  panelItemHeight,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import type { RegionPolygons } from "./region-fill.js";
 
 // 🎨 重要度ごとの塗り色（Embed の warningColor と同じ段階）
@@ -152,13 +157,21 @@ export function warningPanelItems(e: WarningEvent, plan: WarningFillPlan): Repor
     kind: "epicenter",
     note: plan.prefFallback ? "細分区域を特定できず都道府県範囲で表示" : undefined,
   });
-  const lines = warningLines(e);
-  if (lines.length > 0) {
+  const entries = warningEntries(e);
+  if (entries.length > 0) {
+    // 📐 警報リストは単語の途中で切らず、項目の境界で落として
+    // 「ほかN件」と明示する（fitPanelListText）。行数の上限は、
+    // この項目の開始位置から全国概観図の上端までに収まる行数
+    // （epicenter の下端モデル 49+29×(行数-1) から逆算。最低
+    // 2行・最大6行）
+    const startY = PANEL_TOP + items.reduce((sum, item) => sum + panelItemHeight(item), 0);
+    const maxLines = Math.max(2, Math.min(6, Math.floor((OVERVIEW_Y - startY - 49) / 29) + 1));
     items.push({
       label: "発表中の警報・注意報",
       sub: "Warnings",
-      values: [lines.join(" ")],
+      values: [fitPanelListText(entries, maxLines)],
       kind: "epicenter",
+      maxLines,
     });
   }
   // 📌 見出し（headline）はパネルに載せない。長い見出しは
@@ -177,6 +190,7 @@ export async function buildWarningMapPng(
   regions: RegionPolygons | null,
   primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   const plan = warningFillPlan(e, regions, primaryAreas);
@@ -200,6 +214,10 @@ export async function buildWarningMapPng(
       plan.color,
       plan.usedPrimary ? PRIMARY_AREA_CREDIT_SUFFIX : undefined,
     ),
+    // 🏙️ 市区町村境界の下敷き（区域を塗る他のレポート地図と
+    // 同じ作法。広い画角では下地の単位境界線が出ないため、塗り
+    // の下に薄く引く）
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }
