@@ -656,3 +656,250 @@ test("ハンドラ: 表画像の生成が失敗しても Embed のみで応答�
   assert.equal(logs.length, 1);
   assert.ok(logs[0].includes("表画像の生成に失敗しました"));
 });
+
+// ------------------------------------------
+// ハブ（A.A.S forecast-compare）優先取得とフォールバック
+// ------------------------------------------
+// スナップショットのフィクスチャは、ハブの配信形（version 1）
+// を 2026-12-07 の実取得フィクスチャから組み立てる。東京の値は
+// 気象庁・Open-Meteo の実応答を既存パーサーで解釈したものだけ
+// を使い、他の46地点は「未取得（null）」とする（値を invent
+// しない）。取得時刻は既存の FETCHED_AT にそろえ、直接取得と
+// ハブ取得で描画が一致することを同じ土俵で比べられるように
+// する。
+import {
+  capitalForecastFromHubSnapshot,
+  forecastSnapshotAnyReady,
+  parseForecastCompareSnapshot,
+  FORECAST_MODEL_LABELS,
+  type ForecastCompareSnapshot,
+} from "../src/forecast.js";
+
+function hubSnapshotJson(mutate?: (snap: Record<string, unknown>) => void): Record<string, unknown> {
+  const jma = parseJmaForecast(JMA_TOKYO, "東京");
+  assert.ok(jma);
+  const models = {
+    ecmwf_ifs025: parseModelResponse(OM_ECMWF, "ecmwf_ifs025")?.days ?? null,
+    gfs_seamless: parseModelResponse(OM_GFS, "gfs_seamless")?.days ?? null,
+    jma_seamless: parseModelResponse(OM_JMA, "jma_seamless")?.days ?? null,
+  };
+  const fetchedAtIso = new Date(FETCHED_AT).toISOString();
+  const source = (label: string) => ({
+    label,
+    ready: true,
+    fetchedAt: FETCHED_AT,
+    fetchedAtIso,
+  });
+  const snap: Record<string, unknown> = {
+    version: 1,
+    fetchedAt: FETCHED_AT,
+    fetchedAtIso,
+    jmaReportDatetime: jma.reportDatetime,
+    sources: {
+      jma: source("気象庁（公式）"),
+      ecmwf_ifs025: source(FORECAST_MODEL_LABELS.ecmwf_ifs025),
+      gfs_seamless: source(FORECAST_MODEL_LABELS.gfs_seamless),
+      jma_seamless: source(FORECAST_MODEL_LABELS.jma_seamless),
+    },
+    sourceOk: { jma: true, ecmwf_ifs025: true, gfs_seamless: true, jma_seamless: true },
+    capitals: FORECAST_CAPITALS.map((cap) =>
+      cap.city === "東京"
+        ? {
+            region: cap.region,
+            city: cap.city,
+            lat: cap.lat,
+            lon: cap.lon,
+            office: cap.office,
+            dates: [jma.dates[0], jma.dates[1]],
+            fetchedAt: FETCHED_AT,
+            jmaReportDatetime: jma.reportDatetime,
+            jma: jma.days,
+            models,
+          }
+        : {
+            region: cap.region,
+            city: cap.city,
+            lat: cap.lat,
+            lon: cap.lon,
+            office: cap.office,
+            dates: [null, null],
+            fetchedAt: null,
+            jmaReportDatetime: null,
+            jma: null,
+            models: { ecmwf_ifs025: null, gfs_seamless: null, jma_seamless: null },
+          },
+    ),
+  };
+  mutate?.(snap);
+  return snap;
+}
+
+function parsedHubSnapshot(mutate?: (snap: Record<string, unknown>) => void): ForecastCompareSnapshot {
+  const parsed = parseForecastCompareSnapshot(hubSnapshotJson(mutate));
+  assert.ok(parsed);
+  return parsed;
+}
+
+test("ハブ解釈: 実形スナップショットを取り込み、東京が直接取得と同じ形になる", () => {
+  const snap = parsedHubSnapshot();
+  assert.equal(snap.version, 1);
+  assert.equal(snap.capitals.length, 47);
+  assert.equal(forecastSnapshotAnyReady(snap), true);
+  const fc = capitalForecastFromHubSnapshot(snap, TOKYO);
+  assert.ok(fc);
+  // 直接取得の形（fixtureForecast）と完全に一致する。取得時刻も
+  // ハブの fetchedAt（= FETCHED_AT）である
+  assert.deepEqual(fc, fixtureForecast());
+});
+
+test("ハブ解釈: 契約から外れた入力は null（version / 地点数 / 日の値の型）", () => {
+  assert.equal(parseForecastCompareSnapshot(null), null);
+  assert.equal(parseForecastCompareSnapshot("x"), null);
+  assert.equal(parseForecastCompareSnapshot(hubSnapshotJson((s) => { s.version = 2; })), null);
+  assert.equal(
+    parseForecastCompareSnapshot(
+      hubSnapshotJson((s) => { (s.capitals as unknown[]).pop(); }),
+    ),
+    null,
+  );
+  assert.equal(
+    parseForecastCompareSnapshot(
+      hubSnapshotJson((s) => {
+        const tokyo = (s.capitals as Record<string, unknown>[]).find((c) => c.city === "東京");
+        assert.ok(tokyo);
+        const jma = tokyo.jma as { weather: unknown }[];
+        jma[0].weather = 123;
+      }),
+    ),
+    null,
+  );
+  assert.equal(
+    parseForecastCompareSnapshot(
+      hubSnapshotJson((s) => { delete (s.sources as Record<string, unknown>).gfs_seamless; }),
+    ),
+    null,
+  );
+});
+
+test("ハブ解釈: 地点表と一致しない地点（官署違い）は使わない", () => {
+  const snap = parsedHubSnapshot((s) => {
+    const tokyo = (s.capitals as Record<string, unknown>[]).find((c) => c.city === "東京");
+    assert.ok(tokyo);
+    tokyo.office = "999999";
+  });
+  assert.equal(capitalForecastFromHubSnapshot(snap, TOKYO), null);
+});
+
+test("取得サービス（ハブ優先）: ハブの値を使い、取得時刻は Bot の時刻でなくハブの時刻になる", async () => {
+  const { fetchFn, calls } = routerFetch();
+  let hubCalls = 0;
+  const svc = new ForecastService(fetchFn, {
+    now: () => FETCHED_AT + 999_000,
+    hubFetchFn: async () => {
+      hubCalls++;
+      return hubSnapshotJson();
+    },
+  });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(hubCalls, 1);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(fc, fixtureForecast());
+  assert.equal(fc.fetchedAt, FETCHED_AT);
+  // 別地点も同じスナップショットから引く（再取得しない）。
+  // 未取得の地点は全源 null のまま返り、直接取得へは倒れない
+  const osaka = findCapital("大阪") as CapitalPoint;
+  const fcOsaka = await svc.getForecast(osaka);
+  assert.equal(hubCalls, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(fcOsaka.jma, null);
+  assert.equal(fcOsaka.fetchedAt, FETCHED_AT);
+});
+
+test("描画同一性: ハブ取得と直接取得で Embed・表レイアウト・表 PNG が一致する", async () => {
+  const { fetchFn } = routerFetch();
+  const svc = new ForecastService(fetchFn, {
+    now: () => FETCHED_AT,
+    hubFetchFn: async () => hubSnapshotJson(),
+  });
+  const hubFc = await svc.getForecast(TOKYO);
+  const directFc = fixtureForecast();
+  assert.deepEqual(
+    buildForecastEmbed(hubFc).toJSON(),
+    buildForecastEmbed(directFc).toJSON(),
+  );
+  assert.deepEqual(
+    forecastTableLayout(layoutCtx(), hubFc),
+    forecastTableLayout(layoutCtx(), directFc),
+  );
+  assert.ok(buildForecastTablePng(hubFc).equals(buildForecastTablePng(directFc)));
+});
+
+test("取得サービス（ハブ優先）: 一部の源だけ用意できたスナップショットはそのまま使う", async () => {
+  const { fetchFn, calls } = routerFetch();
+  const svc = new ForecastService(fetchFn, {
+    now: () => FETCHED_AT,
+    hubFetchFn: async () =>
+      hubSnapshotJson((s) => {
+        const sources = s.sources as Record<string, { label: string; ready: boolean; fetchedAt: unknown; fetchedAtIso: unknown }>;
+        sources.gfs_seamless = { label: FORECAST_MODEL_LABELS.gfs_seamless, ready: false, fetchedAt: null, fetchedAtIso: null };
+        (s.sourceOk as Record<string, boolean>).gfs_seamless = false;
+        const tokyo = (s.capitals as Record<string, unknown>[]).find((c) => c.city === "東京");
+        assert.ok(tokyo);
+        (tokyo.models as Record<string, unknown>).gfs_seamless = null;
+      }),
+  });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(calls.length, 0);
+  assert.equal(fc.models.gfs_seamless, null);
+  assert.ok(fc.jma);
+  assert.ok(fc.models.ecmwf_ifs025);
+  const json = buildForecastEmbed(fc).toJSON();
+  assert.ok((json.fields?.[0].value ?? "").includes("GFS: 取得できませんでした"));
+});
+
+// フォールバック先（直接取得）が従来どおり動くことの共通確認。
+// now はハブの取得時刻とずらしてあり、直接取得の fetchedAt
+// （Bot の取得時刻）になることをあわせて固定する
+async function assertDirectFallback(hubFetchFn: () => Promise<unknown>): Promise<void> {
+  const { fetchFn, calls } = routerFetch();
+  const svc = new ForecastService(fetchFn, { now: () => 2_000_000, hubFetchFn });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(calls.length, 4);
+  assert.equal(fc.fetchedAt, 2_000_000);
+  assert.ok(fc.jma);
+  assert.ok(fc.models.ecmwf_ifs025);
+  assert.deepEqual(fc.jma, fixtureForecast().jma);
+  assert.deepEqual(fc.models, fixtureForecast().models);
+}
+
+test("フォールバック: ハブへ届かない場合は直接取得する", async () => {
+  await assertDirectFallback(async () => {
+    throw new Error("connect failed");
+  });
+});
+
+test("フォールバック: ハブが 503（master_unavailable）を返した場合は直接取得する", async () => {
+  // A2sClient.getMaster は HTTP エラーを例外にする。その形を再現する
+  await assertDirectFallback(async () => {
+    throw new Error("A2S /v1/master/forecast-compare が 503 を返しました");
+  });
+});
+
+test("フォールバック: ハブの応答が壊れている場合は直接取得する", async () => {
+  await assertDirectFallback(async () => ({ version: 1, capitals: "broken" }));
+  await assertDirectFallback(async () => hubSnapshotJson((s) => { s.version = 99; }));
+});
+
+test("フォールバック: 全源が未用意のスナップショットは使わず直接取得する", async () => {
+  await assertDirectFallback(async () =>
+    hubSnapshotJson((s) => {
+      const sources = s.sources as Record<string, { label: string; ready: boolean; fetchedAt: unknown; fetchedAtIso: unknown }>;
+      for (const id of Object.keys(sources)) {
+        sources[id] = { label: sources[id].label, ready: false, fetchedAt: null, fetchedAtIso: null };
+      }
+      s.sourceOk = { jma: false, ecmwf_ifs025: false, gfs_seamless: false, jma_seamless: false };
+      s.fetchedAt = null;
+      s.fetchedAtIso = null;
+    }),
+  );
+});

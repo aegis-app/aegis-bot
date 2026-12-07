@@ -16,6 +16,7 @@ import { loadMasterData, MasterCache, type MasterData } from "./master.js";
 import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
 import { ForecastDailyScheduler, forecastDailyStatePath } from "./forecast-daily.js";
+import { setForecastHubFetchFn } from "./forecast.js";
 import { handleAutocomplete, handleInteraction } from "./commands.js";
 import { registerCommands } from "./deploy.js";
 import { startPresence } from "./presence.js";
@@ -88,6 +89,11 @@ async function main(): Promise<void> {
     onEvent: (event, opts) => notifier.handleEvent(event, opts),
     log: createLogger("a2s"),
   });
+
+  // 天気予報くらべは A2S のマスターデータ forecast-compare を
+  // 優先取得する（既存の getMaster 経路・認証をそのまま使う）。
+  // ハブが使えないときは forecast.ts 側が直接取得へ倒れる
+  setForecastHubFetchFn(() => a2s.getMaster("forecast-compare"));
 
   // 📍 マスターデータ: 起動時に索引＋観測点を取得し、地図用の追加
   // データセットは MasterCache で遅延取得する

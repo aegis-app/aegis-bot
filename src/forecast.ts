@@ -9,6 +9,13 @@
 // 情報源は独立に取得し、1つ失敗しても他は返す（失敗した源は
 // null のままにし、他源の値で埋めない）。
 //
+// 取得経路はハブ優先（2026-12-08）: A.A.S がマスターデータ
+// forecast-compare として配信するスナップショットを先に引き、
+// その地点の形へ写して使う。ハブに届かない・壊れている・
+// どの源も未用意のときは、従来どおり Bot が情報源から直接
+// 引く。ハブ経由のときの取得時刻はハブ側の取得時刻であり、
+// Bot が引き直した時刻ではない（表示の正直さのため）。
+//
 // データ契約（2026-12-07 に実データで検証）:
 // - 気象庁: https://www.jma.go.jp/bosai/forecast/data/forecast/<官署>.json
 //   最上位は配列で [0] が短期予報。timeSeries[0] の areas[0] が
@@ -133,6 +140,209 @@ export interface CapitalForecast {
   jmaReportDatetime: string | null;
   jma: DayPair<JmaForecastDay> | null;
   models: Record<ForecastModelId, DayPair<ModelForecastDay> | null>;
+}
+
+// ------------------------------------------
+// ハブ（A.A.S）配信スナップショットの形と解釈
+// ------------------------------------------
+// GET /v1/master/forecast-compare（version 1）。ハブが地点表の
+// 順に47地点を持ち、地点ごとに CapitalForecast と同じ形の値を
+// 運ぶ。消費側は形を厳密に検証し、少しでも契約から外れたら
+// 全体を「使えない」として直接取得へ倒す（中途半端に正しい
+// 値を描かないため）。
+export type ForecastHubSourceId = "jma" | ForecastModelId;
+export const FORECAST_HUB_SOURCE_IDS: readonly ForecastHubSourceId[] = [
+  "jma",
+  ...FORECAST_MODEL_IDS,
+];
+
+export interface ForecastHubSourceStatus {
+  label: string;
+  ready: boolean;
+  fetchedAt: number | null;
+  fetchedAtIso: string | null;
+}
+
+export interface ForecastHubCapitalEntry {
+  region: string;
+  city: string;
+  lat: number;
+  lon: number;
+  office: string;
+  dates: [string | null, string | null];
+  fetchedAt: number | null;
+  jmaReportDatetime: string | null;
+  jma: DayPair<JmaForecastDay> | null;
+  models: Record<ForecastModelId, DayPair<ModelForecastDay> | null>;
+}
+
+export interface ForecastCompareSnapshot {
+  version: 1;
+  fetchedAt: number | null;
+  fetchedAtIso: string | null;
+  jmaReportDatetime: string | null;
+  sources: Record<ForecastHubSourceId, ForecastHubSourceStatus>;
+  sourceOk: Record<ForecastHubSourceId, boolean>;
+  capitals: ForecastHubCapitalEntry[];
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isNumOrNull(v: unknown): v is number | null {
+  return v === null || (typeof v === "number" && Number.isFinite(v));
+}
+function isStrOrNull(v: unknown): v is string | null {
+  return v === null || typeof v === "string";
+}
+
+// 日の値の検証。契約どおりなら複製を返し、外れたら undefined
+function validJmaDay(v: unknown): JmaForecastDay | undefined {
+  if (!isRecord(v)) return undefined;
+  if (!isStrOrNull(v.weather) || !isNumOrNull(v.popMax) || !isNumOrNull(v.tMin) || !isNumOrNull(v.tMax)) {
+    return undefined;
+  }
+  return { weather: v.weather, popMax: v.popMax, tMin: v.tMin, tMax: v.tMax };
+}
+function validModelDay(v: unknown): ModelForecastDay | undefined {
+  if (!isRecord(v)) return undefined;
+  if (!isNumOrNull(v.code) || !isNumOrNull(v.tMin) || !isNumOrNull(v.tMax) || !isNumOrNull(v.popMax)) {
+    return undefined;
+  }
+  return { code: v.code, tMin: v.tMin, tMax: v.tMax, popMax: v.popMax };
+}
+
+// DayPair の検証。null（源が未取得）はそのまま受け、形が
+// 崩れたら undefined を返す
+function validDayPair<T>(
+  v: unknown,
+  validDay: (d: unknown) => T | undefined,
+): DayPair<T> | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length !== 2) return undefined;
+  const a = validDay(v[0]);
+  const b = validDay(v[1]);
+  if (a === undefined || b === undefined) return undefined;
+  return [a, b];
+}
+
+// ハブのスナップショットを検証して取り込む。契約から外れた
+// 入力は null（呼び出し側は直接取得へフォールバックする）
+export function parseForecastCompareSnapshot(json: unknown): ForecastCompareSnapshot | null {
+  if (!isRecord(json) || json.version !== 1) return null;
+  if (!isNumOrNull(json.fetchedAt) || !isStrOrNull(json.fetchedAtIso)) return null;
+  if (!isStrOrNull(json.jmaReportDatetime)) return null;
+  if (!isRecord(json.sources) || !isRecord(json.sourceOk)) return null;
+  const sources = {} as Record<ForecastHubSourceId, ForecastHubSourceStatus>;
+  const sourceOk = {} as Record<ForecastHubSourceId, boolean>;
+  for (const id of FORECAST_HUB_SOURCE_IDS) {
+    const s = json.sources[id];
+    if (!isRecord(s) || typeof s.label !== "string" || typeof s.ready !== "boolean") return null;
+    if (!isNumOrNull(s.fetchedAt) || !isStrOrNull(s.fetchedAtIso)) return null;
+    if (typeof json.sourceOk[id] !== "boolean") return null;
+    sources[id] = { label: s.label, ready: s.ready, fetchedAt: s.fetchedAt, fetchedAtIso: s.fetchedAtIso };
+    sourceOk[id] = json.sourceOk[id] as boolean;
+  }
+  if (!Array.isArray(json.capitals) || json.capitals.length !== FORECAST_CAPITALS.length) return null;
+  const capitals: ForecastHubCapitalEntry[] = [];
+  for (const raw of json.capitals) {
+    if (!isRecord(raw)) return null;
+    if (
+      typeof raw.region !== "string" ||
+      typeof raw.city !== "string" ||
+      typeof raw.lat !== "number" ||
+      !Number.isFinite(raw.lat) ||
+      typeof raw.lon !== "number" ||
+      !Number.isFinite(raw.lon) ||
+      typeof raw.office !== "string"
+    ) {
+      return null;
+    }
+    if (
+      !Array.isArray(raw.dates) ||
+      raw.dates.length !== 2 ||
+      !isStrOrNull(raw.dates[0]) ||
+      !isStrOrNull(raw.dates[1])
+    ) {
+      return null;
+    }
+    if (!isNumOrNull(raw.fetchedAt) || !isStrOrNull(raw.jmaReportDatetime)) return null;
+    if (!isRecord(raw.models)) return null;
+    const jma = validDayPair(raw.jma, validJmaDay);
+    if (jma === undefined) return null;
+    const models = {} as Record<ForecastModelId, DayPair<ModelForecastDay> | null>;
+    for (const model of FORECAST_MODEL_IDS) {
+      const pair = validDayPair(raw.models[model], validModelDay);
+      if (pair === undefined) return null;
+      models[model] = pair;
+    }
+    capitals.push({
+      region: raw.region,
+      city: raw.city,
+      lat: raw.lat,
+      lon: raw.lon,
+      office: raw.office,
+      dates: [raw.dates[0], raw.dates[1]],
+      fetchedAt: raw.fetchedAt,
+      jmaReportDatetime: raw.jmaReportDatetime,
+      jma,
+      models,
+    });
+  }
+  return {
+    version: 1,
+    fetchedAt: json.fetchedAt,
+    fetchedAtIso: json.fetchedAtIso,
+    jmaReportDatetime: json.jmaReportDatetime,
+    sources,
+    sourceOk,
+    capitals,
+  };
+}
+
+// どれか1源でもハブ側で取得済みか。全源が未用意のスナップ
+// ショットは使わず、直接取得へ倒す判定に使う
+export function forecastSnapshotAnyReady(snapshot: ForecastCompareSnapshot): boolean {
+  return FORECAST_HUB_SOURCE_IDS.some((id) => snapshot.sources[id].ready);
+}
+
+// スナップショットの1地点を CapitalForecast へ写す。地点表の
+// 項目（地域・座標・官署）が Bot 側の地点と一致しない場合は
+// null（契約ずれとして直接取得へ倒す）。取得時刻は地点の値の
+// うち最新のハブ取得時刻を使い、地点に無ければスナップ
+// ショット全体の取得時刻を使う。Bot の現在時刻では埋めない
+export function capitalForecastFromHubSnapshot(
+  snapshot: ForecastCompareSnapshot,
+  capital: CapitalPoint,
+): CapitalForecast | null {
+  const entry = snapshot.capitals.find((c) => c.city === capital.city);
+  if (!entry) return null;
+  if (
+    entry.region !== capital.region ||
+    entry.office !== capital.office ||
+    entry.lat !== capital.lat ||
+    entry.lon !== capital.lon
+  ) {
+    return null;
+  }
+  const fetchedAt = entry.fetchedAt ?? snapshot.fetchedAt;
+  if (fetchedAt === null) return null;
+  const cloneJma = (pair: DayPair<JmaForecastDay> | null): DayPair<JmaForecastDay> | null =>
+    pair ? [{ ...pair[0] }, { ...pair[1] }] : null;
+  const cloneModel = (pair: DayPair<ModelForecastDay> | null): DayPair<ModelForecastDay> | null =>
+    pair ? [{ ...pair[0] }, { ...pair[1] }] : null;
+  return {
+    capital,
+    dates: [entry.dates[0], entry.dates[1]],
+    fetchedAt,
+    jmaReportDatetime: entry.jmaReportDatetime,
+    jma: cloneJma(entry.jma),
+    models: {
+      ecmwf_ifs025: cloneModel(entry.models.ecmwf_ifs025),
+      gfs_seamless: cloneModel(entry.models.gfs_seamless),
+      jma_seamless: cloneModel(entry.models.jma_seamless),
+    },
+  };
 }
 
 // WMO 天気コードから日本語の短い天気名への対応（bosai の
@@ -320,6 +530,11 @@ const FETCH_TIMEOUT_MS = 15_000;
 
 export type ForecastFetchFn = (url: string) => Promise<unknown>;
 
+// ハブのスナップショット取得（注入点）。実体は A2S クライ
+// アントの getMaster("forecast-compare") で、ベース URL・
+// トークン・HTTP エラーの扱いは既存のマスター取得と同じ
+export type ForecastHubFetchFn = () => Promise<unknown>;
+
 // 既定の取得: HTTP 200 以外は失敗として扱い、タイムアウトを付ける
 export const defaultForecastFetch: ForecastFetchFn = async (url) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -329,18 +544,31 @@ export const defaultForecastFetch: ForecastFetchFn = async (url) => {
 
 export class ForecastService {
   private readonly fetchFn: ForecastFetchFn;
+  private hubFetchFn: ForecastHubFetchFn | null;
   private readonly ttlMs: number;
   private readonly nowFn: () => number;
   private readonly cache = new Map<string, CapitalForecast>();
   private readonly inflight = new Map<string, Promise<CapitalForecast>>();
+  // ハブのスナップショットは全地点分を1回で運ぶため、地点
+  // ごとの取得とは別に、受け取った時刻基準で TTL を持つ
+  private hubCache: { receivedAt: number; snapshot: ForecastCompareSnapshot } | null = null;
+  private hubInflight: Promise<ForecastCompareSnapshot | null> | null = null;
 
   constructor(
     fetchFn: ForecastFetchFn = defaultForecastFetch,
-    opts: { ttlMs?: number; now?: () => number } = {},
+    opts: { ttlMs?: number; now?: () => number; hubFetchFn?: ForecastHubFetchFn | null } = {},
   ) {
     this.fetchFn = fetchFn;
+    this.hubFetchFn = opts.hubFetchFn ?? null;
     this.ttlMs = opts.ttlMs ?? FORECAST_CACHE_TTL_MS;
     this.nowFn = opts.now ?? (() => Date.now());
+  }
+
+  // ハブ取得の注入（プロセス共有サービスへ起動時に配線する）
+  setHubFetchFn(fn: ForecastHubFetchFn | null): void {
+    this.hubFetchFn = fn;
+    this.hubCache = null;
+    this.hubInflight = null;
   }
 
   // 地点の比較予報を返す。TTL 内はキャッシュを返し、同時実行は
@@ -363,7 +591,49 @@ export class ForecastService {
     return job;
   }
 
+  // ハブ優先の取得。ハブのスナップショットが使えればそれを
+  // 写して返し、届かない・壊れている・全源未用意・地点が
+  // 契約と合わない場合は従来の直接取得へそのまま倒す。
+  // 一部の源だけ用意できたスナップショットは、欠けた源を
+  // null のまま使ってよい（表示側が取得失敗として出す）
   private async fetchAll(capital: CapitalPoint): Promise<CapitalForecast> {
+    const hub = await this.fetchFromHub(capital);
+    if (hub) return hub;
+    return this.fetchDirect(capital);
+  }
+
+  private async fetchFromHub(capital: CapitalPoint): Promise<CapitalForecast | null> {
+    const snapshot = await this.getHubSnapshot();
+    if (!snapshot) return null;
+    return capitalForecastFromHubSnapshot(snapshot, capital);
+  }
+
+  // ハブのスナップショット取得。失敗・不正な形・全源未用意
+  // は null とし、失敗はキャッシュしない（次回に再試行する）
+  private async getHubSnapshot(): Promise<ForecastCompareSnapshot | null> {
+    if (!this.hubFetchFn) return null;
+    if (this.hubCache && this.nowFn() - this.hubCache.receivedAt < this.ttlMs) {
+      return this.hubCache.snapshot;
+    }
+    if (this.hubInflight) return this.hubInflight;
+    const hubFetchFn = this.hubFetchFn;
+    const job = (async (): Promise<ForecastCompareSnapshot | null> => {
+      try {
+        const parsed = parseForecastCompareSnapshot(await hubFetchFn());
+        if (!parsed || !forecastSnapshotAnyReady(parsed)) return null;
+        this.hubCache = { receivedAt: this.nowFn(), snapshot: parsed };
+        return parsed;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      this.hubInflight = null;
+    });
+    this.hubInflight = job;
+    return job;
+  }
+
+  private async fetchDirect(capital: CapitalPoint): Promise<CapitalForecast> {
     const result: CapitalForecast = {
       capital,
       dates: [null, null],
@@ -413,6 +683,12 @@ export class ForecastService {
 
 // プロセス共有の既定サービス（コマンドハンドラが使う）
 export const forecastService = new ForecastService();
+
+// プロセス共有サービスへハブ取得を配線する（起動時に A2S
+// クライアントの getMaster を渡す。index.ts が担当）
+export function setForecastHubFetchFn(fn: ForecastHubFetchFn | null): void {
+  forecastService.setHubFetchFn(fn);
+}
 
 export function getCapitalForecast(capital: CapitalPoint): Promise<CapitalForecast> {
   return forecastService.getForecast(capital);
