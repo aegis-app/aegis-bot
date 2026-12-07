@@ -15,6 +15,7 @@ import { Notifier, type ChannelSender, type OutgoingMessage } from "./notify.js"
 import { loadMasterData, MasterCache, type MasterData } from "./master.js";
 import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
+import { ForecastDailyScheduler, forecastDailyStatePath } from "./forecast-daily.js";
 import { handleAutocomplete, handleInteraction } from "./commands.js";
 import { registerCommands } from "./deploy.js";
 import { startPresence } from "./presence.js";
@@ -103,6 +104,14 @@ async function main(): Promise<void> {
     stateFile: summaryStatePath(config.subscriptionsFile),
   });
 
+  // 📰 天気日報: 有効にしたチャンネルへ毎朝7時に天気予報くらべを投稿
+  const forecastDaily = new ForecastDailyScheduler({
+    store,
+    sender,
+    log: createLogger("forecast-daily"),
+    stateFile: forecastDailyStatePath(config.subscriptionsFile),
+  });
+
   const ctx = {
     store,
     a2s,
@@ -167,11 +176,13 @@ async function main(): Promise<void> {
     masterCache.seed("station-prefs", { prefs: master.stationPrefs });
     a2s.start();
     summary.start();
+    forecastDaily.start();
   });
 
   const shutdown = () => {
     log("終了します");
     summary.stop();
+    forecastDaily.stop();
     a2s.stop();
     void client.destroy();
     process.exit(0);
