@@ -27,6 +27,9 @@
 // そのため高精度データのある国では、高精度ポリゴン自体を陸地
 // として描き直し、境界線が海岸線と一致するようにしている
 // （drawStreetMap 内「高精度ポリゴンを陸地として描き直す」）。
+// あわせて、その国のカバー bbox 内では NE の陸地自体を描かない
+// （ずれが消去帯を超えると NE の残片が海上に残るため。野付湾の
+// 実例は drawStreetMap 内の陸地クリップの注記を参照）。
 // 高精度データのある国については NE の行政界（境界線）を描かず、
 // 行政名ラベルだけ NE admin_1 から補う。
 import { createCanvas, type SKRSContext2D } from "@napi-rs/canvas";
@@ -149,6 +152,10 @@ export interface AccurateView {
   usedJp: boolean;
   usedGb: boolean;
   usedTwn: boolean;
+  // 📐 高精度データが実際に表示範囲へ寄与する国の bbox。これらの
+  // 範囲内では NE の陸地を描かず、陸地は高精度ポリゴンだけで
+  // 決める（drawStreetMap の陸地クリップ。根拠は同関数の注記）
+  coverBboxes: [number, number, number, number][];
 }
 
 // 📐 高精度レイヤーを出す最大の表示幅（経度°）。これより広域
@@ -234,7 +241,7 @@ export function loadAccurateAdmin(
   view: { minLon: number; minLat: number; maxLon: number; maxLat: number },
   spanLonDeg: number,
 ): AccurateView {
-  const out: AccurateView = { units: [], prefLines: [], countries: new Set(), usedJp: false, usedGb: false, usedTwn: false };
+  const out: AccurateView = { units: [], prefLines: [], countries: new Set(), usedJp: false, usedGb: false, usedTwn: false, coverBboxes: [] };
   if (spanLonDeg > ACCURATE_MAX_SPAN) return out;
   const index = loadAccurateIndex();
   const loaded: { iso: string; country: AccurateCountry; bbox: [number, number, number, number] }[] = [];
@@ -285,7 +292,7 @@ export function loadAccurateAdmin(
   }
   const hitsView = (b: { minX: number; minY: number; maxX: number; maxY: number }): boolean =>
     b.maxX >= view.minLon && b.minX <= view.maxLon && b.maxY >= view.minLat && b.minY <= view.maxLat;
-  for (const { iso, country } of loaded) {
+  for (const { iso, country, bbox } of loaded) {
     const units = country.units.filter((u) => !suppressed.has(u));
     // 📌 push(...arr) は要素数が多いと引数上限で落ちるためループで
     for (const u of units) out.units.push(u);
@@ -293,11 +300,15 @@ export function loadAccurateAdmin(
     out.countries.add(iso);
     // 出典の出し分けは「実際に表示範囲へ描かれるデータがある国」
     // で判定する（ロシアやフランスのように bbox が地球規模の国を
-    // 読み込んだだけで出典に出さない）
+    // 読み込んだだけで出典に出さない）。陸地クリップの対象
+    // （coverBboxes）も同じ条件で決める: 読み込んだだけの国の
+    // bbox（地球規模のものを含む）で NE の陸地を消してしまうと、
+    // その国の高精度ポリゴンが画面内に無い場所の陸地まで消える
     if (units.some(hitsView) || country.prefLines.some(hitsView)) {
       if (iso === "JPN") out.usedJp = true;
       else if (iso === "TWN") out.usedTwn = true;
       else out.usedGb = true;
+      out.coverBboxes.push(bbox);
     }
   }
   return out;
@@ -450,8 +461,36 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     }
   };
 
+  // 🎯 高精度レイヤーの読み込みは陸地の描画より前に行う（陸地の
+  // クリップ判定に使うため）
+  const acc = loadAccurateAdmin(view, lonSpan);
+
   // 🏝️ 陸地（10m の陸地ポリゴンで海岸線を細かく。無ければ国別
   // ポリゴンにフォールバック）
+  // 📌 高精度データが寄与する国の bbox 内では NE の陸地を描かない。
+  // NE と高精度側の海岸線のずれが後段の消去帯（±2.2km）を超える
+  // 場所では、帯の外に NE の陸地が残って海上に浮く（実例:
+  // 2026-12-07 の EEW 図で野付湾に残った NE ポリゴン 1983 の
+  // ローブ。KSJ の海岸から最大約 4.6km 海側）。そこで、カバー
+  // 範囲内では陸地を高精度ポリゴンだけで決める（後段の描き直し
+  // が担う）。クリップは「画面全体 − カバー bbox 群」の偶奇規則
+  // で作るため、bbox の縁は海上（または自国データで描き直される
+  // 外国領内）を通り、縁の両側とも最終的な陸海は同じ規則で決まる
+  // ので段差は出ない。カバー範囲外の NE 描画は従来と完全に同じ。
+  ctx.save();
+  if (acc.coverBboxes.length > 0) {
+    ctx.beginPath();
+    ctx.rect(rect.x, rect.y, rect.w, rect.h);
+    for (const [bMinLon, bMinLat, bMaxLon, bMaxLat] of acc.coverBboxes) {
+      const pA = project(bMaxLat, bMinLon);
+      const pB = project(bMinLat, bMaxLon);
+      ctx.rect(
+        Math.min(pA.x, pB.x), Math.min(pA.y, pB.y),
+        Math.abs(pB.x - pA.x), Math.abs(pB.y - pA.y),
+      );
+    }
+    ctx.clip("evenodd");
+  }
   ctx.beginPath();
   if (data.land.length > 0) {
     for (const l of data.land) if (hits(l)) tracePoly(l.v);
@@ -463,6 +502,7 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   ctx.strokeStyle = "rgba(96,138,163,0.95)";
   ctx.lineWidth = Math.max(1.2, 2 * scale);
   ctx.stroke();
+  ctx.restore();
 
   // 🎯 高精度ポリゴンを陸地として描き直す（ACCURATE_MAX_SPAN
   // 以下の範囲）。
@@ -472,7 +512,10 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   // カバー）でなぞって NE の海岸線と陸地のはみ出しを消し、
   // (2) 高精度ポリゴンを陸色で塗り直す（帯の陸側と内陸の境界帯は
   // 塗りで戻る）。これで海岸線は正確な境界と一致する。
-  const acc = loadAccurateAdmin(view, lonSpan);
+  // 📌 カバー bbox 内では前段で NE の陸地自体を描いていないため、
+  // この帯は主に bbox の外へはみ出す単位（宣言 bbox より広い
+  // データ）に対する保険として残す。bbox 内では消す対象が無く、
+  // 描き直しがそのまま最終形になる。
   if (acc.units.length > 0) {
     ctx.beginPath();
     for (const u of acc.units) {
