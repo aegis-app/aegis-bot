@@ -75,13 +75,25 @@ export function forecastFooterText(fc: CapitalForecast): string {
   return `出典: 気象庁（府県天気予報${reportLabel}）/ Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）｜取得: ${isoToJstLabel(new Date(fc.fetchedAt).toISOString())}`;
 }
 
+// Embed の説明文（1行だけに留める。2026-12-07 の可読性見直しで
+// 2文から短縮した）
+export const FORECAST_EMBED_DESCRIPTION =
+  "複数の情報源を突き合わせた予報です（気温は最低/最高、降水確率はその日の最大値）。";
+
 // 比較予報の Embed を組み立てる。少なくとも1源が取れていること
-// は呼び出し側（コマンドハンドラ）が確認する
-export function buildForecastEmbed(fc: CapitalForecast): EmbedBuilder {
+// は呼び出し側（コマンドハンドラ）が確認する。opts.title で標題
+// を差し替え（天気日報形式）、opts.note で説明文へ注記を1行足せる
+export function buildForecastEmbed(
+  fc: CapitalForecast,
+  opts?: { title?: string; note?: string },
+): EmbedBuilder {
+  const description = opts?.note
+    ? `${FORECAST_EMBED_DESCRIPTION}\n${opts.note}`
+    : FORECAST_EMBED_DESCRIPTION;
   const embed = new EmbedBuilder()
-    .setTitle(`天気予報くらべ（${fc.capital.city}）`)
+    .setTitle(opts?.title ?? `天気予報くらべ（${fc.capital.city}）`)
     .setColor(0x42a5f5)
-    .setDescription("複数の情報源を突き合わせた予報です。気温は最低/最高、降水確率はその日の最大値です。")
+    .setDescription(description)
     .addFields(
       { name: dayFieldName(0, fc.dates[0]), value: dayFieldValue(fc, 0) },
       { name: dayFieldName(1, fc.dates[1]), value: dayFieldValue(fc, 1) },

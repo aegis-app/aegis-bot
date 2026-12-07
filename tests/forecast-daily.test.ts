@@ -628,9 +628,13 @@ test(
     for (const record of sent) {
       assert.ok(record.hasAttachment);
       assert.equal(record.attachmentSize?.width, 1280);
-      // 📌 高さは単一地点表の級（東京フィクスチャで 530px。
-      // レポート形式マップの 720 を上限として固定する）
-      assert.ok((record.attachmentSize?.height ?? 9999) <= 720);
+      // 📌 高さは単一地点表の級。当初は横並び格子で 530px・上限
+      // 720 だったが、2026-12-07 の可読性見直しで縦積みレイアウト
+      // （今日の節→明日の節、天気 27px）へ作り替えたため高さが
+      // 増え（東京フィクスチャで 946px）、上限を 1000 へ更新した
+      // （DESIGN 判断記録）。投稿が Embed 1件＋画像1枚だけという
+      // 分量制約自体は不変
+      assert.ok((record.attachmentSize?.height ?? 9999) <= 1000);
       assert.ok((record.attachmentSize?.height ?? 0) >= 400);
     }
   }),
