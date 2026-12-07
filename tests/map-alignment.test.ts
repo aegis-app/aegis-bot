@@ -296,3 +296,133 @@ test("位置合わせ: 中ズームで描画した県境線は高精度の県境
   }
   assert.ok(!foundNe, `NE の古い緯度 ${neCross.toFixed(3)} にも線が残っている`);
 });
+
+// ------------------------------------------
+// 🗾 野付湾の NE 残片（2026-12-07 EEW 図）の回帰
+// ------------------------------------------
+// 2026-12-07 14:57 根室地方中部 M4.3 の EEW（予報）図で、野付湾の
+// 海上に陸色の小片が浮いた。原因は NE 10m の陸地ポリゴン（index
+// 1983）のローブが KSJ（国土数値情報）の海岸から最大約 4.6km
+// 海側へはみ出し、高精度ポリゴンの描き直しに先立つ消去帯
+// （境界リング ±2.2km）の外側に残ったこと。対策として、高精度
+// データが寄与する国のカバー bbox 内では NE の陸地を描かず、
+// 陸地は高精度ポリゴンだけで決めるようにした（street-map.ts の
+// 陸地クリップ）。本テストは当該フレームを固定し、(1) ローブの
+// あった場所が海になること、(2) KSJ の野付半島の砂州と別海町
+// 本土が陸のままであること、をピクセルで固定する。
+const NOTSUKE_FRAME = { minLon: 144.844, maxLon: 145.503, minLat: 43.349, maxLat: 43.708 };
+
+// 🎯 緯度経度フレームに対する Web メルカトル投影（テスト用）
+function frameProjector(frame: { minLon: number; maxLon: number; minLat: number; maxLat: number }) {
+  const merc = (lat: number): number => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 180 / 2));
+  const yTop = merc(frame.maxLat);
+  const yBot = merc(frame.minLat);
+  return {
+    project: (lat: number, lon: number): { x: number; y: number } => ({
+      x: ((lon - frame.minLon) / (frame.maxLon - frame.minLon)) * MAP_W,
+      y: ((yTop - merc(lat)) / (yTop - yBot)) * MAP_H,
+    }),
+    inverse: (x: number, y: number): { lat: number; lon: number } => ({
+      lon: frame.minLon + (x / MAP_W) * (frame.maxLon - frame.minLon),
+      lat: (Math.atan(Math.sinh(yTop - (y / MAP_H) * (yTop - yBot))) * 180) / Math.PI,
+    }),
+    bbox: frame,
+    lonSpanDeg: frame.maxLon - frame.minLon,
+  };
+}
+
+// 🖌️ フレームを下地だけ描画し、指定地点のピクセル種別を返す
+function renderPixelKinds(
+  frame: { minLon: number; maxLon: number; minLat: number; maxLat: number },
+  probes: { lon: number; lat: number }[],
+): ("LAND" | "SEA" | string)[] {
+  const canvas = createCanvas(MAP_W, MAP_H);
+  const ctx = canvas.getContext("2d");
+  const proj = frameProjector(frame);
+  drawStreetMap(ctx, { x: 0, y: 0, w: MAP_W, h: MAP_H }, {
+    centerLat: (frame.minLat + frame.maxLat) / 2,
+    centerLon: (frame.minLon + frame.maxLon) / 2,
+    spanLonDeg: frame.maxLon - frame.minLon,
+    labels: false,
+    relief: false,
+    credit: false,
+    projector: proj,
+  });
+  const img = ctx.getImageData(0, 0, MAP_W, MAP_H).data;
+  return probes.map(({ lon, lat }) => {
+    const p = proj.project(lat, lon);
+    const o = (Math.round(p.y) * MAP_W + Math.round(p.x)) * 4;
+    const [r, g, b] = [img[o], img[o + 1], img[o + 2]];
+    if (r === 247 && g === 244 && b === 238) return "LAND"; // #f7f4ee
+    if (r === 170 && g === 211 && b === 223) return "SEA"; // #aad3df
+    return `OTHER(${r},${g},${b})`;
+  });
+}
+
+test("位置合わせ: 野付湾の NE 残片が消え、KSJ の砂州・本土は陸のまま（2026-12-07 EEW フレーム）", () => {
+  // 🔍 前提の固定: ローブ地点は NE の陸地ポリゴン内（修正前は
+  // ここが陸色に塗られた）で、KSJ のどの市区町村にも入らない。
+  // 砂州地点は別海町（KSJ）内にある
+  const lobe = { lon: 145.282, lat: 43.526 };
+  const lobe2 = { lon: 145.292, lat: 43.538 };
+  const spit = { lon: 145.272, lat: 43.609 };
+  const data = loadStreetData();
+  assert.ok(
+    data.land.some((l) => pointInRings(lobe.lon, lobe.lat, l.v)),
+    "前提: ローブ地点が NE 陸地の外（データが変わった？）",
+  );
+  const jp = loadAccurateCountry("JPN");
+  assert.ok(jp);
+  const jpRings = jp.units.flatMap((u) => u.v.p);
+  assert.ok(!pointInRings(lobe.lon, lobe.lat, jpRings), "前提: ローブ地点が KSJ 内にある");
+  assert.ok(!pointInRings(lobe2.lon, lobe2.lat, jpRings), "前提: ローブ地点2が KSJ 内にある");
+  const betsukai = jp.units.find((u) => u.v.n === "別海町");
+  assert.ok(betsukai, "別海町が見つからない");
+  assert.ok(pointInRings(spit.lon, spit.lat, betsukai.v.p), "前提: 砂州地点が別海町の外");
+
+  // 🔍 カバー範囲の固定: この表示では JPN の bbox が陸地クリップ
+  // の対象になる
+  const acc = loadAccurateAdmin(
+    { minLon: NOTSUKE_FRAME.minLon - 0.1, maxLon: NOTSUKE_FRAME.maxLon + 0.1, minLat: NOTSUKE_FRAME.minLat - 0.1, maxLat: NOTSUKE_FRAME.maxLat + 0.1 },
+    NOTSUKE_FRAME.maxLon - NOTSUKE_FRAME.minLon,
+  );
+  assert.ok(
+    acc.coverBboxes.some(([a, b, c, d]) => a === 122.9326 && b === 20.4229 && c === 153.9861 && d === 45.5572),
+    "JPN の bbox がカバー範囲に入っていない",
+  );
+
+  // 🖌️ 実描画のピクセル固定
+  const kinds = renderPixelKinds(NOTSUKE_FRAME, [
+    lobe,
+    lobe2,
+    spit,
+    { lon: 145.20, lat: 43.50 }, // 別海町本土（KSJ 内）
+    { lon: 145.48, lat: 43.38 }, // 太平洋側の海上
+  ]);
+  assert.equal(kinds[0], "SEA", `ローブ地点が海でない: ${kinds[0]}`);
+  assert.equal(kinds[1], "SEA", `ローブ地点2が海でない: ${kinds[1]}`);
+  assert.equal(kinds[2], "LAND", `KSJ の砂州が陸でない: ${kinds[2]}`);
+  assert.equal(kinds[3], "LAND", `別海町本土が陸でない: ${kinds[3]}`);
+  assert.equal(kinds[4], "SEA", `太平洋側が海でない: ${kinds[4]}`);
+});
+
+test("位置合わせ: 台湾フレームでは高精度レイヤー併用でも陸海が従来どおり描かれる（対照）", () => {
+  // 🎯 日本国外の対照: 台湾本島（TWN の高精度ポリゴン内）は陸、
+  // 台湾海峡は海、澎湖・馬公（離島の市も高精度データにある）は
+  // 陸として描かれること。日本の修正（カバー範囲では陸地を
+  // 高精度ポリゴンだけで決める）が国外の描画を壊していない
+  const frame = { minLon: 118.9, maxLon: 122.1, minLat: 22.6, maxLat: 25.4 };
+  const twn = loadAccurateCountry("TWN");
+  assert.ok(twn);
+  const magong = twn.units.find((u) => u.v.n.includes("馬公"));
+  assert.ok(magong, "馬公市が見つからない");
+  assert.ok(pointInRings(119.565, 23.571, magong.v.p), "前提: 馬公の地点が馬公市の外");
+  const kinds = renderPixelKinds(frame, [
+    { lon: 120.85, lat: 24.15 }, // 台中内陸
+    { lon: 119.35, lat: 24.60 }, // 台湾海峡
+    { lon: 119.565, lat: 23.571 }, // 澎湖・馬公
+  ]);
+  assert.equal(kinds[0], "LAND", `台中内陸が陸でない: ${kinds[0]}`);
+  assert.equal(kinds[1], "SEA", `台湾海峡が海でない: ${kinds[1]}`);
+  assert.equal(kinds[2], "LAND", `馬公が陸でない: ${kinds[2]}`);
+});
