@@ -156,7 +156,7 @@ test("座標ラベル: 緯度経度の向きと小数1桁", () => {
 test("国外 Embed: 見出しに地域を併記し、地域の項目を持つ", () => {
   const embed = buildQuakeEmbed(cwaQuake());
   const json = embed.toJSON();
-  assert.equal(json.title, "国外地震情報（台湾） 宜蘭縣政府東南方  3.7  公里 (位於宜蘭縣五結鄉)");
+  assert.equal(json.title, "国外地震情報（台湾） 宜蘭県政府の東南方 3.7km（宜蘭県五結郷）");
   assert.equal(field(embed, "地域"), "台湾");
   assert.equal(field(embed, "最大震度"), "2");
 });

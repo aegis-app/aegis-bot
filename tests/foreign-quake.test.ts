@@ -185,7 +185,7 @@ test("prefScaleLine: 「、」で連結された都道府県名は表示しな�
     ],
   });
   // 📌 連結名は1件として数えず、「ほかN」にも入らない
-  assert.equal(prefScaleLine(e), "宜蘭縣 2 / 新北市 1");
+  assert.equal(prefScaleLine(e), "宜蘭県 2 / 新北市 1");
   const onlyJoined = foreignQuake({ prefScales: [{ pref: "新北市、臺北市", scale: 10 }] });
   assert.equal(prefScaleLine(onlyJoined), "");
 });
