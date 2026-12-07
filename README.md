@@ -12,7 +12,7 @@ to Discord channels.
 
 | Item | Detail |
 |---|---|
-| Version | v1.10.6 |
+| Version | v1.10.7 |
 | Status | Live (recreated v1.0.0, cut over to production on 2026-11-29) |
 | Hosting | Server 2 (mabu) |
 | Implementation | TypeScript / discord.js v14 / Node.js 20 or later |
@@ -77,6 +77,7 @@ inventory and the decision log.
 | `/unsubscribe` | Stop notifications in this channel | The command name is English; the description and replies are in Japanese, and replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
 | `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of 12 master datasets (a fixed subset of the 45 datasets the hub serves; the index is re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
+| `/forecast` | Compare weather forecasts from multiple sources (JMA official, ECMWF, GFS, and the JMA model) for a prefectural capital, today and tomorrow | Fetched directly from the JMA forecast JSON and Open-Meteo (not via A.A.S); Japanese profile only |
 | `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
 | `/stats` | Show quake statistics for the retention window (up to 72 hours) | Counts, maximum intensity, per-intensity counts |
 | `/test` | Post sample notifications to this channel (display check) | Kind: any of the 20 kinds / all (22 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
