@@ -1248,6 +1248,56 @@ export function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, max
   return lines;
 }
 
+// 📐 wrapText と同じ折り返し規則で行数だけを数える（切り捨てない）
+function wrappedLineCount(ctx: SKRSContext2D, text: string, maxWidth: number): number {
+  if (!text) return 0;
+  let lines = 1;
+  let line = "";
+  for (const ch of text) {
+    if (ctx.measureText(line + ch).width > maxWidth && line) {
+      lines++;
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  return lines;
+}
+
+/**
+ * 📝 リスト項目（警報名・区域名・河川名など）を、パネル幅
+ * （epicenter の書体・幅）で maxLines 行に収まる文字列へ整形
+ * する。全項目が収まれば区切りで連結した全文を返し、収まら
+ * なければ項目の境界で落として末尾に「ほかN件」を付ける。
+ * 📌 従来は連結文字列をそのまま values へ渡し、drawPanel の
+ * wrapText が行数超過分を単語の途中で「…」にしていたため、
+ * 落ちた項目が何かも件数も読めなかった（2026-12-07 日高地方
+ * の警報地図で「着雪注…」と切れたのが実例）。項目単位で
+ * 落とせば、欠落の有無と件数が見た目で分かる。
+ */
+export function fitPanelListText(
+  segments: string[],
+  maxLines: number,
+  separator = "、",
+  ctx: SKRSContext2D = measureCtx(),
+): string {
+  const list = segments.filter((s) => typeof s === "string" && s !== "");
+  if (list.length === 0) return "";
+  ctx.font = `bold 23px ${FONT}`;
+  const maxW = PANEL_W - 40;
+  const fits = (text: string): boolean => wrappedLineCount(ctx, text, maxW) <= maxLines;
+  const full = list.join(separator);
+  if (fits(full)) return full;
+  for (let keep = list.length - 1; keep >= 1; keep--) {
+    const candidate = `${list.slice(0, keep).join(separator)}${separator}ほか${list.length - keep}件`;
+    if (fits(candidate)) return candidate;
+  }
+  // 📌 1項目だけなら項目自体を返す（省略は従来どおり描画側の
+  // wrapText に委ねる）。複数項目で1件も残せなければ、欠落を
+  // 件数だけで明示する
+  return list.length === 1 ? list[0] : `ほか${list.length}件`;
+}
+
 // 📐 値（value 種別）のフォントサイズを、パネル幅に収まる範囲で
 // 決める（純粋関数）。既定 29px で収まらなければ 1px ずつ下げ、
 // 下限 15px まで試す。従来は幅を見ずに描いていたため、長い値

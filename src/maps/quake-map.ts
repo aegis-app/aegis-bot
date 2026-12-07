@@ -25,6 +25,7 @@ import {
   type MapPoint,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import { dateValues } from "./core.js";
 import { pointInPolygon, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
 import { drawWorldMap, useWorldOverview } from "./world-map.js";
@@ -294,6 +295,7 @@ export async function buildQuakeMapPng(
   index: StationCoordIndex,
   opts: { now?: Date } = {},
   regions: RegionPolygons | null = null,
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   const { points, hypo, unresolved } = quakeMapPoints(e, index);
   if (points.length === 0 && !hypo) return null;
@@ -324,6 +326,7 @@ export async function buildQuakeMapPng(
     credit: quakeMapCredit(e),
     labelMode: "plan",
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

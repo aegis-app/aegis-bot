@@ -28,6 +28,7 @@ import {
   type ReportPanelItem,
   type RegionFillSpec,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import type { RegionPolygons } from "./region-fill.js";
 import { colorHex } from "./river-map.js";
 
@@ -219,6 +220,7 @@ export async function buildTelecomOutageMapPng(
   e: TelecomOutageEvent,
   regions: RegionPolygons | null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   const { resolved, unresolved } = resolveTelecomPrefs(e, regions);
@@ -258,6 +260,7 @@ export async function buildTelecomOutageMapPng(
     credit: `地図: 国土地理院 / 出典: ${e.carrierName || "通信事業者"} 通信障害情報｜A.A.S 編集電文`,
     labelMode: "plan",
     regionFill,
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

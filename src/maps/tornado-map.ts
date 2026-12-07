@@ -18,9 +18,11 @@ import {
   assembleReportMap,
   dateValues,
   dropPanelItemsToFit,
+  fitPanelListText,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
+import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import type { RegionPolygons } from "./region-fill.js";
 
 // 🎨 塗り色（Embed の色 0xe64a19 と同じ）
@@ -69,7 +71,7 @@ export function tornadoPanelItems(e: TornadoEvent, unresolvedCount = 0): ReportP
     items.push({
       label: "対象地域",
       sub: "Areas",
-      values: [areas.join("、")],
+      values: [fitPanelListText(areas, 2)],
       kind: "epicenter",
       note:
         unresolvedCount > 0
@@ -101,6 +103,7 @@ export async function buildTornadoMapPng(
   regions: RegionPolygons | null,
   primaryAreas: PrimaryAreasMaster | null = null,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!regions) return null;
   // 📌 名前解決が最終段（一次細分区域ポリゴン）を含む
@@ -131,6 +134,7 @@ export async function buildTornadoMapPng(
       TORNADO_FILL_COLOR,
       fillCreditSuffix(resolved.usedEew, resolved.usedPrimary),
     ),
+    municipalityBoundaries: polygons,
     now: opts.now,
   });
 }

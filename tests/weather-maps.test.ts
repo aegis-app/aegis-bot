@@ -241,6 +241,36 @@ test("buildLinearRainMapPng: 対象地域があれば PNG、空なら null（推
   assert.equal(await buildLinearRainMapPng(linearRainEvent({ areas: [] }), REGIONS), null);
 });
 
+test("linearRainPanelItems: 長い対象地域リストは項目の境界で「ほかN件」になる", () => {
+  // 📌 実在の細分区域名だけを使った長いリスト。従来は2行制限で
+  // 単語の途中で「…」になっていた（警報パネルと同じ欠陥）
+  const areas = [
+    "石狩地方",
+    "空知地方",
+    "後志地方",
+    "胆振地方",
+    "日高地方",
+    "渡島地方",
+    "檜山地方",
+    "上川地方",
+    "留萌地方",
+    "宗谷地方",
+    "オホーツク地方",
+    "十勝地方",
+    "釧路地方",
+    "根室地方",
+  ];
+  const item = linearRainPanelItems(linearRainEvent({ areas }), 0).find((i) => i.label === "対象地域");
+  assert.ok(item);
+  const value = item.values[0];
+  assert.ok(!value.includes("…"));
+  const tail = value.match(/、ほか(\d+)件$/);
+  assert.ok(tail, `末尾が「ほかN件」になっていない: ${value}`);
+  const kept = value.slice(0, -tail[0].length).split("、");
+  assert.ok(kept.length + Number(tail[1]) === areas.length);
+  for (const k of kept) assert.ok(areas.includes(k), `途中で切れた項目: ${k}`);
+});
+
 test("linearRainPanelItems: 未解決の対象地域があると注記が付く（監査 D4）", () => {
   const areas = linearRainPanelItems(linearRainEvent(), 1).find((i) => i.label === "対象地域");
   assert.equal(areas?.note, "対象地域1件は区域を特定できず表示していません");
