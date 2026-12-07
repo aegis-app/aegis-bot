@@ -15,7 +15,7 @@ import { Notifier, type ChannelSender, type OutgoingMessage } from "./notify.js"
 import { loadMasterData, MasterCache, type MasterData } from "./master.js";
 import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
-import { handleInteraction } from "./commands.js";
+import { handleAutocomplete, handleInteraction } from "./commands.js";
 import { registerCommands } from "./deploy.js";
 import { startPresence } from "./presence.js";
 import { createLogger, describeError } from "./log.js";
@@ -116,6 +116,17 @@ async function main(): Promise<void> {
   };
 
   client.on("interactionCreate", async (interaction) => {
+    // オートコンプリート（/forecast の地点候補）はチャット入力
+    // コマンドとは別に捌く。失敗しても候補が空になるだけで、
+    // ログに残して握りつぶす
+    if (interaction.isAutocomplete()) {
+      try {
+        await handleAutocomplete(interaction);
+      } catch (err) {
+        commandLog(`オートコンプリート処理に失敗しました: ${describeError(err)}`);
+      }
+      return;
+    }
     if (!interaction.isChatInputCommand()) return;
     try {
       await handleInteraction(interaction, ctx);
