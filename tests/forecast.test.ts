@@ -26,12 +26,14 @@ import {
   type ForecastFetchFn,
 } from "../src/forecast.js";
 import {
+  FORECAST_EMBED_DESCRIPTION,
   buildForecastEmbed,
   dayFieldName,
   popLabel,
   tempRangeLabel,
 } from "../src/embeds/forecast.js";
 import {
+  FORECAST_TOKYO_FALLBACK_NOTE,
   commandDefinitions,
   handleAutocomplete,
   handleInteraction,
@@ -337,7 +339,7 @@ test("Embed 部品: 気温と降水確率のラベル", () => {
 // ------------------------------------------
 // コマンド定義とハンドラ
 // ------------------------------------------
-test("定義: /forecast は location（必須・オートコンプリート）を持ち、権限指定は無い", () => {
+test("定義: /forecast は location（任意・オートコンプリート）を持ち、権限指定は無い", () => {
   const json = commandDefinitions.map((c) => c.toJSON());
   const cmd = json.find((c) => c.name === "forecast") as
     | { default_member_permissions?: string; options?: { name: string; required?: boolean; autocomplete?: boolean }[] }
@@ -346,7 +348,7 @@ test("定義: /forecast は location（必須・オートコンプリート）�
   assert.equal(cmd.default_member_permissions, undefined);
   assert.equal(cmd.options?.length, 1);
   assert.equal(cmd.options?.[0].name, "location");
-  assert.equal(cmd.options?.[0].required, true);
+  assert.equal(cmd.options?.[0].required, false);
   assert.equal(cmd.options?.[0].autocomplete, true);
 });
 
@@ -371,11 +373,13 @@ test("オートコンプリート: 入力に合う県庁所在地を候補とし
 interface ForecastReply {
   content?: string;
   ephemeral?: boolean;
-  embeds?: { toJSON: () => { title?: string; image?: { url?: string } } }[];
+  embeds?: {
+    toJSON: () => { title?: string; description?: string; image?: { url?: string } };
+  }[];
   files?: { name?: string; attachment?: unknown }[];
 }
 
-function fakeForecastInteraction(location: string): {
+function fakeForecastInteraction(location: string | null): {
   interaction: ChatInputCommandInteraction;
   replies: ForecastReply[];
   edits: ForecastReply[];
@@ -399,9 +403,12 @@ function fakeForecastInteraction(location: string): {
   return { interaction: interaction as unknown as ChatInputCommandInteraction, replies, edits };
 }
 
-function forecastCtx(getForecast: CommandContext["getForecast"]): CommandContext {
+function forecastCtx(
+  getForecast: CommandContext["getForecast"],
+  store?: CommandContext["store"],
+): CommandContext {
   return {
-    store: {} as CommandContext["store"],
+    store: store ?? ({} as CommandContext["store"]),
     a2s: {} as CommandContext["a2s"],
     getMaster: () => ({ index: [] }) as unknown as ReturnType<CommandContext["getMaster"]>,
     startedAt: Date.now(),
@@ -409,6 +416,12 @@ function forecastCtx(getForecast: CommandContext["getForecast"]): CommandContext
     sender: { send: async () => null } as unknown as CommandContext["sender"],
     getForecast,
   };
+}
+
+// 購読ストアの最小スタブ（get だけを持つ）。天気日報の設定地点を
+// 返したいテストで使う
+function storeStub(sub: { forecastDaily?: { location: string } } | undefined) {
+  return { get: () => sub } as unknown as CommandContext["store"];
 }
 
 test("ハンドラ: /forecast は Embed を返し、取得は選んだ地点で呼ばれる", async () => {
@@ -422,6 +435,66 @@ test("ハンドラ: /forecast は Embed を返し、取得は選んだ地点で�
   assert.equal(seen.capital?.city, "東京");
   assert.equal(edits.length, 1);
   assert.equal(edits[0].embeds?.[0].toJSON().title, "天気予報くらべ（東京）");
+});
+
+test("ハンドラ: 地点省略時は天気日報の設定地点を日報形式で出す", async () => {
+  const osaka = findCapital("大阪") as CapitalPoint;
+  const { interaction, edits } = fakeForecastInteraction(null);
+  const seen: { capital: CapitalPoint | null } = { capital: null };
+  const ctx = forecastCtx(
+    async (capital) => {
+      seen.capital = capital;
+      return fixtureForecast({ capital });
+    },
+    storeStub({ forecastDaily: { location: "大阪" } }),
+  );
+  await handleInteraction(interaction, ctx);
+  assert.equal(seen.capital?.city, "大阪");
+  assert.equal(edits.length, 1);
+  const json = edits[0].embeds?.[0].toJSON();
+  assert.equal(json?.title, "天気日報（大阪）");
+  // 注記は付けない（説明文は1行のまま）
+  assert.equal(json?.description, FORECAST_EMBED_DESCRIPTION);
+  assert.ok(osaka);
+});
+
+test("ハンドラ: 地点省略＋日報未設定なら東京を日報形式＋注記で出す", async () => {
+  const { interaction, edits } = fakeForecastInteraction(null);
+  const seen: { capital: CapitalPoint | null } = { capital: null };
+  const ctx = forecastCtx(
+    async (capital) => {
+      seen.capital = capital;
+      return fixtureForecast();
+    },
+    storeStub(undefined),
+  );
+  await handleInteraction(interaction, ctx);
+  assert.equal(seen.capital?.city, "東京");
+  assert.equal(edits.length, 1);
+  const json = edits[0].embeds?.[0].toJSON();
+  assert.equal(json?.title, "天気日報（東京）");
+  assert.equal(
+    json?.description,
+    `${FORECAST_EMBED_DESCRIPTION}\n${FORECAST_TOKYO_FALLBACK_NOTE}`,
+  );
+});
+
+test("ハンドラ: 地点明示時は従来の「天気予報くらべ」形式（注記なし）", async () => {
+  const { interaction, edits } = fakeForecastInteraction("東京");
+  const ctx = forecastCtx(
+    async () => fixtureForecast(),
+    storeStub({ forecastDaily: { location: "大阪" } }),
+  );
+  await handleInteraction(interaction, ctx);
+  const json = edits[0].embeds?.[0].toJSON();
+  assert.equal(json?.title, "天気予報くらべ（東京）");
+  assert.equal(json?.description, FORECAST_EMBED_DESCRIPTION);
+});
+
+test("Embed: 説明文は1行だけ（注記なしの場合）", () => {
+  const json = buildForecastEmbed(fixtureForecast()).toJSON();
+  assert.equal(json.description, FORECAST_EMBED_DESCRIPTION);
+  assert.ok(!json.description?.includes("\n"));
 });
 
 test("ハンドラ: 一覧に無い地点は ephemeral で案内し、取得しない", async () => {
@@ -461,49 +534,61 @@ function layoutCtx() {
   return createCanvas(FORECAST_TABLE_W, 8).getContext("2d");
 }
 
-test("表画像レイアウト: 4源×2日のセル文字列が Embed と一致する", () => {
+test("表画像レイアウト: 今日・明日の節に4源が縦積みされ、セル文字列が Embed と一致する", () => {
   const layout = forecastTableLayout(layoutCtx(), fixtureForecast());
   assert.equal(layout.width, 1280);
   assert.equal(layout.title, "天気予報くらべ（東京）");
-  assert.deepEqual(layout.headerLabels, ["情報源", "今日 12/7（月）", "明日 12/8（火）"]);
+  assert.equal(layout.sections.length, 2);
   assert.deepEqual(
-    layout.rows.map((r) => r.label),
-    ["気象庁（公式）", "ECMWF", "GFS", "気象庁モデル"],
+    layout.sections.map((s) => s.dayLabel),
+    ["今日 12/7（月）", "明日 12/8（火）"],
   );
-  const cells = layout.rows.map((r) =>
-    r.cells.map((c) => ({ weather: c.weatherLines, stats: c.stats, failed: c.failed })),
+  for (const section of layout.sections) {
+    assert.deepEqual(
+      section.rows.map((r) => r.label),
+      ["気象庁（公式）", "ECMWF", "GFS", "気象庁モデル"],
+    );
+  }
+  const cells = layout.sections.map((s) =>
+    s.rows.map((r) => ({
+      weather: r.cell.weatherLines,
+      stats: r.cell.stats,
+      failed: r.cell.failed,
+    })),
   );
   assert.deepEqual(cells, [
     [
       { weather: ["くもり 時々 雨"], stats: "14°/14° / 降水確率 60%", failed: false },
-      { weather: ["くもり 明け方 まで 雨"], stats: "11°/20° / 降水確率 80%", failed: false },
-    ],
-    [
       { weather: ["雨"], stats: "12°/14° / 降水確率 100%", failed: false },
-      { weather: ["霧雨"], stats: "11°/21° / 降水確率 100%", failed: false },
-    ],
-    [
       { weather: ["にわか雨"], stats: "13°/14° / 降水確率 100%", failed: false },
-      { weather: ["激しい雨"], stats: "11°/20° / 降水確率 100%", failed: false },
+      { weather: ["雨"], stats: "11°/12° / 降水確率 ―", failed: false },
     ],
     [
-      { weather: ["雨"], stats: "11°/12° / 降水確率 ―", failed: false },
+      { weather: ["くもり 明け方 まで 雨"], stats: "11°/20° / 降水確率 80%", failed: false },
+      { weather: ["霧雨"], stats: "11°/21° / 降水確率 100%", failed: false },
+      { weather: ["激しい雨"], stats: "11°/20° / 降水確率 100%", failed: false },
       { weather: ["雨"], stats: "11°/20° / 降水確率 ―", failed: false },
     ],
   ]);
-  // 行は見出しの下から重ならずに積まれ、全体の高さに収まる
-  assert.equal(layout.rows[0].y, layout.headerY + layout.headerH);
-  for (let i = 1; i < layout.rows.length; i++) {
-    assert.equal(layout.rows[i].y, layout.rows[i - 1].y + layout.rows[i - 1].h);
+  // 節は見出し帯の下から行が重ならずに積まれ、節同士も重ならず、
+  // 全体の高さ（単一地点の上限 1000px）に収まる
+  for (const section of layout.sections) {
+    assert.equal(section.rows[0].y, section.y + section.headerH);
+    for (let i = 1; i < section.rows.length; i++) {
+      assert.equal(section.rows[i].y, section.rows[i - 1].y + section.rows[i - 1].h);
+    }
+    const lastRow = section.rows[section.rows.length - 1];
+    assert.equal(section.bottom, lastRow.y + lastRow.h);
   }
-  const last = layout.rows[layout.rows.length - 1];
-  assert.ok(last.y + last.h < layout.height);
+  assert.ok(layout.sections[1].y > layout.sections[0].bottom);
+  assert.ok(layout.sections[1].bottom < layout.height);
+  assert.ok(layout.height <= 1000);
   assert.ok(layout.footer.includes("出典: 気象庁（府県天気予報・12/07 11:00発表）"));
   assert.ok(layout.footer.includes("Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）"));
   assert.ok(layout.footer.includes("取得: 2026/12/07 13:52"));
 });
 
-test("表画像レイアウト: 取得できなかった源の行は「取得できませんでした」になる", () => {
+test("表画像レイアウト: 取得できなかった源の行は両日とも「取得できませんでした」になる", () => {
   const fc = fixtureForecast({
     models: {
       ecmwf_ifs025: parseModelResponse(OM_ECMWF, "ecmwf_ifs025")?.days ?? null,
@@ -512,14 +597,14 @@ test("表画像レイアウト: 取得できなかった源の行は「取得で
     },
   });
   const layout = forecastTableLayout(layoutCtx(), fc);
-  const gfs = layout.rows[2];
-  assert.equal(gfs.label, "GFS");
-  for (const cell of gfs.cells) {
-    assert.equal(cell.failed, true);
-    assert.deepEqual(cell.weatherLines, ["取得できませんでした"]);
-    assert.equal(cell.stats, null);
+  for (const section of layout.sections) {
+    const gfs = section.rows[2];
+    assert.equal(gfs.label, "GFS");
+    assert.equal(gfs.cell.failed, true);
+    assert.deepEqual(gfs.cell.weatherLines, ["取得できませんでした"]);
+    assert.equal(gfs.cell.stats, null);
+    assert.equal(section.rows[0].cell.failed, false);
   }
-  assert.equal(layout.rows[0].cells[0].failed, false);
 });
 
 test("表画像 PNG: 署名と寸法がレイアウトと一致し、中身のあるバッファになる", () => {
@@ -532,7 +617,7 @@ test("表画像 PNG: 署名と寸法がレイアウトと一致し、中身の�
   assert.equal(png.readUInt32BE(16), layout.width);
   assert.equal(png.readUInt32BE(20), layout.height);
   assert.equal(layout.width, 1280);
-  assert.equal(layout.height, 530);
+  assert.equal(layout.height, 946);
 });
 
 // ------------------------------------------

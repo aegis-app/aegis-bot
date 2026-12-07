@@ -207,8 +207,8 @@ export const commandDefinitions = [
     .addStringOption((o) =>
       o
         .setName("location")
-        .setDescription("地点（県庁所在地）")
-        .setRequired(true)
+        .setDescription("地点（県庁所在地。省略すると天気日報の地点、無ければ東京）")
+        .setRequired(false)
         .setAutocomplete(true),
     ),
   new SlashCommandBuilder()
@@ -459,7 +459,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/unsubscribe` — このチャンネルの通知を止める（要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/status` — A.A.S との接続状態と購読状態を表示する",
         "`/quake` — 最新の地震情報を表示する",
-        "`/forecast` — 天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する（地点は県庁所在地から選択）",
+        "`/forecast` — 天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する（地点は県庁所在地から選択。省略すると天気日報の地点、無ければ東京を日報形式で表示）",
         "`/subscribe weather forecast-daily` — 天気日報（毎朝7時に天気予報くらべを投稿）の ON/OFF と地点を設定する（地点は県庁所在地。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/monitor` — A.A.S の稼働状態と Bot の状態を表示する",
         "`/stats` — 保持期間内の地震の集計を表示する",
@@ -492,19 +492,51 @@ async function handleQuake(
   }
 }
 
+// 地点未指定で東京へ既定したときに Embed へ添える注記（1行）
+export const FORECAST_TOKYO_FALLBACK_NOTE =
+  "地点未指定のため東京を表示しています。/subscribe で天気日報の地点を設定するとその地点になります。";
+
 // 天気予報くらべ。気象庁（公式）と数値予報モデル3つを今日・明日で
 // 並べる。データは A.A.S を経由せず Bot が直接引く（forecast.ts）。
 // 日本国内の予報のため日本語プロファイル専用で、A.G.A.S には
-// 追加しない（道路規制情報と同じ製品差）
+// 追加しない（道路規制情報と同じ製品差）。
+// 地点は任意: 明示指定があれば従来の「天気予報くらべ（地点）」で
+// 出し、省略時は (1) そのチャンネルの天気日報の地点 → 日報形式
+// （標題「天気日報（地点）」）、(2) どちらも無ければ東京 → 日報
+// 形式＋既定の注記、の順に解決する（2026-12-07、DESIGN 判断記録）
 async function handleForecast(
   interaction: ChatInputCommandInteraction,
   ctx: CommandContext,
 ): Promise<void> {
-  const name = interaction.options.getString("location", true);
-  const capital = findCapital(name);
+  const name = interaction.options.getString("location");
+  let capital: CapitalPoint | null = null;
+  let dailyForm = false;
+  let defaultedToTokyo = false;
+  if (name) {
+    capital = findCapital(name);
+    if (!capital) {
+      await interaction.reply({
+        content: `地点「${name}」は県庁所在地の一覧にありません。入力候補から選んでください。`,
+        ephemeral: true,
+      });
+      return;
+    }
+  } else {
+    const dailyLocation = ctx.store.get(interaction.channelId)?.forecastDaily?.location;
+    if (dailyLocation) capital = findCapital(dailyLocation);
+    if (capital) {
+      dailyForm = true;
+    } else {
+      // 天気日報の地点が無い（または解決できない）場合は東京へ
+      // 既定し、日報形式＋注記で出す
+      capital = findCapital("東京");
+      dailyForm = true;
+      defaultedToTokyo = true;
+    }
+  }
   if (!capital) {
     await interaction.reply({
-      content: `地点「${name}」は県庁所在地の一覧にありません。入力候補から選んでください。`,
+      content: "地点を解決できませんでした。",
       ephemeral: true,
     });
     return;
@@ -517,7 +549,12 @@ async function handleForecast(
     await interaction.editReply("予報を取得できませんでした。時間をおいて再試行してください。");
     return;
   }
-  const embed = buildForecastEmbed(fc);
+  const embed = dailyForm
+    ? buildForecastEmbed(fc, {
+        title: `天気日報（${capital.city}）`,
+        note: defaultedToTokyo ? FORECAST_TOKYO_FALLBACK_NOTE : undefined,
+      })
+    : buildForecastEmbed(fc);
   // 表画像は Embed と同じデータから添付する。生成に失敗しても
   // 応答自体は止めず、Embed のみで返す（地図の作法と同じ）
   let files: AttachmentBuilder[] = [];
