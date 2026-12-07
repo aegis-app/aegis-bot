@@ -1,0 +1,447 @@
+// ==========================================
+// 天気予報くらべ（/forecast）のテスト
+// ==========================================
+// フィクスチャは 2026-12-07 に実際に取得した応答そのもの
+// （tests/fixtures/forecast/。気象庁は東京 130000 の 11:00 発表、
+// Open-Meteo は東京の単一地点応答で、ECMWF はローカル IP が
+// レート制限（429）に当たったため台2 mabu 経由で取得した）。
+// 作り話の値は使わない。
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import type { AutocompleteInteraction, ChatInputCommandInteraction } from "discord.js";
+import {
+  ForecastService,
+  buildModelUrl,
+  findCapital,
+  parseJmaForecast,
+  parseModelResponse,
+  searchCapitals,
+  FORECAST_CAPITALS,
+  type CapitalForecast,
+  type CapitalPoint,
+  type ForecastFetchFn,
+} from "../src/forecast.js";
+import {
+  buildForecastEmbed,
+  dayFieldName,
+  popLabel,
+  tempRangeLabel,
+} from "../src/embeds/forecast.js";
+import {
+  commandDefinitions,
+  handleAutocomplete,
+  handleInteraction,
+  type CommandContext,
+} from "../src/commands.js";
+import { buildCommandsJson } from "../src/global/commands.js";
+
+const FIXTURE_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "tests",
+  "fixtures",
+  "forecast",
+);
+function fixture(name: string): unknown {
+  return JSON.parse(readFileSync(join(FIXTURE_DIR, name), "utf8")) as unknown;
+}
+
+const TOKYO = findCapital("東京") as CapitalPoint;
+const JMA_TOKYO = fixture("jma-130000.json");
+const OM_ECMWF = fixture("openmeteo-ecmwf_ifs025.json");
+const OM_GFS = fixture("openmeteo-gfs_seamless.json");
+const OM_JMA = fixture("openmeteo-jma_seamless.json");
+const OM_MULTI = fixture("openmeteo-multi.json");
+
+// ------------------------------------------
+// 気象庁パーサー（実フィクスチャ）
+// ------------------------------------------
+test("気象庁パーサー: 東京の今日・明日（天気/降水確率の日最大/気温）を取り出す", () => {
+  const parsed = parseJmaForecast(JMA_TOKYO, "東京");
+  assert.ok(parsed);
+  assert.equal(parsed.reportDatetime, "2026-12-07T11:00:00+09:00");
+  assert.deepEqual(parsed.dates, ["2026-12-07", "2026-12-08"]);
+  assert.deepEqual(parsed.days[0], {
+    weather: "くもり 時々 雨",
+    popMax: 60,
+    tMin: 14,
+    tMax: 14,
+  });
+  assert.deepEqual(parsed.days[1], {
+    weather: "くもり 明け方 まで 雨",
+    popMax: 80,
+    tMin: 11,
+    tMax: 20,
+  });
+});
+
+test("気象庁パーサー: 素のオブジェクト（配列でない形）も受ける", () => {
+  const bare = (JMA_TOKYO as unknown[])[0];
+  const parsed = parseJmaForecast(bare, "東京");
+  assert.ok(parsed);
+  assert.equal(parsed.days[0].weather, "くもり 時々 雨");
+});
+
+test("気象庁パーサー: 気温地点が無い都市では気温だけ null になる", () => {
+  const parsed = parseJmaForecast(JMA_TOKYO, "存在しない地点");
+  assert.ok(parsed);
+  assert.equal(parsed.days[0].weather, "くもり 時々 雨");
+  assert.equal(parsed.days[0].popMax, 60);
+  assert.equal(parsed.days[0].tMin, null);
+  assert.equal(parsed.days[0].tMax, null);
+});
+
+test("気象庁パーサー: 使えない入力は null", () => {
+  assert.equal(parseJmaForecast(null, "東京"), null);
+  assert.equal(parseJmaForecast({}, "東京"), null);
+  assert.equal(parseJmaForecast([], "東京"), null);
+  assert.equal(parseJmaForecast("x", "東京"), null);
+});
+
+// ------------------------------------------
+// Open-Meteo パーサー（実フィクスチャ）
+// ------------------------------------------
+test("Open-Meteo パーサー: ECMWF（単一モデル・接尾辞なしキー）", () => {
+  const parsed = parseModelResponse(OM_ECMWF, "ecmwf_ifs025");
+  assert.ok(parsed);
+  assert.deepEqual(parsed.dates, ["2026-12-07", "2026-12-08"]);
+  assert.deepEqual(parsed.days[0], { code: 61, tMin: 11.6, tMax: 13.7, popMax: 100 });
+  assert.deepEqual(parsed.days[1], { code: 53, tMin: 11.1, tMax: 20.9, popMax: 100 });
+});
+
+test("Open-Meteo パーサー: GFS（単一モデル）", () => {
+  const parsed = parseModelResponse(OM_GFS, "gfs_seamless");
+  assert.ok(parsed);
+  assert.deepEqual(parsed.days[0], { code: 80, tMin: 12.5, tMax: 13.9, popMax: 100 });
+  assert.deepEqual(parsed.days[1], { code: 82, tMin: 11.4, tMax: 19.5, popMax: 100 });
+});
+
+test("Open-Meteo パーサー: 気象庁モデルは降水確率が null のまま（他源で埋めない）", () => {
+  const parsed = parseModelResponse(OM_JMA, "jma_seamless");
+  assert.ok(parsed);
+  assert.deepEqual(parsed.days[0], { code: 61, tMin: 11.1, tMax: 12.0, popMax: null });
+  assert.deepEqual(parsed.days[1], { code: 63, tMin: 10.6, tMax: 20.2, popMax: null });
+});
+
+test("Open-Meteo パーサー: 多モデル応答（接尾辞付きキー）は単一モデル応答と一致する", () => {
+  for (const [model, single] of [
+    ["ecmwf_ifs025", OM_ECMWF],
+    ["gfs_seamless", OM_GFS],
+    ["jma_seamless", OM_JMA],
+  ] as const) {
+    const fromMulti = parseModelResponse(OM_MULTI, model);
+    const fromSingle = parseModelResponse(single, model);
+    assert.ok(fromMulti);
+    assert.ok(fromSingle);
+    assert.deepEqual(fromMulti.days, fromSingle.days);
+    assert.deepEqual(fromMulti.dates, fromSingle.dates);
+  }
+});
+
+test("Open-Meteo パーサー: 使えない入力は null", () => {
+  assert.equal(parseModelResponse(null, "gfs_seamless"), null);
+  assert.equal(parseModelResponse({}, "gfs_seamless"), null);
+  assert.equal(parseModelResponse({ daily: {} }, "gfs_seamless"), null);
+});
+
+test("モデル URL: 単一モデル・2日分・JST を指定する", () => {
+  const url = buildModelUrl(TOKYO, "ecmwf_ifs025");
+  assert.ok(url.includes("models=ecmwf_ifs025"));
+  assert.ok(url.includes("latitude=35.69"));
+  assert.ok(url.includes("longitude=139.69"));
+  assert.ok(url.includes("forecast_days=2"));
+  assert.ok(url.includes("timezone=Asia%2FTokyo"));
+});
+
+// ------------------------------------------
+// 地点表と検索
+// ------------------------------------------
+test("地点表: 47件で、札幌の官署は石狩 016000", () => {
+  assert.equal(FORECAST_CAPITALS.length, 47);
+  assert.equal(findCapital("札幌")?.office, "016000");
+  assert.equal(findCapital("東京")?.office, "130000");
+  assert.equal(findCapital("鹿児島")?.office, "460100");
+  assert.equal(findCapital("那覇")?.office, "471000");
+  assert.equal(findCapital("アトランティス"), null);
+});
+
+test("地点検索: 空入力は先頭25件、部分一致は都市名と地方名の両方に当たる", () => {
+  assert.equal(searchCapitals("").length, 25);
+  assert.deepEqual(
+    searchCapitals("京").map((c) => c.city),
+    ["東京", "京都"],
+  );
+  assert.deepEqual(
+    searchCapitals("札").map((c) => c.city),
+    ["札幌"],
+  );
+  assert.ok(searchCapitals("九州").every((c) => c.region === "九州"));
+});
+
+// ------------------------------------------
+// 取得サービス（フェイク fetch で境界を差し替える）
+// ------------------------------------------
+function routerFetch(fail: (url: string) => boolean = () => false): {
+  fetchFn: ForecastFetchFn;
+  calls: string[];
+} {
+  const calls: string[] = [];
+  const fetchFn: ForecastFetchFn = async (url) => {
+    calls.push(url);
+    if (fail(url)) throw new Error("boom");
+    if (url.includes("jma.go.jp")) return JMA_TOKYO;
+    if (url.includes("models=ecmwf_ifs025")) return OM_ECMWF;
+    if (url.includes("models=gfs_seamless")) return OM_GFS;
+    if (url.includes("models=jma_seamless")) return OM_JMA;
+    throw new Error(`unexpected url: ${url}`);
+  };
+  return { fetchFn, calls };
+}
+
+test("取得サービス: 全源が揃い、日付は気象庁を優先する", async () => {
+  const { fetchFn, calls } = routerFetch();
+  const svc = new ForecastService(fetchFn, { now: () => 1_000_000 });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(calls.length, 4);
+  assert.ok(fc.jma);
+  assert.ok(fc.models.ecmwf_ifs025);
+  assert.ok(fc.models.gfs_seamless);
+  assert.ok(fc.models.jma_seamless);
+  assert.deepEqual(fc.dates, ["2026-12-07", "2026-12-08"]);
+  assert.equal(fc.jmaReportDatetime, "2026-12-07T11:00:00+09:00");
+  assert.equal(fc.fetchedAt, 1_000_000);
+});
+
+test("取得サービス: TTL 内はキャッシュを返し、過ぎたら取り直す", async () => {
+  const { fetchFn, calls } = routerFetch();
+  let now = 1_000_000;
+  const svc = new ForecastService(fetchFn, { now: () => now, ttlMs: 60_000 });
+  await svc.getForecast(TOKYO);
+  await svc.getForecast(TOKYO);
+  assert.equal(calls.length, 4);
+  now += 60_001;
+  await svc.getForecast(TOKYO);
+  assert.equal(calls.length, 8);
+});
+
+test("取得サービス: 1源の失敗はその源だけ null になり、全体は失敗しない", async () => {
+  const { fetchFn } = routerFetch((url) => url.includes("models=gfs_seamless"));
+  const svc = new ForecastService(fetchFn, { now: () => 1_000_000 });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(fc.models.gfs_seamless, null);
+  assert.ok(fc.jma);
+  assert.ok(fc.models.ecmwf_ifs025);
+  assert.ok(fc.models.jma_seamless);
+});
+
+test("取得サービス: 全源失敗でも例外にならず全て null で返る", async () => {
+  const { fetchFn } = routerFetch(() => true);
+  const svc = new ForecastService(fetchFn, { now: () => 1_000_000 });
+  const fc = await svc.getForecast(TOKYO);
+  assert.equal(fc.jma, null);
+  assert.equal(fc.models.ecmwf_ifs025, null);
+  assert.equal(fc.models.gfs_seamless, null);
+  assert.equal(fc.models.jma_seamless, null);
+  assert.deepEqual(fc.dates, [null, null]);
+});
+
+// ------------------------------------------
+// Embed 構築
+// ------------------------------------------
+const FETCHED_AT = Date.UTC(2026, 11, 7, 4, 52, 0); // JST 2026/12/07 13:52
+
+function fixtureForecast(over: Partial<CapitalForecast> = {}): CapitalForecast {
+  const jma = parseJmaForecast(JMA_TOKYO, "東京");
+  assert.ok(jma);
+  return {
+    capital: TOKYO,
+    dates: [jma.dates[0], jma.dates[1]],
+    fetchedAt: FETCHED_AT,
+    jmaReportDatetime: jma.reportDatetime,
+    jma: jma.days,
+    models: {
+      ecmwf_ifs025: parseModelResponse(OM_ECMWF, "ecmwf_ifs025")?.days ?? null,
+      gfs_seamless: parseModelResponse(OM_GFS, "gfs_seamless")?.days ?? null,
+      jma_seamless: parseModelResponse(OM_JMA, "jma_seamless")?.days ?? null,
+    },
+    ...over,
+  };
+}
+
+test("Embed: 今日と明日に4源が並び、気象庁モデルは降水確率 ―", () => {
+  const json = buildForecastEmbed(fixtureForecast()).toJSON();
+  assert.equal(json.title, "天気予報くらべ（東京）");
+  assert.equal(json.fields?.length, 2);
+  assert.equal(json.fields?.[0].name, "今日 12/7（月）");
+  assert.equal(json.fields?.[1].name, "明日 12/8（火）");
+  assert.equal(
+    json.fields?.[0].value,
+    [
+      "気象庁（公式）: くもり 時々 雨 / 14°/14° / 降水確率 60%",
+      "ECMWF: 雨 / 12°/14° / 降水確率 100%",
+      "GFS: にわか雨 / 13°/14° / 降水確率 100%",
+      "気象庁モデル: 雨 / 11°/12° / 降水確率 ―",
+    ].join("\n"),
+  );
+  assert.equal(
+    json.fields?.[1].value,
+    [
+      "気象庁（公式）: くもり 明け方 まで 雨 / 11°/20° / 降水確率 80%",
+      "ECMWF: 霧雨 / 11°/21° / 降水確率 100%",
+      "GFS: 激しい雨 / 11°/20° / 降水確率 100%",
+      "気象庁モデル: 雨 / 11°/20° / 降水確率 ―",
+    ].join("\n"),
+  );
+  assert.ok(json.footer?.text.includes("出典: 気象庁（府県天気予報・12/07 11:00発表）"));
+  assert.ok(json.footer?.text.includes("Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）"));
+  assert.ok(json.footer?.text.includes("取得: 2026/12/07 13:52"));
+});
+
+test("Embed: 取得できなかった源は「取得できませんでした」と明示する", () => {
+  const fc = fixtureForecast({
+    models: {
+      ecmwf_ifs025: null,
+      gfs_seamless: parseModelResponse(OM_GFS, "gfs_seamless")?.days ?? null,
+      jma_seamless: null,
+    },
+  });
+  const json = buildForecastEmbed(fc).toJSON();
+  const lines = (json.fields?.[0].value ?? "").split("\n");
+  assert.equal(lines[1], "ECMWF: 取得できませんでした");
+  assert.equal(lines[3], "気象庁モデル: 取得できませんでした");
+  assert.ok(lines[0].startsWith("気象庁（公式）: くもり"));
+  assert.ok(lines[2].startsWith("GFS: にわか雨"));
+});
+
+test("Embed 部品: 気温と降水確率のラベル", () => {
+  assert.equal(tempRangeLabel(11.6, 13.7), "12°/14°");
+  assert.equal(tempRangeLabel(null, 20), "―/20°");
+  assert.equal(tempRangeLabel(null, null), "―");
+  assert.equal(popLabel(60), "降水確率 60%");
+  assert.equal(popLabel(null), "降水確率 ―");
+  assert.equal(dayFieldName(0, "2026-12-07"), "今日 12/7（月）");
+  assert.equal(dayFieldName(1, null), "明日");
+});
+
+// ------------------------------------------
+// コマンド定義とハンドラ
+// ------------------------------------------
+test("定義: /forecast は location（必須・オートコンプリート）を持ち、権限指定は無い", () => {
+  const json = commandDefinitions.map((c) => c.toJSON());
+  const cmd = json.find((c) => c.name === "forecast") as
+    | { default_member_permissions?: string; options?: { name: string; required?: boolean; autocomplete?: boolean }[] }
+    | undefined;
+  assert.ok(cmd);
+  assert.equal(cmd.default_member_permissions, undefined);
+  assert.equal(cmd.options?.length, 1);
+  assert.equal(cmd.options?.[0].name, "location");
+  assert.equal(cmd.options?.[0].required, true);
+  assert.equal(cmd.options?.[0].autocomplete, true);
+});
+
+test("定義: A.G.A.S のコマンドに /forecast は無い（日本語プロファイル専用）", () => {
+  const names = (buildCommandsJson() as { name: string }[]).map((c) => c.name);
+  assert.ok(!names.includes("forecast"));
+});
+
+test("オートコンプリート: 入力に合う県庁所在地を候補として返す", async () => {
+  let responded: { name: string; value: string }[] | null = null;
+  const interaction = {
+    commandName: "forecast",
+    options: { getFocused: () => "札" },
+    respond: async (choices: { name: string; value: string }[]) => {
+      responded = choices;
+    },
+  } as unknown as AutocompleteInteraction;
+  await handleAutocomplete(interaction);
+  assert.deepEqual(responded, [{ name: "札幌（北海道）", value: "札幌" }]);
+});
+
+interface ForecastReply {
+  content?: string;
+  ephemeral?: boolean;
+  embeds?: { toJSON: () => { title?: string } }[];
+}
+
+function fakeForecastInteraction(location: string): {
+  interaction: ChatInputCommandInteraction;
+  replies: ForecastReply[];
+  edits: ForecastReply[];
+} {
+  const replies: ForecastReply[] = [];
+  const edits: ForecastReply[] = [];
+  const interaction = {
+    commandName: "forecast",
+    channelId: "c1",
+    options: {
+      getString: (name: string) => (name === "location" ? location : null),
+    },
+    reply: async (payload: ForecastReply) => {
+      replies.push(payload);
+    },
+    deferReply: async () => {},
+    editReply: async (payload: ForecastReply | string) => {
+      edits.push(typeof payload === "string" ? { content: payload } : payload);
+    },
+  };
+  return { interaction: interaction as unknown as ChatInputCommandInteraction, replies, edits };
+}
+
+function forecastCtx(getForecast: CommandContext["getForecast"]): CommandContext {
+  return {
+    store: {} as CommandContext["store"],
+    a2s: {} as CommandContext["a2s"],
+    getMaster: () => ({ index: [] }) as unknown as ReturnType<CommandContext["getMaster"]>,
+    startedAt: Date.now(),
+    getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0 }),
+    sender: { send: async () => null } as unknown as CommandContext["sender"],
+    getForecast,
+  };
+}
+
+test("ハンドラ: /forecast は Embed を返し、取得は選んだ地点で呼ばれる", async () => {
+  const { interaction, edits } = fakeForecastInteraction("東京");
+  const seen: { capital: CapitalPoint | null } = { capital: null };
+  const ctx = forecastCtx(async (capital) => {
+    seen.capital = capital;
+    return fixtureForecast();
+  });
+  await handleInteraction(interaction, ctx);
+  assert.equal(seen.capital?.city, "東京");
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].embeds?.[0].toJSON().title, "天気予報くらべ（東京）");
+});
+
+test("ハンドラ: 一覧に無い地点は ephemeral で案内し、取得しない", async () => {
+  const { interaction, replies, edits } = fakeForecastInteraction("アトランティス");
+  let called = false;
+  const ctx = forecastCtx(async () => {
+    called = true;
+    return fixtureForecast();
+  });
+  await handleInteraction(interaction, ctx);
+  assert.equal(called, false);
+  assert.equal(edits.length, 0);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].ephemeral, true);
+  assert.ok(replies[0].content?.includes("県庁所在地の一覧にありません"));
+});
+
+test("ハンドラ: 全源が取れなければ Embed でなく失敗文を返す", async () => {
+  const { interaction, edits } = fakeForecastInteraction("東京");
+  const empty: CapitalForecast = {
+    capital: TOKYO,
+    dates: [null, null],
+    fetchedAt: FETCHED_AT,
+    jmaReportDatetime: null,
+    jma: null,
+    models: { ecmwf_ifs025: null, gfs_seamless: null, jma_seamless: null },
+  };
+  await handleInteraction(interaction, forecastCtx(async () => empty));
+  assert.equal(edits.length, 1);
+  assert.ok(edits[0].content?.includes("予報を取得できませんでした"));
+});

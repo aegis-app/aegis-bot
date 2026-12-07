@@ -6,6 +6,7 @@ import {
   EmbedBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  type AutocompleteInteraction,
   type ChatInputCommandInteraction,
   type SlashCommandSubcommandBuilder,
 } from "discord.js";
@@ -26,6 +27,14 @@ import { aggregateQuakes, scaleCountsLine } from "./stats.js";
 import { isoToJstLabel } from "./embeds/common.js";
 import type { ChannelSender, MapProvider, OutgoingAttachment } from "./notify.js";
 import { buildTestEmbed, sampleEvents } from "./samples.js";
+import {
+  findCapital,
+  getCapitalForecast,
+  searchCapitals,
+  type CapitalForecast,
+  type CapitalPoint,
+} from "./forecast.js";
+import { buildForecastEmbed } from "./embeds/forecast.js";
 
 // 📌 スラッシュコマンドの定義とハンドラ。
 // 購読の変更（subscribe / unsubscribe）はチャンネル管理権限を要求する。
@@ -45,6 +54,8 @@ export interface CommandContext {
   sender: ChannelSender;
   // 📍 地図生成（任意。実際のパイプラインを通すため）
   maps?: MapProvider;
+  // 天気予報くらべの取得（任意。既定は forecast.ts の共有サービス）
+  getForecast?: (capital: CapitalPoint) => Promise<CapitalForecast>;
   // 📝 ログ出力（任意）
   log?: (message: string) => void;
 }
@@ -168,6 +179,16 @@ export const commandDefinitions = [
     .setDescription("A.A.S との接続状態と、このチャンネルの購読状態を表示する"),
   new SlashCommandBuilder().setName("help").setDescription("A.E.G.I.S の使い方を表示する"),
   new SlashCommandBuilder().setName("quake").setDescription("最新の地震情報を表示する"),
+  new SlashCommandBuilder()
+    .setName("forecast")
+    .setDescription("天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する")
+    .addStringOption((o) =>
+      o
+        .setName("location")
+        .setDescription("地点（県庁所在地）")
+        .setRequired(true)
+        .setAutocomplete(true),
+    ),
   new SlashCommandBuilder()
     .setName("monitor")
     .setDescription("A.A.S の稼働状態（バージョン・取り込み経路・保持件数）と Bot の状態を表示する"),
@@ -351,6 +372,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/unsubscribe` — このチャンネルの通知を止める（要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/status` — A.A.S との接続状態と購読状態を表示する",
         "`/quake` — 最新の地震情報を表示する",
+        "`/forecast` — 天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する（地点は県庁所在地から選択）",
         "`/monitor` — A.A.S の稼働状態と Bot の状態を表示する",
         "`/stats` — 保持期間内の地震の集計を表示する",
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
@@ -382,6 +404,53 @@ async function handleQuake(
   }
 }
 
+// 天気予報くらべ。気象庁（公式）と数値予報モデル3つを今日・明日で
+// 並べる。データは A.A.S を経由せず Bot が直接引く（forecast.ts）。
+// 日本国内の予報のため日本語プロファイル専用で、A.G.A.S には
+// 追加しない（道路規制情報と同じ製品差）
+async function handleForecast(
+  interaction: ChatInputCommandInteraction,
+  ctx: CommandContext,
+): Promise<void> {
+  const name = interaction.options.getString("location", true);
+  const capital = findCapital(name);
+  if (!capital) {
+    await interaction.reply({
+      content: `地点「${name}」は県庁所在地の一覧にありません。入力候補から選んでください。`,
+      ephemeral: true,
+    });
+    return;
+  }
+  await interaction.deferReply();
+  const getForecast = ctx.getForecast ?? getCapitalForecast;
+  const fc = await getForecast(capital);
+  const anySource = fc.jma !== null || Object.values(fc.models).some((m) => m !== null);
+  if (!anySource) {
+    await interaction.editReply("予報を取得できませんでした。時間をおいて再試行してください。");
+    return;
+  }
+  await interaction.editReply({ embeds: [buildForecastEmbed(fc)] });
+}
+
+// /forecast の地点オートコンプリート。県庁所在地47件から、入力を
+// 都市名か地方名に含むものを最大25件返す
+export async function handleForecastAutocomplete(
+  interaction: AutocompleteInteraction,
+): Promise<void> {
+  const focused = interaction.options.getFocused();
+  const choices = searchCapitals(focused).map((c) => ({
+    name: `${c.city}（${c.region}）`,
+    value: c.city,
+  }));
+  await interaction.respond(choices);
+}
+
+// オートコンプリートの振り分け（対象は /forecast のみ）
+export async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+  if (interaction.commandName === "forecast") {
+    return handleForecastAutocomplete(interaction);
+  }
+}
 // 🕐 稼働時間の表示（"2日 3時間" / "3時間 12分" / "12分"）
 export function uptimeLabel(startedAt: number, now: number): string {
   const totalMin = Math.max(0, Math.floor((now - startedAt) / 60000));
@@ -572,6 +641,8 @@ export async function handleInteraction(
       return handleHelp(interaction);
     case "quake":
       return handleQuake(interaction, ctx);
+    case "forecast":
+      return handleForecast(interaction, ctx);
     case "monitor":
       return handleMonitor(interaction, ctx);
     case "stats":
