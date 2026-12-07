@@ -66,6 +66,15 @@ function dayFieldValue(fc: CapitalForecast, index: 0 | 1): string {
   return lines.join("\n");
 }
 
+// 出典と取得時刻の表記（Embed のフッターと表画像のクレジット帯で
+// 同じ文面を使うための共通部品）
+export function forecastFooterText(fc: CapitalForecast): string {
+  const reportLabel = fc.jmaReportDatetime
+    ? `・${isoToJstLabel(fc.jmaReportDatetime).slice(5)}発表`
+    : "";
+  return `出典: 気象庁（府県天気予報${reportLabel}）/ Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）｜取得: ${isoToJstLabel(new Date(fc.fetchedAt).toISOString())}`;
+}
+
 // 比較予報の Embed を組み立てる。少なくとも1源が取れていること
 // は呼び出し側（コマンドハンドラ）が確認する
 export function buildForecastEmbed(fc: CapitalForecast): EmbedBuilder {
@@ -77,11 +86,6 @@ export function buildForecastEmbed(fc: CapitalForecast): EmbedBuilder {
       { name: dayFieldName(0, fc.dates[0]), value: dayFieldValue(fc, 0) },
       { name: dayFieldName(1, fc.dates[1]), value: dayFieldValue(fc, 1) },
     );
-  const reportLabel = fc.jmaReportDatetime
-    ? `・${isoToJstLabel(fc.jmaReportDatetime).slice(5)}発表`
-    : "";
-  embed.setFooter({
-    text: `出典: 気象庁（府県天気予報${reportLabel}）/ Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）｜取得: ${isoToJstLabel(new Date(fc.fetchedAt).toISOString())}`,
-  });
+  embed.setFooter({ text: forecastFooterText(fc) });
   return embed;
 }
