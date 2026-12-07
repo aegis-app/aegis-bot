@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import type { AutocompleteInteraction, ChatInputCommandInteraction } from "discord.js";
 import {
   ForecastService,
@@ -36,6 +37,12 @@ import {
   handleInteraction,
   type CommandContext,
 } from "../src/commands.js";
+import {
+  FORECAST_TABLE_FILENAME,
+  FORECAST_TABLE_W,
+  buildForecastTablePng,
+  forecastTableLayout,
+} from "../src/maps/forecast-table.js";
 import { buildCommandsJson } from "../src/global/commands.js";
 
 const FIXTURE_DIR = join(
@@ -364,7 +371,8 @@ test("オートコンプリート: 入力に合う県庁所在地を候補とし
 interface ForecastReply {
   content?: string;
   ephemeral?: boolean;
-  embeds?: { toJSON: () => { title?: string } }[];
+  embeds?: { toJSON: () => { title?: string; image?: { url?: string } } }[];
+  files?: { name?: string; attachment?: unknown }[];
 }
 
 function fakeForecastInteraction(location: string): {
@@ -444,4 +452,122 @@ test("ハンドラ: 全源が取れなければ Embed でなく失敗文を返�
   await handleInteraction(interaction, forecastCtx(async () => empty));
   assert.equal(edits.length, 1);
   assert.ok(edits[0].content?.includes("予報を取得できませんでした"));
+});
+
+// ------------------------------------------
+// 表画像（レイアウトと PNG）
+// ------------------------------------------
+function layoutCtx() {
+  return createCanvas(FORECAST_TABLE_W, 8).getContext("2d");
+}
+
+test("表画像レイアウト: 4源×2日のセル文字列が Embed と一致する", () => {
+  const layout = forecastTableLayout(layoutCtx(), fixtureForecast());
+  assert.equal(layout.width, 1280);
+  assert.equal(layout.title, "天気予報くらべ（東京）");
+  assert.deepEqual(layout.headerLabels, ["情報源", "今日 12/7（月）", "明日 12/8（火）"]);
+  assert.deepEqual(
+    layout.rows.map((r) => r.label),
+    ["気象庁（公式）", "ECMWF", "GFS", "気象庁モデル"],
+  );
+  const cells = layout.rows.map((r) =>
+    r.cells.map((c) => ({ weather: c.weatherLines, stats: c.stats, failed: c.failed })),
+  );
+  assert.deepEqual(cells, [
+    [
+      { weather: ["くもり 時々 雨"], stats: "14°/14° / 降水確率 60%", failed: false },
+      { weather: ["くもり 明け方 まで 雨"], stats: "11°/20° / 降水確率 80%", failed: false },
+    ],
+    [
+      { weather: ["雨"], stats: "12°/14° / 降水確率 100%", failed: false },
+      { weather: ["霧雨"], stats: "11°/21° / 降水確率 100%", failed: false },
+    ],
+    [
+      { weather: ["にわか雨"], stats: "13°/14° / 降水確率 100%", failed: false },
+      { weather: ["激しい雨"], stats: "11°/20° / 降水確率 100%", failed: false },
+    ],
+    [
+      { weather: ["雨"], stats: "11°/12° / 降水確率 ―", failed: false },
+      { weather: ["雨"], stats: "11°/20° / 降水確率 ―", failed: false },
+    ],
+  ]);
+  // 行は見出しの下から重ならずに積まれ、全体の高さに収まる
+  assert.equal(layout.rows[0].y, layout.headerY + layout.headerH);
+  for (let i = 1; i < layout.rows.length; i++) {
+    assert.equal(layout.rows[i].y, layout.rows[i - 1].y + layout.rows[i - 1].h);
+  }
+  const last = layout.rows[layout.rows.length - 1];
+  assert.ok(last.y + last.h < layout.height);
+  assert.ok(layout.footer.includes("出典: 気象庁（府県天気予報・12/07 11:00発表）"));
+  assert.ok(layout.footer.includes("Open-Meteo（ECMWF IFS・GFS・気象庁 MSM/GSM）"));
+  assert.ok(layout.footer.includes("取得: 2026/12/07 13:52"));
+});
+
+test("表画像レイアウト: 取得できなかった源の行は「取得できませんでした」になる", () => {
+  const fc = fixtureForecast({
+    models: {
+      ecmwf_ifs025: parseModelResponse(OM_ECMWF, "ecmwf_ifs025")?.days ?? null,
+      gfs_seamless: null,
+      jma_seamless: parseModelResponse(OM_JMA, "jma_seamless")?.days ?? null,
+    },
+  });
+  const layout = forecastTableLayout(layoutCtx(), fc);
+  const gfs = layout.rows[2];
+  assert.equal(gfs.label, "GFS");
+  for (const cell of gfs.cells) {
+    assert.equal(cell.failed, true);
+    assert.deepEqual(cell.weatherLines, ["取得できませんでした"]);
+    assert.equal(cell.stats, null);
+  }
+  assert.equal(layout.rows[0].cells[0].failed, false);
+});
+
+test("表画像 PNG: 署名と寸法がレイアウトと一致し、中身のあるバッファになる", () => {
+  const fc = fixtureForecast();
+  const layout = forecastTableLayout(layoutCtx(), fc);
+  const png = buildForecastTablePng(fc);
+  assert.ok(png.length > 10_000);
+  assert.equal(png[0], 0x89);
+  assert.equal(png.toString("ascii", 1, 4), "PNG");
+  assert.equal(png.readUInt32BE(16), layout.width);
+  assert.equal(png.readUInt32BE(20), layout.height);
+  assert.equal(layout.width, 1280);
+  assert.equal(layout.height, 530);
+});
+
+// ------------------------------------------
+// ハンドラと表画像の接続（添付とフェイルソフト）
+// ------------------------------------------
+test("ハンドラ: /forecast は表画像を添付し、Embed がそれを参照する", async () => {
+  const { interaction, edits } = fakeForecastInteraction("東京");
+  await handleInteraction(interaction, forecastCtx(async () => fixtureForecast()));
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].files?.length, 1);
+  assert.equal(edits[0].files?.[0].name, FORECAST_TABLE_FILENAME);
+  const data = edits[0].files?.[0].attachment as Buffer;
+  assert.ok(Buffer.isBuffer(data));
+  assert.equal(data[0], 0x89);
+  assert.equal(
+    edits[0].embeds?.[0].toJSON().image?.url,
+    `attachment://${FORECAST_TABLE_FILENAME}`,
+  );
+});
+
+test("ハンドラ: 表画像の生成が失敗しても Embed のみで応答する（フェイルソフト）", async () => {
+  const { interaction, edits } = fakeForecastInteraction("東京");
+  const logs: string[] = [];
+  const ctx: CommandContext = {
+    ...forecastCtx(async () => fixtureForecast()),
+    buildForecastImage: () => {
+      throw new Error("canvas boom");
+    },
+    log: (m) => logs.push(m),
+  };
+  await handleInteraction(interaction, ctx);
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].embeds?.[0].toJSON().title, "天気予報くらべ（東京）");
+  assert.equal(edits[0].embeds?.[0].toJSON().image?.url, undefined);
+  assert.deepEqual(edits[0].files, []);
+  assert.equal(logs.length, 1);
+  assert.ok(logs[0].includes("表画像の生成に失敗しました"));
 });

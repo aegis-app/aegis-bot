@@ -2,6 +2,7 @@
 // 📌 スラッシュコマンドの定義とハンドラ
 // ==========================================
 import {
+  AttachmentBuilder,
   ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
@@ -35,6 +36,7 @@ import {
   type CapitalPoint,
 } from "./forecast.js";
 import { buildForecastEmbed } from "./embeds/forecast.js";
+import { FORECAST_TABLE_FILENAME, buildForecastTablePng } from "./maps/forecast-table.js";
 
 // 📌 スラッシュコマンドの定義とハンドラ。
 // 購読の変更（subscribe / unsubscribe）はチャンネル管理権限を要求する。
@@ -56,6 +58,9 @@ export interface CommandContext {
   maps?: MapProvider;
   // 天気予報くらべの取得（任意。既定は forecast.ts の共有サービス）
   getForecast?: (capital: CapitalPoint) => Promise<CapitalForecast>;
+  // 天気予報くらべの表画像の生成（任意。既定は forecast-table の
+  // 生成。失敗しても応答は Embed のみで継続する）
+  buildForecastImage?: (fc: CapitalForecast) => Buffer | Promise<Buffer>;
   // 📝 ログ出力（任意）
   log?: (message: string) => void;
 }
@@ -429,7 +434,21 @@ async function handleForecast(
     await interaction.editReply("予報を取得できませんでした。時間をおいて再試行してください。");
     return;
   }
-  await interaction.editReply({ embeds: [buildForecastEmbed(fc)] });
+  const embed = buildForecastEmbed(fc);
+  // 表画像は Embed と同じデータから添付する。生成に失敗しても
+  // 応答自体は止めず、Embed のみで返す（地図の作法と同じ）
+  let files: AttachmentBuilder[] = [];
+  try {
+    const buildImage = ctx.buildForecastImage ?? buildForecastTablePng;
+    const png = await buildImage(fc);
+    embed.setImage(`attachment://${FORECAST_TABLE_FILENAME}`);
+    files = [new AttachmentBuilder(png, { name: FORECAST_TABLE_FILENAME })];
+  } catch (err) {
+    ctx.log?.(
+      `天気予報くらべの表画像の生成に失敗しました（Embed のみで返します）: ${describeError(err)}`,
+    );
+  }
+  await interaction.editReply({ embeds: [embed], files });
 }
 
 // /forecast の地点オートコンプリート。県庁所在地47件から、入力を
