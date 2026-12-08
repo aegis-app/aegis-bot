@@ -3,7 +3,7 @@
 // ==========================================
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { EVENT_KINDS, type A2sEventBase, type EventKind, type QuakeEvent } from "./types.js";
+import { EVENT_KINDS, type A2sEventBase, type EventKind, type QuakeEvent, type TsunamiEvent } from "./types.js";
 import { classifyRegion, REGION_IDS } from "./regions.js";
 import { FORECAST_CAPITALS } from "./forecast.js";
 import { createLogger, type LogFn } from "./log.js";
@@ -94,6 +94,19 @@ export function matchesForeignSubscription(sub: Subscription, event: QuakeEvent)
   const region = sub.region ?? DEFAULT_REGION;
   if (region === "all") return true;
   return classifyRegion(event.lat, event.lon) === region;
+}
+
+// PTWC 津波速報の配信判定（英語プロファイル専用）。購読の意味は
+// 国外地震と同じ（マグニチュード下限と地域）で、判定材料は CAP の
+// 震源パラメータ（cap.quake）から取る。規模が読めない速報は
+// 国外地震と同じく通知しない
+export function matchesPtwcTsunamiSubscription(sub: Subscription, event: TsunamiEvent): boolean {
+  const q = event.cap?.quake;
+  if (!q || q.magnitude === null) return false;
+  if (q.magnitude < (sub.minMagnitude ?? DEFAULT_MIN_MAGNITUDE)) return false;
+  const region = sub.region ?? DEFAULT_REGION;
+  if (region === "all") return true;
+  return classifyRegion(q.lat, q.lon) === region;
 }
 
 // 🌍 地域フィルタ値の検証。"all" または既知の RegionId だけを
@@ -269,6 +282,11 @@ export class SubscriptionStore {
   // 日本語側フィルタは適用しない）
   targetsForForeignQuake(event: QuakeEvent): Subscription[] {
     return this.list().filter((sub) => matchesForeignSubscription(sub, event));
+  }
+
+  // PTWC 津波速報の通知先（英語プロファイルの津波配信が使う）
+  targetsForPtwcTsunami(event: TsunamiEvent): Subscription[] {
+    return this.list().filter((sub) => matchesPtwcTsunamiSubscription(sub, event));
   }
 
   // 📌 種別だけで通知先を返す（全解除のまとめ通知など、単一イベントに

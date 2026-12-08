@@ -213,6 +213,84 @@ export interface TsunamiObservation {
   offshore: boolean;
 }
 
+// ------------------------------------------
+// PTWC CAP 文書の保持形（ハブの判断記録 65 と同形）
+// ------------------------------------------
+// CAP <area> の保持形
+export interface PtwcCapArea {
+  // 区域の説明文（原文）
+  desc: string;
+  // geocode の組（UGC 等。無ければ空）
+  geocodes: { name: string; value: string }[];
+  // polygon 要素の原文（無ければ null）
+  polygon: string | null;
+  // circle 要素の原文（無ければ null）
+  circle: string | null;
+}
+
+// CAP <info> の保持形（1速報に通常1件）
+export interface PtwcCapInfo {
+  // 製品種別の原文（例 "Tsunami Warning"）
+  eventType: string;
+  // eventType を閉じた grade 語彙へ対応づけた値
+  grade: string;
+  responseType: string | null;
+  urgency: string | null;
+  severity: string | null;
+  certainty: string | null;
+  // 見出し（無ければ null）
+  headline: string | null;
+  // 本文（無ければ null）
+  description: string | null;
+  // 指示文（原文のまま。"N/A" のような定型文もそのまま持つ）
+  instruction: string | null;
+  // 発効・発現・失効（CAP 原表記の ISO 8601。無ければ null）
+  effective: string | null;
+  onset: string | null;
+  expires: string | null;
+  // 発表センター名（原文）
+  senderName: string | null;
+  // 速報文への URL（無ければ null）
+  web: string | null;
+  // 区域（原文の並び）
+  areas: PtwcCapArea[];
+  // parameter の全組（震源パラメータ・VTEC 等）
+  parameters: { name: string; value: string }[];
+}
+
+// CAP 文書全体の保持形。PTWC 経路の津波イベントだけが持つ
+export interface PtwcCapMessage {
+  // CAP <identifier>（例 "PHEB-1-25210002"）
+  identifier: string;
+  // 速報番号（読めなければ null）
+  bulletinNr: number | null;
+  // 発表センターの識別（例 "PTWC"）
+  center: string;
+  // 製品 WMO ID（例 "WEHW40"）
+  product: string;
+  // CAP <msgType>（Alert / Update / Cancel 等の原文）
+  msgType: string;
+  // CAP <sent>（ISO 8601 原表記）
+  sent: string;
+  // CAP <references>（続報のみ。無ければ null）
+  references: string | null;
+  // CAP <incidents>（地震ごとの ID）
+  incident: string;
+  // 震源パラメータ（数値化できない項目は null）
+  quake: {
+    locationName: string | null;
+    magnitude: number | null;
+    magnitudeType: string | null;
+    // 発生時刻（ISO 8601 原表記）
+    originTime: string | null;
+    depthKm: number | null;
+    lat: number | null;
+    lon: number | null;
+  } | null;
+  // <info> の全件（原文の並び）
+  infos: PtwcCapInfo[];
+}
+
 export interface TsunamiEvent extends A2sEventBase {
   // 📌 イベント種別（A2S の kind）
   kind: "tsunami";
@@ -224,6 +302,9 @@ export interface TsunamiEvent extends A2sEventBase {
   grade: string;
   // 🌊 津波の観測値（観測情報由来）。予報だけのイベントでは欠落または空配列
   observations?: TsunamiObservation[];
+  // PTWC 経路のみが持つ CAP 文書の原文保持（ハブの判断記録 65）。
+  // 他経路では欠落（undefined）する
+  cap?: PtwcCapMessage;
   // 📍 対象地域
   areas: {
     // 📌 名称

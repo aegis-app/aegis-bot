@@ -26,7 +26,7 @@ import {
   SubscriptionStore,
   type Subscription,
 } from "../store.js";
-import type { A2sEventBase, QuakeEvent } from "../types.js";
+import type { A2sEventBase, QuakeEvent, TsunamiEvent } from "../types.js";
 import { canManageChannels } from "./commands.js";
 import { registerGlobalCommands } from "./deploy.js";
 import {
@@ -35,10 +35,11 @@ import {
   buildLatestEmbed,
   buildStatusEmbed,
   buildTestEvent,
+  buildTsunamiAlertEmbed,
 } from "./embeds.js";
 import { QuakeGuard, QuakeJournal } from "./guard.js";
 import { startPresence } from "./presence.js";
-import { asForeignQuake } from "./types.js";
+import { asForeignQuake, asPtwcTsunami } from "./types.js";
 
 // 📬 送信境界（テストではフェイクに差し替える）
 export type GlobalSendFn = (channelId: string, embed: EmbedBuilder) => Promise<void>;
@@ -51,6 +52,7 @@ export class GlobalNotifier {
   readonly guard = new QuakeGuard();
   readonly journal = new QuakeJournal();
   private foreignSeen = 0;
+  private ptwcSeen = 0;
   private readonly errorLog: LogFn;
   private readonly postLog: LogFn;
 
@@ -67,15 +69,23 @@ export class GlobalNotifier {
     this.postLog = postLog ?? createLogger("notify");
   }
 
-  // 📊 これまでに見た国外地震の件数（/status 用）
+  // これまでに見た国外地震の件数（/status 用）
   get foreignEventsSeen(): number {
     return this.foreignSeen;
   }
 
-  // 🌊 生の A.A.S ペイロード1件の処理（実イベント用）
+  // これまでに見た PTWC 津波速報の件数
+  get ptwcTsunamiSeen(): number {
+    return this.ptwcSeen;
+  }
+
+  // 生の A.A.S ペイロード1件の処理（実イベント用）
   handleEvent(raw: A2sEventBase): void {
     const quake = asForeignQuake(raw);
-    if (!quake) return;
+    if (!quake) {
+      this.handlePtwcTsunami(raw);
+      return;
+    }
     if (!this.dedupe.shouldNotify(quake)) return;
     this.dedupe.mark(quake);
     this.foreignSeen++;
@@ -93,19 +103,54 @@ export class GlobalNotifier {
     });
   }
 
-  // 🌱 起動時シード用の土台記録（通知はしない）
+  // PTWC 津波速報1件の処理。重複排除は地震と同じトラッカーを
+  // 共有し、宛先は CAP の震源パラメータで国外地震と同じ購読判定
+  // （規模下限・地域）を通す。地図は付けない（区域が予報区
+  // マスターに解決できないため）
+  private handlePtwcTsunami(raw: A2sEventBase): void {
+    const tsunami = asPtwcTsunami(raw);
+    if (!tsunami) return;
+    if (!this.dedupe.shouldNotify(tsunami)) return;
+    this.dedupe.mark(tsunami);
+    this.ptwcSeen++;
+    const targets = this.store.targetsForPtwcTsunami(tsunami);
+    if (targets.length === 0) return;
+    void Promise.all(targets.map((sub) => this.deliverTsunami(sub, tsunami))).then((results) => {
+      const channels = results.filter(Boolean).length;
+      if (channels > 0) {
+        this.postLog(formatPostLog(tsunami, channels, this.now()));
+      }
+    });
+  }
+
+  // 起動時シード用の土台記録（通知はしない）
   recordBaseline(raw: A2sEventBase): void {
     const quake = asForeignQuake(raw);
-    if (!quake) return;
+    if (!quake) {
+      const tsunami = asPtwcTsunami(raw);
+      if (tsunami) this.dedupe.mark(tsunami);
+      return;
+    }
     this.dedupe.mark(quake);
     this.guard.recordBaseline(quake);
     this.journal.record(quake);
   }
 
-  // 📣 購読チャンネル1件へ警報 Embed を届ける。戻り値は投稿の成否
+  // 購読チャンネル1件へ警報 Embed を届ける。戻り値は投稿の成否
   private async deliver(sub: Subscription, event: QuakeEvent): Promise<boolean> {
     try {
       await this.send(sub.channelId, buildAlertEmbed(event));
+      return true;
+    } catch (err) {
+      this.errorLog(`failed to post to channel ${sub.channelId}: ${describeError(err)}`);
+      return false;
+    }
+  }
+
+  // 購読チャンネル1件へ PTWC 津波速報 Embed を届ける
+  private async deliverTsunami(sub: Subscription, event: TsunamiEvent): Promise<boolean> {
+    try {
+      await this.send(sub.channelId, buildTsunamiAlertEmbed(event));
       return true;
     } catch (err) {
       this.errorLog(`failed to post to channel ${sub.channelId}: ${describeError(err)}`);
