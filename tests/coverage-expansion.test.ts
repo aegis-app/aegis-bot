@@ -43,10 +43,10 @@ const BASE = {
   updatedAt: "2026-11-28T00:00:00.000Z",
 };
 
-test("種別列挙: 26種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
-  assert.equal(EVENT_KINDS.length, 26);
-  assert.equal(NOTIFIABLE_KINDS.length, 26);
-  assert.equal(subscribableKinds().length, 26);
+test("種別列挙: 27種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
+  assert.equal(EVENT_KINDS.length, 27);
+  assert.equal(NOTIFIABLE_KINDS.length, 27);
+  assert.equal(subscribableKinds().length, 27);
   for (const kind of ["quake-advisory", "weather-info", "power-outage", "telecom-outage", "road-closure"] as const) {
     assert.ok(EVENT_KINDS.includes(kind), kind);
     assert.ok(subscribableKinds().includes(kind), kind);

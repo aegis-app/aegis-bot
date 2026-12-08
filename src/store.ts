@@ -98,6 +98,7 @@ export const KIND_DEFAULTS: Record<NotifyKind, boolean> = {
   "marine-warning": false,
   "marine-forecast": false,
   outlook: false,
+  tide: false,
 };
 
 // 📌 種別の購読既定値（未設定時の解決値）を返す

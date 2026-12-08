@@ -25,6 +25,7 @@ RiverEvent,
 RoadClosureEvent,
 SedimentEvent,
 TelecomOutageEvent,
+TideEvent,
 TornadoEvent,
 TsunamiEvent,
 TyphoonEvent,
@@ -55,7 +56,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全26種別）
+// 📌 /test で選べる種別（A2S の全27種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -500,6 +501,38 @@ text: "平均気温は、北日本で平年並または高い確率ともに40�
 };
 }
 
+// 🌊 潮位観測情報のサンプル（函館。観測点・基準潮位・座標は
+// ハブの実フィクスチャ（2026-12-02 の函館の観測値）と同値で、
+// 潮位と日時は架空にする。警報級の基準（130cm）を超過した形）
+export function sampleTideEvent(): TideEvent {
+return {
+...base,
+kind: "tide",
+key: "sample:tide:102331",
+stationCode: "102331",
+stationName: "函館",
+operatorType: "jma",
+operatorName: "気象庁",
+address: "北海道 函館市 海岸町",
+lat: 41.78167,
+lon: 140.72472,
+cityCode: "0120200",
+cityName: "函館市",
+warningAreaCode: "01701200",
+standardLevel4Cm: 130,
+standardLevel5Cm: 180,
+standardState: "above-level4",
+observedAt: "2099-01-01T07:00:00+09:00",
+levelCm: 145,
+astroCm: 83,
+departureCm: 62,
+maxLevelCm: 145,
+maxDepartureCm: 62,
+time: "2099-01-01T07:00:00+09:00",
+sourceUrl: "https://www.jma.go.jp/bosai/tidelevel/data/tide/tide_obs_20990101_102331.json",
+};
+}
+
 export function sampleTornadoEvent(): TornadoEvent {
 return {
 ...base,
@@ -845,6 +878,8 @@ case "marine-forecast":
 return sampleMarineForecastEvent();
 case "outlook":
 return sampleOutlookEvent();
+case "tide":
+return sampleTideEvent();
 }
 }
 
@@ -860,10 +895,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全26種別のいずれか / all）から投稿する
+// 📌 kind オプション（全27種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は28件）
+// 情報は解除側を加えた2件になるため、合計は29件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);
