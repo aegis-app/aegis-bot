@@ -52,7 +52,7 @@ export interface CommandContext {
   // 🕐 Bot の起動時刻（/monitor の稼働時間表示用）
   startedAt: number;
   // 🔢 有効集合型の現在件数（/monitor 用）
-  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number };
+  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number };
   // 📡 /test 用の送信境界と地図生成（実際のパイプラインを通すため）
   sender: ChannelSender;
   // 📍 地図生成（任意。実際のパイプラインを通すため）
@@ -106,10 +106,11 @@ export const KIND_LABELS: Record<string, string> = {
   "fdma-report": "災害被害報",
   "marine-warning": "海上警報",
   "marine-forecast": "海上予報",
+  outlook: "見通し情報",
   "forecast-daily": "天気日報",
 };
 
-// 📌 /subscribe から切り替えられる種別（Bot が通知する全25種別）
+// 📌 /subscribe から切り替えられる種別（Bot が通知する全26種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 
 // 📌 /subscribe のサブコマンドが扱う対象。イベント種別
@@ -138,7 +139,7 @@ export const SUBSCRIBE_GROUPS: {
   {
     name: "weather",
     label: "気象",
-    kinds: ["warning", "weather-info", "typhoon", "heat", "tornado", "linear-rain", "record-rain", "lightning", FORECAST_DAILY_KIND],
+    kinds: ["warning", "weather-info", "typhoon", "heat", "tornado", "linear-rain", "record-rain", "lightning", "outlook", FORECAST_DAILY_KIND],
   },
   { name: "water", label: "水害・河川", kinds: ["flood", "sediment", "river", "dam", "hazard-risk"] },
   { name: "infrastructure", label: "生活", kinds: ["power-outage", "telecom-outage", "evacuation", "road-closure", "fdma-report"] },
@@ -669,7 +670,7 @@ async function handleMonitor(
     { name: "購読チャンネル", value: `${ctx.store.size} 件`, inline: true },
     {
       name: "現在有効な警報等（Bot 把握分）",
-      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害 / 海上警報 ${active.marineWarning} 系列`,
+      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害 / 海上警報 ${active.marineWarning} 系列 / 見通し ${active.outlook} 系列`,
     },
   );
   try {

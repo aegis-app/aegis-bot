@@ -49,6 +49,7 @@ import { buildHazardRiskEmbed, buildHazardRiskAllReleasedEmbed } from "./embeds/
 import { buildFdmaReportEmbed } from "./embeds/fdma-report.js";
 import { buildMarineWarningEmbed } from "./embeds/marine-warning.js";
 import { buildMarineForecastEmbed } from "./embeds/marine-forecast.js";
+import { buildOutlookEmbed } from "./embeds/outlook.js";
 import type { PowerOutageEvent } from "./types.js";
 
 // 🔄 イベントを Embed に変換する（全25種別）。
@@ -108,6 +109,8 @@ export function buildNotificationEmbed(
       return buildMarineWarningEmbed(event);
     case "marine-forecast":
       return buildMarineForecastEmbed(event);
+    case "outlook":
+      return buildOutlookEmbed(event);
   }
 }
 
@@ -320,6 +323,11 @@ export class Notifier {
         // をトラッカーで通す。海上予報は定時の発表ごとに通知
         // するためトラッカーを通さない（既定の通知判定）
         return this.state.applyMarineWarning(event, replay);
+      case "outlook":
+        // 🔭 長期見通しは系列（系統＋官署＋標題＋対象周期）の
+        // 初回だけをトラッカーで通す。早期注意情報は定時電文の
+        // 常設型のためトラッカーで常に抑える
+        return this.state.applyOutlook(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":

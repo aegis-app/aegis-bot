@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う25種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う26種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -35,7 +35,8 @@ export type EventKind =
   | "hazard-risk"
   | "fdma-report"
   | "marine-warning"
-  | "marine-forecast";
+  | "marine-forecast"
+  | "outlook";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -63,6 +64,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "fdma-report",
   "marine-warning",
   "marine-forecast",
+  "outlook",
 ];
 
 // ------------------------------------------
@@ -1157,7 +1159,45 @@ export interface MarineForecastEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全25種別）
+// 🔭 長期見通し
+// ------------------------------------------
+// 📌 気象庁防災情報 XML の長期見通し系電文（定時フィード）を
+// ハブが発表単位で変換したもの。系統は4つ: 早期注意情報
+// （VPFD60・VPFD61・VPFW60）/ 早期天候情報（VPAW51）/
+// 季節予報（VPZK50・VPCK50）/ 2週間気温予報（VPZK70・
+// VPCK70）。確率値の全表はハブが展開しないため、イベントは
+// 対象区域と本文だけを運ぶ（判断記録は DESIGN.md）
+
+// 📌 電文の系統
+export type OutlookCategory = "possibility" | "early-weather" | "seasonal" | "two-week";
+
+export interface OutlookEvent extends A2sEventBase {
+  kind: "outlook";
+  // 📌 電文の系統
+  category: OutlookCategory;
+  // 🏢 編集官署
+  office: string;
+  // 📢 標題（早期注意情報では対象期間（明日まで等）を含む原文）
+  title: string;
+  // 📍 対象区域名（文書順の和集合）
+  areas: string[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（= reportDatetime）
+  time: string;
+  // 🕐 予報の対象時刻。無ければ null
+  targetDateTime: string | null;
+  // 🕐 有効期限（早期天候情報が持つ）。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文（季節予報は原文を持ち、それ以外は標題へ
+  // フォールバックする）
+  headline: string;
+  // 📝 本文（確率表のみの電文では ""）
+  text: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全26種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -1184,7 +1224,8 @@ export type NotifiableEvent =
   | HazardRiskEvent
   | FdmaReportEvent
   | MarineWarningEvent
-  | MarineForecastEvent;
+  | MarineForecastEvent
+  | OutlookEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
