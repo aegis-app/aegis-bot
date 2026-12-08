@@ -60,16 +60,16 @@ function lightning(over: Partial<LightningEvent> = {}): LightningEvent {
 // ------------------------------------------
 // 🧩 基盤: 種別ごとの既定
 // ------------------------------------------
-test("基盤: KIND_DEFAULTS は全種別に宣言があり、既存20種別は全て既定 ON・雷活動度と危険度分布は既定 OFF", () => {
+test("基盤: KIND_DEFAULTS は全種別に宣言があり、既存20種別は全て既定 ON・雷活動度と危険度分布と災害被害報は既定 OFF", () => {
   for (const kind of NOTIFY_KINDS) {
     assert.equal(typeof KIND_DEFAULTS[kind], "boolean", kind);
-    assert.equal(kindDefaultEnabled(kind), kind !== "lightning" && kind !== "hazard-risk", kind);
+    assert.equal(kindDefaultEnabled(kind), kind !== "lightning" && kind !== "hazard-risk" && kind !== "fdma-report", kind);
   }
-  assert.equal(EVENT_KINDS.length, 22);
+  assert.equal(EVENT_KINDS.length, 23);
   assert.ok(EVENT_KINDS.includes("lightning"));
 });
 
-test("基盤: 未設定の購読では雷活動度と危険度分布だけが無効で、他は従来どおり有効", () => {
+test("基盤: 未設定の購読では雷活動度と危険度分布と災害被害報だけが無効で、他は従来どおり有効", () => {
   const sub: Subscription = {
     guildId: "g",
     channelId: "c",
@@ -79,7 +79,7 @@ test("基盤: 未設定の購読では雷活動度と危険度分布だけが無
     updatedAt: "2026-12-09T00:00:00.000Z",
   };
   for (const kind of NOTIFY_KINDS) {
-    assert.equal(kindEnabled(sub, kind), kind !== "lightning" && kind !== "hazard-risk", kind);
+    assert.equal(kindEnabled(sub, kind), kind !== "lightning" && kind !== "hazard-risk" && kind !== "fdma-report", kind);
   }
 });
 

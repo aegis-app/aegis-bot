@@ -65,12 +65,12 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は全22種別（種別順）、kind 指定でその種別だけになる", () => {
+test("sampleEvents: 既定は全23種別（種別順）、kind 指定でその種別だけになる", () => {
   const all = sampleEvents(null);
-  // 📌 22種別＋通信障害の復旧側＋道路規制の解除側で24件。並びは
+  // 📌 23種別＋通信障害の復旧側＋道路規制の解除側で25件。並びは
   // EVENT_KINDS の定義順で、通信障害は発生側（degraded）・復旧側
   // （recovered）、道路規制は開始側（active）・解除側（lifted）が続く
-  assert.equal(all.length, 24);
+  assert.equal(all.length, 25);
   assert.deepEqual(
     all.map((e) => e.kind),
     EVENT_KINDS.flatMap((k) => (k === "telecom-outage" || k === "road-closure" ? [k, k] : [k])),

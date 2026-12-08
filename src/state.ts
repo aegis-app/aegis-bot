@@ -5,6 +5,7 @@ import { classifyRegion } from "./regions.js";
 import { eventIdentity } from "./types.js";
 import type {
   DamEvent,
+  FdmaReportEvent,
   FloodEvent,
   HazardRiskEvent,
   HeatEvent,
@@ -44,6 +45,12 @@ import type {
 //   への上昇・全解除だけを通知し、2〜3の変動と同程度の続報・
 //   低下は抑える。個別県の解除は通知しない（2026-12-09 の判断
 //   記録）
+// - fdma-report: 災害単位の最新値型。新規災害（初回検知）と、
+//   被害数値（合計行）が前回から変わった報だけを通知し、数値の
+//   変わらない報数の更新は抑える。最終報（確定報）の印は
+//   ペイロードに無いため、到着時点での最終報の検知はせず、
+//   数値が変わった報を通すことで実質的な最終値も届ける
+//   （2026-12-09 の判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -95,6 +102,39 @@ export type TrackDecision =
   | { type: "all-released" };
 
 const SKIP: TrackDecision = { type: "skip" };
+
+// 🚒 被害報の節目判定に使う署名の項目（合計行の被害数値13項目。
+// 固定順で並べ、null は未報告として 0 と区別する）
+const FDMA_DAMAGE_FIELDS = [
+  "deaths",
+  "deathsRelated",
+  "missing",
+  "injuredSerious",
+  "injuredMinor",
+  "injuredTotal",
+  "humanTotal",
+  "housesDestroyed",
+  "housesHalfDestroyed",
+  "housesFloodAbove",
+  "housesFloodBelow",
+  "housesPartial",
+  "housesTotal",
+] as const;
+
+// 🚒 被害報の被害署名。合計行の13項目が1つでも変われば別署名に
+// なる。都道府県行だけの変化は合計行へ反映されるため、判定は
+// 合計行だけで足りる（同値の付け替えは数値の変化として現れない）
+export function fdmaDamageSignature(e: FdmaReportEvent): string {
+  const t = e.damage.total;
+  return FDMA_DAMAGE_FIELDS.map((f) => String(t[f])).join("/");
+}
+
+// 🚒 被害報トラッカーの保持上限（災害数）。ハブの保持上限
+// （100件）を上回る余裕を持たせ、上限超過時は公表日時の古い
+// 災害から間引く（間引かれた災害が再び現れた場合は新規災害と
+// して通知される。消防庁の一覧に載る災害は常時30件程度で、
+// 上限に届くのは異常時のみ）
+const FDMA_REPORT_MAX_ENTRIES = 200;
 
 // 📶 通信障害の深刻度（状態比較用。recovered は配信専用の終端で
 // 深刻度比較の対象にしない）
@@ -367,6 +407,9 @@ export class EventStateTracker {
   private heats = new Map<string, number>();
   private lightnings = new Map<string, number>();
   private hazardRisks = new Map<string, number>();
+  // 🚒 被害報の災害ごとの前回状態（被害署名と公表日時）。
+  // メモリ上のみで、再起動すると再生分から再構築される
+  private fdmaReports = new Map<string, { signature: string; publishedMs: number }>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -411,13 +454,14 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number } {
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
       heat: this.heats.size,
       lightning: this.lightnings.size,
       hazardRisk: this.hazardRisks.size,
+      fdmaReport: this.fdmaReports.size,
     };
   }
 
@@ -511,6 +555,44 @@ export class EventStateTracker {
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     if (e.maxLevel >= 4 && e.maxLevel > prev) return { type: "notify", change: "change" };
+    return SKIP;
+  }
+
+  // 🚒 被害報の通知判定（2026-12-09 の判断記録）。災害単位の
+  // 最新値型で、新しい報が出るたびに同じキーの内容が最新報へ
+  // 置き換わって届く。報数の更新のたびに流すと大災害時に嵩む
+  // ため、通すのは節目だけ:
+  // - 新規災害（その災害の初回検知。最初に見た報が第1報とは
+  //   限らない）は通知する
+  // - 被害数値（合計行の13項目）が前回通知時点から変わった報は
+  //   通知する。数値の変わらない報数の更新・避難指示や本部設置
+  //   だけの変化は抑える（表示は通知した報の Embed が担う）
+  // 📌 最終報（確定報）の印はペイロードに無く、系列の終了は
+  // ハブからも届かないため、最終報そのものの検知はしない。
+  // 数値が変わった報を通す作法により、実質的な最終値（最後に
+  // 数値が動いた報）は届く。数値の動かない最終報は「新しい
+  // 情報が無い報」として抑える
+  // 📌 比較基準はメモリ上のみ。再起動すると記録は消えるが、
+  // 再生分から再構築されるため、継続中の災害が初回として
+  // 再通知されることはない（有効集合型と同じ作法）
+  applyFdmaReport(e: FdmaReportEvent, replay: boolean): TrackDecision {
+    const key = eventIdentity(e);
+    const prev = this.fdmaReports.get(key);
+    const signature = fdmaDamageSignature(e);
+    this.fdmaReports.set(key, { signature, publishedMs: Date.parse(e.publishedAt) });
+    if (this.fdmaReports.size > FDMA_REPORT_MAX_ENTRIES) {
+      // 📌 公表日時の古い災害から間引く（解釈できない日時は
+      // 最も古いものとして扱う）
+      const entries = [...this.fdmaReports.entries()].sort(
+        (a, b) => (Number.isNaN(a[1].publishedMs) ? -Infinity : a[1].publishedMs) - (Number.isNaN(b[1].publishedMs) ? -Infinity : b[1].publishedMs),
+      );
+      for (const [k] of entries.slice(0, this.fdmaReports.size - FDMA_REPORT_MAX_ENTRIES)) {
+        this.fdmaReports.delete(k);
+      }
+    }
+    if (replay) return SKIP;
+    if (prev === undefined) return { type: "notify", change: "publish" };
+    if (prev.signature !== signature) return { type: "notify", change: "change" };
     return SKIP;
   }
 

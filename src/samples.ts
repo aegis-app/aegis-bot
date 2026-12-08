@@ -9,6 +9,7 @@ EvacuationEvent,
 EventKind,
 FloodEvent,
 HeatEvent,
+FdmaReportEvent,
 HazardRiskEvent,
 LightningEvent,
 LinearRainEvent,
@@ -51,7 +52,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全22種別）
+// 📌 /test で選べる種別（A2S の全23種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -365,6 +366,68 @@ validTime: "2099-01-01T10:00:00+09:00",
 released: false,
 time: "2099-01-01T10:00:00+09:00",
 sourceUrl: "https://www.jma.go.jp/bosai/risk/",
+};
+}
+
+// 🚒 災害被害報のサンプル（架空の大雨災害の第3報）。都道府県・
+// 市区町村は実在の名称を使い、被害数値は表示確認用の架空の値に
+// する
+export function sampleFdmaReportEvent(): FdmaReportEvent {
+return {
+...base,
+kind: "fdma-report",
+key: "sample:fdma-report:ooame",
+stem: "sample-ooame",
+title: "2099年9月1日からの大雨による被害及び消防機関等の対応状況（第3報）",
+titleCore: "2099年9月1日からの大雨による被害及び消防機関等の対応状況",
+reportNo: 3,
+publishedAt: "2099-09-03T10:00:00+09:00",
+issuer: "消防庁応急対策室",
+areas: ["群馬県", "埼玉県"],
+damage: {
+prefectures: [
+{
+name: "群馬県",
+deaths: 1, deathsRelated: null, missing: 0, injuredSerious: 2, injuredMinor: 5, injuredTotal: 7, humanTotal: 8,
+housesDestroyed: 3, housesHalfDestroyed: 12, housesFloodAbove: 40, housesFloodBelow: 120, housesPartial: 25, housesTotal: 200,
+},
+{
+name: "埼玉県",
+deaths: 0, deathsRelated: null, missing: 0, injuredSerious: 0, injuredMinor: 3, injuredTotal: 3, humanTotal: 3,
+housesDestroyed: 0, housesHalfDestroyed: 4, housesFloodAbove: 15, housesFloodBelow: 60, housesPartial: 9, housesTotal: 88,
+},
+],
+total: {
+name: "合計",
+deaths: 1, deathsRelated: null, missing: 0, injuredSerious: 2, injuredMinor: 8, injuredTotal: 10, humanTotal: 11,
+housesDestroyed: 3, housesHalfDestroyed: 16, housesFloodAbove: 55, housesFloodBelow: 180, housesPartial: 34, housesTotal: 288,
+},
+},
+evacuation: {
+note: null,
+prefectures: [
+{
+name: "群馬県",
+emergencyMunicipalities: null, emergencyHouseholds: null, emergencyPersons: null,
+instructionMunicipalities: 2, instructionHouseholds: 150, instructionPersons: 320,
+},
+],
+total: {
+name: "合計",
+emergencyMunicipalities: null, emergencyHouseholds: null, emergencyPersons: null,
+instructionMunicipalities: 2, instructionHouseholds: 150, instructionPersons: 320,
+},
+},
+hq: [
+{
+prefecture: "群馬県",
+body: "災害対策本部",
+established: { text: "9月1日 12時00分", atIso: "2099-09-01T12:00:00+09:00" },
+abolished: null,
+},
+],
+time: "2099-09-03T10:00:00+09:00",
+sourceUrl: "https://www.fdma.go.jp/disaster/info/",
 };
 }
 
@@ -705,6 +768,8 @@ case "lightning":
 return sampleLightningEvent();
 case "hazard-risk":
 return sampleHazardRiskEvent();
+case "fdma-report":
+return sampleFdmaReportEvent();
 }
 }
 
@@ -720,10 +785,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全22種別のいずれか / all）から投稿する
+// 📌 kind オプション（全23種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は24件）
+// 情報は解除側を加えた2件になるため、合計は25件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);
