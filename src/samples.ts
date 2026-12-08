@@ -16,6 +16,7 @@ LinearRainEvent,
 MarineForecastEvent,
 MarineWarningEvent,
 NotifiableEvent,
+OutlookEvent,
 PowerOutageEvent,
 QuakeAdvisoryEvent,
 QuakeEvent,
@@ -54,7 +55,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全25種別）
+// 📌 /test で選べる種別（A2S の全26種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -479,6 +480,26 @@ text: "長崎西海上では、1日夜遅くまで濃霧による視程障害に
 };
 }
 
+// 🔭 長期見通しのサンプル（架空の全般1か月予報）。官署名・
+// 区域名は実在の名称を使い、日時は架空にする
+export function sampleOutlookEvent(): OutlookEvent {
+return {
+...base,
+kind: "outlook",
+key: "sample:outlook:seasonal",
+category: "seasonal",
+office: "気象庁本庁",
+title: "全般1か月予報",
+areas: ["全国", "北日本", "東日本", "西日本", "沖縄・奄美"],
+reportDatetime: "2099-01-01T14:30:00+09:00",
+time: "2099-01-01T14:30:00+09:00",
+targetDateTime: "2099-01-03T00:00:00+09:00",
+validUntil: null,
+headline: "期間の前半は、気温がかなり高くなる見込みです。",
+text: "平均気温は、北日本で平年並または高い確率ともに40％、東・西日本で高い確率70％、沖縄・奄美で高い確率60％です。",
+};
+}
+
 export function sampleTornadoEvent(): TornadoEvent {
 return {
 ...base,
@@ -822,6 +843,8 @@ case "marine-warning":
 return sampleMarineWarningEvent();
 case "marine-forecast":
 return sampleMarineForecastEvent();
+case "outlook":
+return sampleOutlookEvent();
 }
 }
 
@@ -837,10 +860,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全25種別のいずれか / all）から投稿する
+// 📌 kind オプション（全26種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は25件）
+// 情報は解除側を加えた2件になるため、合計は28件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);

@@ -97,6 +97,7 @@ export const KIND_DEFAULTS: Record<NotifyKind, boolean> = {
   "fdma-report": false,
   "marine-warning": false,
   "marine-forecast": false,
+  outlook: false,
 };
 
 // 📌 種別の購読既定値（未設定時の解決値）を返す

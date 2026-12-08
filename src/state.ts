@@ -12,6 +12,7 @@ import type {
   HeatEvent,
   LightningEvent,
   MarineWarningEvent,
+  OutlookEvent,
   QuakeEvent,
   RiverEvent,
   RoadClosureEvent,
@@ -58,6 +59,11 @@ import type {
 //   と比べて、海域の新規発表・警報種別の新規追加（格上げを
 //   含む）・全解除だけを通知し、個別の解除・格下げ・同内容の
 //   続報は抑える（2026-12-09 の判断記録）
+// - outlook: 発表単位のテキスト型。系列（系統＋官署＋標題＋
+//   対象周期）の初回だけを通知し、同じ周期の再発表・訂正は
+//   抑える。早期注意情報（possibility）は定時電文として全官署
+//   から1日3回出る常設型で節目にならないため通知しない
+//   （2026-12-09 の判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -177,6 +183,32 @@ export function marineWarningSnapshot(
   }
   return snapshot;
 }
+
+// 🔭 長期見通しの系列キー。電文は発表ごとに別イベント（キー
+// は発表日時を含む）として届くため、同一性では系列を追えない。
+// 系列は「系統＋編集官署＋標題＋対象周期」で取る:
+// - 系統と標題で製品を分ける。早期注意情報は標題が対象期間
+//   （明日まで / 明後日まで / 明々後日以降）を含むため、並行
+//   する対象期間の電文が別系列になる
+// - 対象周期は targetDateTime（対象期間の開始・基準日）を正
+//   とし、無ければ validUntil、それも無ければ発表日時で
+//   代用する。季節予報は対象期間の開始、2週間気温予報は
+//   基準日、早期天候情報は対象日が周期の同一性になる。同じ
+//   周期の再発表・訂正は対象周期が同じため同一系列に寄る
+export function outlookSeriesKey(
+  e: Pick<OutlookEvent, "category" | "office" | "title" | "targetDateTime" | "validUntil" | "reportDatetime">,
+): string {
+  const cycle = e.targetDateTime ?? e.validUntil ?? e.reportDatetime;
+  return `${e.category}\n${e.office}\n${e.title}\n${cycle}`;
+}
+
+// 🔭 長期見通しトラッカーの保持上限（系列数）。2週間気温予報
+// が1日2系列、季節予報が週次で数十系列を積むため、ハブの
+// 保持（72時間）から再構築できる範囲を大きく上回る余裕を
+// 持たせる。上限超過時は古い系列から間引く（間引かれた系列
+// の同じ周期の再発表は初回として再通知されうるが、周期の
+// 残り時間内に上限へ達する運用は想定しない）
+const OUTLOOK_MAX_SERIES = 1000;
 
 // 📶 通信障害の深刻度（状態比較用。recovered は配信専用の終端で
 // 深刻度比較の対象にしない）
@@ -456,6 +488,10 @@ export class EventStateTracker {
   // （海域 → 警報種別名の集合）。メモリ上のみで、再起動すると
   // 再生分から再構築される。全解除を取り込んだ系列は消す
   private marineWarnings = new Map<string, Map<string, Set<string>>>();
+  // 🔭 長期見通しの通知済み系列（系列キー）。メモリ上のみで、
+  // 再起動すると再生分から再構築される。早期注意情報の系列は
+  // 保持しない（通知しないため）
+  private outlooks = new Set<string>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -500,7 +536,7 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number } {
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
@@ -509,6 +545,7 @@ export class EventStateTracker {
       hazardRisk: this.hazardRisks.size,
       fdmaReport: this.fdmaReports.size,
       marineWarning: this.marineWarnings.size,
+      outlook: this.outlooks.size,
     };
   }
 
@@ -641,6 +678,43 @@ export class EventStateTracker {
     if (prev === undefined) return { type: "notify", change: "publish" };
     if (prev.signature !== signature) return { type: "notify", change: "change" };
     return SKIP;
+  }
+
+  // 🔭 長期見通しの通知判定（2026-12-09 の判断記録）。長期
+  // 見通しは発表ごとに別イベントとして届くテキスト型で、節目
+  // は「系列の初回」だけに置く（Bot 提供内容の見直しの推奨）:
+  // - 系列（系統＋官署＋標題＋対象周期）の初回だけを通知し、
+  //   同じ周期の再発表・訂正は抑える。対象周期が進めば新しい
+  //   系列として再び初回になる（季節予報は周期ごと、2週間
+  //   気温予報は基準日ごと、早期天候情報は対象日ごと）
+  // - 早期注意情報（possibility）は通知しない。気象庁の長期
+  //   フィード実測（2026-12-02〜08）で VPFD60・VPFD61 が
+  //   各約180件/日、VPFW60 が約112件/日と、全官署から1日
+  //   3回の定時電文であり、「可能性なし」の内容が大半を占める
+  //   常設型で、節目として扱えないため。可能性の有無は確率表
+  //   にしかなく、ハブは確率表をイベントへ展開しない（本文が
+  //   空の電文もある）ため、Bot 側で内容による選別もできない。
+  //   警報級の可能性の先行信号としての位置づけは、警報種別
+  //   そのものが担う
+  // 📌 比較基準はメモリ上のみ。再起動すると記録は消えるが、
+  // 再生分から再構築されるため、継続中の周期が初回として
+  // 再通知されることはない（有効集合型と同じ作法）
+  applyOutlook(e: OutlookEvent, replay: boolean): TrackDecision {
+    if (e.category === "possibility") return SKIP;
+    const key = outlookSeriesKey(e);
+    const seen = this.outlooks.has(key);
+    if (!seen) {
+      this.outlooks.add(key);
+      if (this.outlooks.size > OUTLOOK_MAX_SERIES) {
+        // 📌 挿入順の古い系列から間引く（Set は挿入順を保つ）
+        for (const k of this.outlooks) {
+          if (this.outlooks.size <= OUTLOOK_MAX_SERIES) break;
+          this.outlooks.delete(k);
+        }
+      }
+    }
+    if (replay) return SKIP;
+    return seen ? SKIP : { type: "notify", change: "publish" };
   }
 
   // 🚢 海上警報の通知判定（2026-12-09 の判断記録）。海上警報は
