@@ -4,8 +4,8 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の全20種別を定義し、フェーズ2で扱いを広げられる
-// ようにしておく。
+// 種別そのものは A2S の種別のうち Bot が扱う21種別を定義し、
+// ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
 // 📦 イベント種別（A2S の kind と同一）
@@ -30,7 +30,8 @@ export type EventKind =
   | "weather-info"
   | "power-outage"
   | "telecom-outage"
-  | "road-closure";
+  | "road-closure"
+  | "lightning";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -53,6 +54,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "power-outage",
   "telecom-outage",
   "road-closure",
+  "lightning",
 ];
 
 // ------------------------------------------
@@ -834,7 +836,64 @@ export interface EvacuationEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全20種別）
+// ⚡ 雷活動度
+// ------------------------------------------
+// 📌 気象庁の雷ナウキャスト（要素 thns）のタイルを色→活動度
+// （1〜4）へ復号し、都道府県単位へ集約したもの（形の正本は
+// ハブの aegis-lib-lightning、ハブ判断記録 36）。電文ストリーム
+// ではないため作法は有効集合型: 都道府県を1件とし、健全に取得
+// できた巡回で県内の活動が無くなれば解除（maxLevel 0 /
+// released: true、配信専用で保持されない）として届く。予報
+// フレームは取り込まれず、実況（解析）フレームだけが対象
+
+// ⚡ 雷の活動度（気象庁雷ナウキャストの階級）。0 は活動なし
+// （解除イベントでのみ使う）
+export type LightningLevel = 0 | 1 | 2 | 3 | 4;
+
+// 🏙️ 市区町村単位の内訳（活動がある市区町村だけ）
+export interface LightningMunicipality {
+  // 🗾 市区町村コード（JIS X 0402 の5桁）
+  code: string;
+  // 🗾 市区町村名
+  name: string;
+  // ⚡ その市区町村の最大活動度（1〜4）
+  maxLevel: number;
+  // 🔢 活動のある1kmメッシュの数
+  meshCount: number;
+}
+
+export interface LightningEvent extends A2sEventBase {
+  kind: "lightning";
+  // 📍 都道府県コード（JIS X 0401 の2桁）
+  prefCode: string;
+  // 📍 都道府県名
+  prefName: string;
+  // ⚡ 県内の最大活動度（1〜4。解除イベントでは 0）
+  maxLevel: number;
+  // ⚡ 最大活動度の表示名（例「雷あり」。解除イベントでは「活動なし」）
+  maxLevelName: string;
+  // 🏙️ 活動のある市区町村（最大活動度の降順・コード順）
+  municipalities: LightningMunicipality[];
+  // 🔢 県内の活動メッシュ総数（1kmメッシュ、重複なし）
+  meshCount: number;
+  // 🔢 活動度ごとのメッシュ数（キー "1"〜"4"。0件の階級は持たない）
+  levelCounts: Record<string, number>;
+  // 🕐 解析時刻（ISO 8601。実況フレームでは baseTime と一致）
+  baseTime: string;
+  // 🕐 対象時刻（ISO 8601）
+  validTime: string;
+  // 🔮 予報フレームかどうか（取り込みは実況のみのため常に false）
+  forecast: boolean;
+  // ⚡ 解除イベント（配信専用で保存されない）かどうか
+  released: boolean;
+  // 🕐 代表時刻（= validTime。ISO 8601）
+  time: string;
+  // 🌐 出典（気象庁 雷活動度）の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全21種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -856,7 +915,8 @@ export type NotifiableEvent =
   | WeatherInfoEvent
   | PowerOutageEvent
   | TelecomOutageEvent
-  | RoadClosureEvent;
+  | RoadClosureEvent
+  | LightningEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;

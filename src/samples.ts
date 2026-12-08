@@ -9,6 +9,7 @@ EvacuationEvent,
 EventKind,
 FloodEvent,
 HeatEvent,
+LightningEvent,
 LinearRainEvent,
 NotifiableEvent,
 PowerOutageEvent,
@@ -49,7 +50,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全20種別）
+// 📌 /test で選べる種別（A2S の全21種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -290,6 +291,32 @@ reportDatetime: "2099-01-01T10:00:00+09:00",
 time: "2099/01/01 10:00:00",
 headline: "土砂災害警戒情報が発表されました",
 released: false,
+};
+}
+
+// ⚡ 雷活動度のサンプル（群馬県・前橋市で活動度3）。市区町村は
+// 実在の名称・コードを使い、活動度は表示確認用の架空の値にする
+export function sampleLightningEvent(): LightningEvent {
+return {
+...base,
+kind: "lightning",
+key: "sample:lightning:10",
+prefCode: "10",
+prefName: "群馬県",
+maxLevel: 3,
+maxLevelName: "やや激しい雷",
+municipalities: [
+{ code: "10201", name: "前橋市", maxLevel: 3, meshCount: 12 },
+{ code: "10202", name: "高崎市", maxLevel: 2, meshCount: 5 },
+],
+meshCount: 17,
+levelCounts: { "2": 5, "3": 12 },
+baseTime: "2099-01-01T10:00:00+09:00",
+validTime: "2099-01-01T10:00:00+09:00",
+forecast: false,
+released: false,
+time: "2099-01-01T10:00:00+09:00",
+sourceUrl: "https://www.jma.go.jp/bosai/nowc/",
 };
 }
 
@@ -626,6 +653,8 @@ case "telecom-outage":
 return sampleTelecomOutageEvent();
 case "road-closure":
 return sampleRoadClosureEvent();
+case "lightning":
+return sampleLightningEvent();
 }
 }
 
@@ -641,10 +670,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全20種別のいずれか / all）から投稿する
+// 📌 kind オプション（全21種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は22件）
+// 情報は解除側を加えた2件になるため、合計は23件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);

@@ -1,5 +1,5 @@
 // ==========================================
-// 🧪 カバレッジ拡張（20種別・長周期地震動・津波観測値）のテスト
+// 🧪 カバレッジ拡張（21種別・長周期地震動・津波観測値）のテスト
 // ==========================================
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -43,10 +43,10 @@ const BASE = {
   updatedAt: "2026-11-28T00:00:00.000Z",
 };
 
-test("種別列挙: 20種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
-  assert.equal(EVENT_KINDS.length, 20);
-  assert.equal(NOTIFIABLE_KINDS.length, 20);
-  assert.equal(subscribableKinds().length, 20);
+test("種別列挙: 21種別が EVENT_KINDS / NOTIFIABLE / 購読に揃う", () => {
+  assert.equal(EVENT_KINDS.length, 21);
+  assert.equal(NOTIFIABLE_KINDS.length, 21);
+  assert.equal(subscribableKinds().length, 21);
   for (const kind of ["quake-advisory", "weather-info", "power-outage", "telecom-outage", "road-closure"] as const) {
     assert.ok(EVENT_KINDS.includes(kind), kind);
     assert.ok(subscribableKinds().includes(kind), kind);

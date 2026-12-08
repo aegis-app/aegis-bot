@@ -44,9 +44,10 @@ import { buildWeatherInfoEmbed } from "./embeds/weather-info.js";
 import { buildPowerOutageEmbed } from "./embeds/power-outage.js";
 import { buildTelecomOutageEmbed } from "./embeds/telecom-outage.js";
 import { buildRoadClosureEmbed, buildRoadClosureBatchEmbed, roadClosureGroupLabel } from "./embeds/road-closure.js";
+import { buildLightningEmbed, buildLightningAllReleasedEmbed } from "./embeds/lightning.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全20種別）。
+// 🔄 イベントを Embed に変換する（全21種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -93,6 +94,8 @@ export function buildNotificationEmbed(
       return buildTelecomOutageEmbed(event);
     case "road-closure":
       return buildRoadClosureEmbed(event);
+    case "lightning":
+      return buildLightningEmbed(event);
   }
 }
 
@@ -151,7 +154,7 @@ export interface MapProvider {
 }
 
 // 📌 全解除のまとめ通知の Embed（種別ごと）
-function allReleasedEmbed(kind: "warning" | "sediment" | "heat"): EmbedBuilder {
+function allReleasedEmbed(kind: "warning" | "sediment" | "heat" | "lightning"): EmbedBuilder {
   switch (kind) {
     case "warning":
       return buildWarningAllReleasedEmbed();
@@ -159,6 +162,8 @@ function allReleasedEmbed(kind: "warning" | "sediment" | "heat"): EmbedBuilder {
       return buildSedimentAllReleasedEmbed();
     case "heat":
       return buildHeatAllReleasedEmbed();
+    case "lightning":
+      return buildLightningAllReleasedEmbed();
   }
 }
 
@@ -283,6 +288,10 @@ export class Notifier {
         return this.state.applySediment(event, replay);
       case "heat":
         return this.state.applyHeat(event, replay);
+      case "lightning":
+        // ⚡ 雷活動度は県単位の有効集合で、新規発生・活動度3以上へ
+        // の上昇・全解除だけをトラッカーで通す
+        return this.state.applyLightning(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":
@@ -324,7 +333,7 @@ export class Notifier {
     this.dedupe.mark(event);
     if (decision.type === "skip") return;
     if (decision.type === "all-released") {
-      const kind = event.kind as "warning" | "sediment" | "heat";
+      const kind = event.kind as "warning" | "sediment" | "heat" | "lightning";
       const targets = this.store.targetsForKind(kind);
       if (targets.length === 0) return;
       const embed = allReleasedEmbed(kind);

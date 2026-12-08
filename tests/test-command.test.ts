@@ -65,12 +65,12 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は全20種別（種別順）、kind 指定でその種別だけになる", () => {
+test("sampleEvents: 既定は全21種別（種別順）、kind 指定でその種別だけになる", () => {
   const all = sampleEvents(null);
-  // 📌 20種別＋通信障害の復旧側＋道路規制の解除側で22件。並びは
+  // 📌 21種別＋通信障害の復旧側＋道路規制の解除側で23件。並びは
   // EVENT_KINDS の定義順で、通信障害は発生側（degraded）・復旧側
   // （recovered）、道路規制は開始側（active）・解除側（lifted）が続く
-  assert.equal(all.length, 22);
+  assert.equal(all.length, 23);
   assert.deepEqual(
     all.map((e) => e.kind),
     EVENT_KINDS.flatMap((k) => (k === "telecom-outage" || k === "road-closure" ? [k, k] : [k])),
@@ -95,7 +95,7 @@ test("sampleEvents: 既定は全20種別（種別順）、kind 指定でその�
   );
 });
 
-test("サンプル: 全20種別が実経路の検証（JSON 往復＋通知対象判定）を通る", () => {
+test("サンプル: 全21種別が実経路の検証（JSON 往復＋通知対象判定）を通る", () => {
   assert.deepEqual([...TEST_SAMPLE_KINDS], [...EVENT_KINDS]);
   for (const kind of EVENT_KINDS) {
     const fixture = sampleEventForKind(kind);
@@ -274,7 +274,7 @@ test("コマンド定義: 購読変更とテスト投稿は定義側でも Manag
   assert.equal(byName.get("help")?.default_member_permissions, undefined);
 });
 
-test("コマンド定義: /test の kind 選択肢は「すべて」＋全20種別（種別順）", () => {
+test("コマンド定義: /test の kind 選択肢は「すべて」＋全21種別（種別順）", () => {
   const json = commandDefinitions.map((c) => c.toJSON());
   const testCmd = json.find((c) => c.name === "test");
   assert.ok(testCmd);
