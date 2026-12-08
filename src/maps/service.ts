@@ -23,6 +23,7 @@ import type {
   EvacuationEvent,
   FloodEvent,
   HeatEvent,
+  LightningEvent,
   LinearRainEvent,
   NotifiableEvent,
   PowerOutageEvent,
@@ -60,6 +61,7 @@ import { buildTyphoonMapPng } from "./typhoon-map.js";
 import { buildVolcanoMapPng, type VolcanoesMaster } from "./volcano-map.js";
 import { buildWarningMapPng } from "./warning-map.js";
 import { buildPowerOutageMapPng } from "./power-outage-map.js";
+import { buildLightningMapPng } from "./lightning-map.js";
 import { buildTelecomOutageMapPng } from "./telecom-outage-map.js";
 import { buildWeatherInfoMapPng } from "./weather-info-map.js";
 import { describeError, type LogFn } from "../log.js";
@@ -291,6 +293,15 @@ export class MapService implements MapProvider {
           await this.municipalityPolygons(),
         );
         return png ? { name: "power-outage-map.png", data: png } : null;
+      }
+      if (event.kind === "lightning") {
+        const data = (await this.masterCache.get("municipalities")) as MunicipalitiesMaster | null;
+        const png = await buildLightningMapPng(
+          event as LightningEvent,
+          data?.municipalities ?? null,
+          await this.municipalityPolygons(),
+        );
+        return png ? { name: "lightning-map.png", data: png } : null;
       }
       if (event.kind === "telecom-outage") {
         const regions = await this.regionPolygons();

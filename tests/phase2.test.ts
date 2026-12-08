@@ -237,8 +237,9 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["power-outage", { ...BASE, kind: "power-outage", key: "k", utilityId: "tepco-pg", utilityName: "東京電力パワーグリッド", prefCode: "10", prefName: "群馬県", status: "ongoing", municipalities: [], totalHouseholds: 100, totalHouseholdsLabel: "約100軒", reportedAt: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com", transition: "occurred" }],
     ["telecom-outage", { ...BASE, kind: "telecom-outage", key: "k", carrier: "softbank", carrierName: "ソフトバンク", status: "down", areas: [{ name: "東京都" }], startedAt: "2026-11-28T07:00:00+09:00", endedAt: null, detail: "概要", reportedAt: "2026-11-28T07:05:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com" }],
     ["road-closure", { ...BASE, kind: "road-closure", key: "k", provider: "mlit", administrator: "国土交通省", roadName: "国道17号", routeCode: null, direction: null, section: "高崎市～前橋市", sectionStart: "高崎市", sectionEnd: "前橋市", category: "accident", causeText: "交通事故", status: "active", startedAt: "2026-11-28T07:00:00+09:00", liftPlannedAt: null, announcedAt: null, prefecture: "群馬県", roadClass: "national", winter: false, lengthKm: 2.5, note: null, title: "国道17号 高崎市～前橋市 通行止（交通事故）", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com" }],
+    ["lightning", { ...BASE, kind: "lightning", key: "lightning:10", prefCode: "10", prefName: "群馬県", maxLevel: 3, maxLevelName: "やや激しい雷", municipalities: [{ code: "10201", name: "前橋市", maxLevel: 3, meshCount: 12 }], meshCount: 12, levelCounts: { "3": 12 }, baseTime: "2026-11-28T07:00:00+09:00", validTime: "2026-11-28T07:00:00+09:00", forecast: false, released: false, time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://www.jma.go.jp/bosai/nowc/" }],
   ];
-  assert.equal(kinds.length, 20);
+  assert.equal(kinds.length, 21);
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
     assert.ok(embed.title, `${kind} の Embed にタイトルがある`);

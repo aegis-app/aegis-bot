@@ -7,6 +7,7 @@ import type {
   DamEvent,
   FloodEvent,
   HeatEvent,
+  LightningEvent,
   QuakeEvent,
   RiverEvent,
   RoadClosureEvent,
@@ -33,6 +34,10 @@ import type {
 // - sediment: 発表（市町村の新規追加）のみ通知し、全解除は1件に
 //   まとめる。続報（見出しの更新）は通知しない
 // - heat: 発表とレベルの変化を通知し、全解除は1件にまとめる
+// - lightning: 県単位の有効集合。5分間隔で点滅するため、新規発生・
+//   活動度3以上への上昇・全解除だけを通知し、1〜2の変動と同程度の
+//   続報・低下は抑える。個別県の解除は通知しない（2026-12-09 の
+//   判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -354,6 +359,7 @@ export class EventStateTracker {
   private warnings = new Map<string, WarningState>();
   private sediments = new Set<string>();
   private heats = new Map<string, number>();
+  private lightnings = new Map<string, number>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -398,11 +404,12 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number } {
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
       heat: this.heats.size,
+      lightning: this.lightnings.size,
     };
   }
 
@@ -446,6 +453,31 @@ export class EventStateTracker {
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     return prev !== e.level ? { type: "notify", change: "change" } : SKIP;
+  }
+
+  // ⚡ 雷活動度の通知判定（2026-12-09 の判断記録）。都道府県単位の
+  // 有効集合で、ハブは5分間隔に実況フレームを配信するため、そのまま
+  // 流すと県単位で点滅して量が膨らむ。通すのは節目だけ:
+  // - 新規発生（その県の初回検知）は活動度によらず通知する
+  // - 活動度3以上への上昇（着地点が3以上で前回より高い）だけ通知
+  //   する。1〜2の範囲の変動・同程度の続報・低下は抑える
+  // - 個別県の解除は通知せず、有効な県が全て無くなった時点で
+  //   全解除を1件だけ通知する（heat と同じ作法）
+  // 📌 比較基準（県ごとの最大活動度）はメモリ上のみ。再起動すると
+  // 記録は消えるが、再生分から再構築されるため、継続中の活動が
+  // 初回として再通知されることはない（heat と同じ）
+  applyLightning(e: LightningEvent, replay: boolean): TrackDecision {
+    if (e.released || e.maxLevel <= 0) {
+      const had = this.lightnings.delete(eventIdentity(e));
+      if (!replay && had && this.lightnings.size === 0) return { type: "all-released" };
+      return SKIP;
+    }
+    const prev = this.lightnings.get(eventIdentity(e));
+    this.lightnings.set(eventIdentity(e), e.maxLevel);
+    if (replay) return SKIP;
+    if (prev === undefined) return { type: "notify", change: "publish" };
+    if (e.maxLevel >= 3 && e.maxLevel > prev) return { type: "notify", change: "change" };
+    return SKIP;
   }
 
   applyTelecomOutage(e: TelecomOutageEvent, replay: boolean): TrackDecision {

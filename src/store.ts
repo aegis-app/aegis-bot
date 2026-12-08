@@ -9,9 +9,12 @@ import { FORECAST_CAPITALS } from "./forecast.js";
 import { createLogger, type LogFn } from "./log.js";
 
 // 📦 購読ストア。チャンネル単位の購読を JSON ファイルで永続化する。
-// 種別ごとの通知 ON/OFF（notifyKinds）を最初から持ち、明示されていない
-// 種別は有効（true）が既定。フェーズ2で種別を増やしても、この解決
-// ルールは変えない（旧 Bot v1.30.0 で確立した方式）。
+// 種別ごとの通知 ON/OFF（notifyKinds）を最初から持ち、明示されて
+// いない種別は種別ごとの既定値（KIND_DEFAULTS）で解決する。既存
+// 20種別の既定は有効（true）で従来と変わらない（旧 Bot v1.30.0 で
+// 確立した「未設定は有効」の方式）。既定が無効（false）の種別は、
+// 明示的に有効化したチャンネルへだけ配信する（判断記録: 種別ごと
+// の購読既定値の導入）。
 
 export type NotifyKind = EventKind;
 export const NOTIFY_KINDS: readonly NotifyKind[] = EVENT_KINDS;
@@ -52,6 +55,48 @@ export interface Subscription {
 
 export const DEFAULT_MIN_SCALE = 30;
 
+// ------------------------------------------
+// 📌 種別ごとの購読既定値（未設定チャンネルの解決値）
+// ------------------------------------------
+// 📌 チャンネルが種別を明示していない場合に kindEnabled が返す値。
+// 全種別に必ず1件ずつ持つ（型で強制する）。既存20種別は全て true
+// （従来の「未設定は有効」と完全に同じ解決になり、既存の購読
+// ファイル・既存チャンネルの挙動は変わらない）。
+// ⚡ 雷活動度（lightning）だけは false: 5分間隔で点滅する高頻度
+// 種別であり、未設定の全チャンネルへ一斉に配信を始めないため、
+// 明示的に有効化したチャンネルへだけ配信する（オプトイン）。
+// 📌 新しい種別を Bot の通知対象へ足すときは、ここへ既定値を
+// 必ず宣言する。量の多い種別・対象読者が限られる種別は false
+// （既定オフ）にするのが原則（DESIGN.md §8 の判断記録）
+export const KIND_DEFAULTS: Record<NotifyKind, boolean> = {
+  quake: true,
+  eew: true,
+  tsunami: true,
+  warning: true,
+  typhoon: true,
+  flood: true,
+  sediment: true,
+  tornado: true,
+  "record-rain": true,
+  "linear-rain": true,
+  volcano: true,
+  river: true,
+  dam: true,
+  heat: true,
+  evacuation: true,
+  "quake-advisory": true,
+  "weather-info": true,
+  "power-outage": true,
+  "telecom-outage": true,
+  "road-closure": true,
+  lightning: false,
+};
+
+// 📌 種別の購読既定値（未設定時の解決値）を返す
+export function kindDefaultEnabled(kind: NotifyKind): boolean {
+  return KIND_DEFAULTS[kind];
+}
+
 // 🌍 国外地震フィルタの既定値（Global Aegis の既定と同一）
 export const DEFAULT_MIN_MAGNITUDE = 5.0;
 export const DEFAULT_REGION = "all";
@@ -59,10 +104,12 @@ export const DEFAULT_REGION = "all";
 // ------------------------------------------
 // 📌 種別の有効判定と通知判定
 // ------------------------------------------
-// 📌 種別の有効/無効を解決する。明示値があればそれを優先し、無ければ有効
+// 📌 種別の有効/無効を解決する。明示値があればそれを優先し、
+// 無ければ種別ごとの既定値（KIND_DEFAULTS）で解決する。既存
+// 20種別の既定は true のため、従来の解決と一致する
 export function kindEnabled(sub: Subscription, kind: NotifyKind): boolean {
   const explicit = sub.notifyKinds[kind];
-  return typeof explicit === "boolean" ? explicit : true;
+  return typeof explicit === "boolean" ? explicit : KIND_DEFAULTS[kind];
 }
 
 // 📰 天気日報の有効判定。地点つきの設定が存在する場合だけ有効
