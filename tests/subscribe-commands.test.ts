@@ -157,7 +157,7 @@ store,
 a2s: {} as CommandContext["a2s"],
 getMaster: () => ({ index: []}) as unknown as ReturnType<CommandContext["getMaster"]>,
 startedAt: Date.now(),
-getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0 }),
+getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0, hazardRisk: 0 }),
 sender: { send: async () => ({ id: "m1"})} as unknown as CommandContext["sender"],
 };
 }

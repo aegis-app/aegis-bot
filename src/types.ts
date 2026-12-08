@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う21種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う22種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -31,7 +31,8 @@ export type EventKind =
   | "power-outage"
   | "telecom-outage"
   | "road-closure"
-  | "lightning";
+  | "lightning"
+  | "hazard-risk";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -55,6 +56,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "telecom-outage",
   "road-closure",
   "lightning",
+  "hazard-risk",
 ];
 
 // ------------------------------------------
@@ -893,7 +895,87 @@ export interface LightningEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全21種別）
+// 🌧️ 危険度分布（気象庁キキクル）
+// ------------------------------------------
+// 📌 気象庁キキクル（危険度分布）の土砂災害・浸水害・洪水害の
+// 1kmメッシュ危険度（警戒レベル2〜5相当）を、雷活動度と同じ
+// jmatile 基盤の risk 系タイルから復号し、都道府県単位へ集約
+// したもの（形の正本はハブ内蔵の変換、ハブ判断記録 62）。
+// 発表型の警報・土砂災害警戒情報・洪水予報とは別レイヤーの
+// 実況型（解析）情報。作法は雷活動度と同じ有効集合型:
+// 都道府県を1件とし、健全に取得できた巡回で県内の危険度が
+// 無くなれば解除（maxLevel 0 / released: true、配信専用で
+// 保持されない）として届き、解除イベントは最後の内訳を保持
+// する。取得・復号に失敗した巡回は前回状態が保持される
+
+// 🌧️ 災害種別（land = 土砂災害、inund = 浸水害、flood = 洪水害）
+export type HazardRiskHazard = "land" | "inund" | "flood";
+
+// 🌧️ 危険度（警戒レベル相当）。2 = 注意、3 = 警戒、4 = 危険、
+// 5 = 災害切迫。0 は危険度なし（解除イベントでのみ使う）。
+// 1（今後の情報等に留意）はタイルに描かれないため現れない
+export type HazardRiskLevel = 0 | 2 | 3 | 4 | 5;
+
+// 🏙️ 市区町村単位の内訳（その災害種別で危険度のある市区町村
+// だけ）
+export interface HazardRiskMunicipality {
+  // 🗾 市区町村コード（JIS X 0402 の5桁）
+  code: string;
+  // 🗾 市区町村名
+  name: string;
+  // 🌧️ その市区町村の最大危険度（2〜5）
+  maxLevel: number;
+  // 🔢 危険度のある1kmメッシュの数
+  meshCount: number;
+}
+
+// 🌧️ 災害種別ごとの県内集約（危険度のある種別だけが載る）
+export interface HazardRiskHazardSummary {
+  // 🌧️ 災害種別
+  hazard: HazardRiskHazard;
+  // 🌧️ 災害種別の表示名（土砂災害 / 浸水害 / 洪水害）
+  hazardName: string;
+  // 🌧️ 県内の最大危険度（2〜5）
+  maxLevel: number;
+  // 🌧️ 最大危険度の表示名（注意 / 警戒 / 危険 / 災害切迫）
+  maxLevelName: string;
+  // 🔢 県内の危険メッシュ総数（1kmメッシュ、重複なし）
+  meshCount: number;
+  // 🔢 危険度ごとのメッシュ数（キー "2"〜"5"。0件の階級は
+  // 持たない）
+  levelCounts: Record<string, number>;
+  // 🏙️ 危険度のある市区町村（最大危険度の降順・コード順）
+  municipalities: HazardRiskMunicipality[];
+}
+
+export interface HazardRiskEvent extends A2sEventBase {
+  kind: "hazard-risk";
+  // 📍 都道府県コード（JIS X 0401 の2桁）
+  prefCode: string;
+  // 📍 都道府県名
+  prefName: string;
+  // 🌧️ 全災害種別を通じた県内の最大危険度（2〜5。解除
+  // イベントでは 0）
+  maxLevel: number;
+  // 🌧️ 最大危険度の表示名（解除イベントでは「危険度なし」）
+  maxLevelName: string;
+  // 🌧️ 災害種別ごとの内訳（危険度のある種別だけ。解除
+  // イベントでは最後の内訳を保持する。雷活動度と同じ作法）
+  hazards: HazardRiskHazardSummary[];
+  // 🕐 解析時刻（ISO 8601。実況フレームでは baseTime と一致）
+  baseTime: string;
+  // 🕐 対象時刻（ISO 8601）
+  validTime: string;
+  // 🌧️ 解除イベント（配信専用で保存されない）かどうか
+  released: boolean;
+  // 🕐 代表時刻（= validTime。ISO 8601）
+  time: string;
+  // 🌐 出典（気象庁 キキクル（危険度分布））の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全22種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -916,7 +998,8 @@ export type NotifiableEvent =
   | PowerOutageEvent
   | TelecomOutageEvent
   | RoadClosureEvent
-  | LightningEvent;
+  | LightningEvent
+  | HazardRiskEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;

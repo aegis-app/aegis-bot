@@ -238,8 +238,9 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["telecom-outage", { ...BASE, kind: "telecom-outage", key: "k", carrier: "softbank", carrierName: "ソフトバンク", status: "down", areas: [{ name: "東京都" }], startedAt: "2026-11-28T07:00:00+09:00", endedAt: null, detail: "概要", reportedAt: "2026-11-28T07:05:00+09:00", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com" }],
     ["road-closure", { ...BASE, kind: "road-closure", key: "k", provider: "mlit", administrator: "国土交通省", roadName: "国道17号", routeCode: null, direction: null, section: "高崎市～前橋市", sectionStart: "高崎市", sectionEnd: "前橋市", category: "accident", causeText: "交通事故", status: "active", startedAt: "2026-11-28T07:00:00+09:00", liftPlannedAt: null, announcedAt: null, prefecture: "群馬県", roadClass: "national", winter: false, lengthKm: 2.5, note: null, title: "国道17号 高崎市～前橋市 通行止（交通事故）", time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://example.com" }],
     ["lightning", { ...BASE, kind: "lightning", key: "lightning:10", prefCode: "10", prefName: "群馬県", maxLevel: 3, maxLevelName: "やや激しい雷", municipalities: [{ code: "10201", name: "前橋市", maxLevel: 3, meshCount: 12 }], meshCount: 12, levelCounts: { "3": 12 }, baseTime: "2026-11-28T07:00:00+09:00", validTime: "2026-11-28T07:00:00+09:00", forecast: false, released: false, time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://www.jma.go.jp/bosai/nowc/" }],
+    ["hazard-risk", { ...BASE, kind: "hazard-risk", key: "hazard-risk:43", prefCode: "43", prefName: "熊本県", maxLevel: 4, maxLevelName: "危険", hazards: [{ hazard: "land", hazardName: "土砂災害", maxLevel: 4, maxLevelName: "危険", meshCount: 25, levelCounts: { "4": 25 }, municipalities: [{ code: "43208", name: "山鹿市", maxLevel: 4, meshCount: 25 }] }], baseTime: "2026-11-28T07:00:00+09:00", validTime: "2026-11-28T07:00:00+09:00", released: false, time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://www.jma.go.jp/bosai/risk/" }],
   ];
-  assert.equal(kinds.length, 21);
+  assert.equal(kinds.length, 22);
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
     assert.ok(embed.title, `${kind} の Embed にタイトルがある`);

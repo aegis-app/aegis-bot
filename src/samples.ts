@@ -9,6 +9,7 @@ EvacuationEvent,
 EventKind,
 FloodEvent,
 HeatEvent,
+HazardRiskEvent,
 LightningEvent,
 LinearRainEvent,
 NotifiableEvent,
@@ -50,7 +51,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全21種別）
+// 📌 /test で選べる種別（A2S の全22種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -317,6 +318,53 @@ forecast: false,
 released: false,
 time: "2099-01-01T10:00:00+09:00",
 sourceUrl: "https://www.jma.go.jp/bosai/nowc/",
+};
+}
+
+// 🌧️ 危険度分布のサンプル（熊本県・土砂災害で危険度4、洪水害で
+// 危険度3）。市区町村は実在の名称・コードを使い、危険度と
+// メッシュ数は表示確認用の架空の値にする
+export function sampleHazardRiskEvent(): HazardRiskEvent {
+return {
+...base,
+kind: "hazard-risk",
+key: "sample:hazard-risk:43",
+prefCode: "43",
+prefName: "熊本県",
+maxLevel: 4,
+maxLevelName: "危険",
+hazards: [
+{
+hazard: "land",
+hazardName: "土砂災害",
+maxLevel: 4,
+maxLevelName: "危険",
+meshCount: 110,
+levelCounts: { "2": 40, "3": 45, "4": 25 },
+municipalities: [
+{ code: "43208", name: "山鹿市", maxLevel: 4, meshCount: 25 },
+{ code: "43203", name: "人吉市", maxLevel: 3, meshCount: 45 },
+{ code: "43103", name: "熊本市西区", maxLevel: 2, meshCount: 40 },
+],
+},
+{
+hazard: "flood",
+hazardName: "洪水害",
+maxLevel: 3,
+maxLevelName: "警戒",
+meshCount: 85,
+levelCounts: { "2": 50, "3": 35 },
+municipalities: [
+{ code: "43208", name: "山鹿市", maxLevel: 3, meshCount: 35 },
+{ code: "43101", name: "熊本市中央区", maxLevel: 2, meshCount: 50 },
+],
+},
+],
+baseTime: "2099-01-01T10:00:00+09:00",
+validTime: "2099-01-01T10:00:00+09:00",
+released: false,
+time: "2099-01-01T10:00:00+09:00",
+sourceUrl: "https://www.jma.go.jp/bosai/risk/",
 };
 }
 
@@ -655,6 +703,8 @@ case "road-closure":
 return sampleRoadClosureEvent();
 case "lightning":
 return sampleLightningEvent();
+case "hazard-risk":
+return sampleHazardRiskEvent();
 }
 }
 
@@ -670,10 +720,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全21種別のいずれか / all）から投稿する
+// 📌 kind オプション（全22種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は23件）
+// 情報は解除側を加えた2件になるため、合計は24件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);

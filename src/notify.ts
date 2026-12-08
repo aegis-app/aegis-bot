@@ -45,9 +45,10 @@ import { buildPowerOutageEmbed } from "./embeds/power-outage.js";
 import { buildTelecomOutageEmbed } from "./embeds/telecom-outage.js";
 import { buildRoadClosureEmbed, buildRoadClosureBatchEmbed, roadClosureGroupLabel } from "./embeds/road-closure.js";
 import { buildLightningEmbed, buildLightningAllReleasedEmbed } from "./embeds/lightning.js";
+import { buildHazardRiskEmbed, buildHazardRiskAllReleasedEmbed } from "./embeds/hazard-risk.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全21種別）。
+// 🔄 イベントを Embed に変換する（全22種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -96,6 +97,8 @@ export function buildNotificationEmbed(
       return buildRoadClosureEmbed(event);
     case "lightning":
       return buildLightningEmbed(event);
+    case "hazard-risk":
+      return buildHazardRiskEmbed(event);
   }
 }
 
@@ -154,7 +157,7 @@ export interface MapProvider {
 }
 
 // 📌 全解除のまとめ通知の Embed（種別ごと）
-function allReleasedEmbed(kind: "warning" | "sediment" | "heat" | "lightning"): EmbedBuilder {
+function allReleasedEmbed(kind: "warning" | "sediment" | "heat" | "lightning" | "hazard-risk"): EmbedBuilder {
   switch (kind) {
     case "warning":
       return buildWarningAllReleasedEmbed();
@@ -164,6 +167,8 @@ function allReleasedEmbed(kind: "warning" | "sediment" | "heat" | "lightning"): 
       return buildHeatAllReleasedEmbed();
     case "lightning":
       return buildLightningAllReleasedEmbed();
+    case "hazard-risk":
+      return buildHazardRiskAllReleasedEmbed();
   }
 }
 
@@ -292,6 +297,10 @@ export class Notifier {
         // ⚡ 雷活動度は県単位の有効集合で、新規発生・活動度3以上へ
         // の上昇・全解除だけをトラッカーで通す
         return this.state.applyLightning(event, replay);
+      case "hazard-risk":
+        // 🌧️ 危険度分布は県単位の有効集合で、新規発生・危険度4以上
+        // への上昇・全解除だけをトラッカーで通す
+        return this.state.applyHazardRisk(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":
@@ -333,7 +342,7 @@ export class Notifier {
     this.dedupe.mark(event);
     if (decision.type === "skip") return;
     if (decision.type === "all-released") {
-      const kind = event.kind as "warning" | "sediment" | "heat" | "lightning";
+      const kind = event.kind as "warning" | "sediment" | "heat" | "lightning" | "hazard-risk";
       const targets = this.store.targetsForKind(kind);
       if (targets.length === 0) return;
       const embed = allReleasedEmbed(kind);
