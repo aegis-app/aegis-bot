@@ -30,6 +30,8 @@
 | `volcano-kirishima-20261130.png` | 霧島山（新燃岳）の降灰予報（`tests/volcano-map.test.ts` の実イベント相当） | 火山図（噴火警戒レベルの階段） |
 | `heat-wakayama-20260815.png` | 和歌山県の熱中症警戒アラート（`tests/weather-maps.test.ts` のイベント・区域・アメダス表） | 都道府県塗り＋地点マーカー |
 | `hazard-risk-kumamoto-20261208.png` | 2026-12-08 03:20 JST の危険度分布・熊本県（ハブの実フィクスチャ＝2026-12-07 18:20 UTC 実況フレームの実タイル群を、ハブの変換器そのもので集約した下書き。土砂災害・危険度「注意」が17市区町村） | 市区町村塗り＋キキクル凡例色＋災害種別パネル |
+| `marine-warning-nagasaki-20261203.png` | 2026-12-03 の長崎海上警報（実電文 VPZU53 を変換器で変換したイベント。海上風警報が長崎西海上・済州島西海上に発表中） | 海域塗り（段階色）＋警報名パネル |
+| `marine-forecast-nagasaki-20261203.png` | 2026-12-03 の長崎海上予報（実電文 VPZU51 を変換器で変換したイベント。予報海域4件・有効な海上濃霧警報つき） | 予報海域の塗り＋警報の段階色の重ね＋パネル |
 
 EEW 根室の細分区域マーカー点は本番でも導出できない（地域名のキーワードが
 観測点名に一致しないため）ため、本番と同じく震源＋区域塗りの画になっており、
@@ -80,6 +82,8 @@ npm run build && UPDATE_GOLDENS=1 node --test dist/tests/map-golden.test.js
 | `municipality-polygons-kumamoto-excerpt.json` | `municipality-polygons.json` | 熊本フレーム（経度 129.8–131.4 / 緯度 31.9–33.4）と交差する市区町村ポリゴン |
 | `municipalities-kumamoto.json` | `municipalities.json` | 熊本県（prefCode 43）の市区町村代表点 |
 | `hazard-risk-kumamoto-20261208.json` | ハブの実フィクスチャ（タイル群＋targetTimes） | 危険度分布・熊本県の下書き。マスターではなくイベント側のフィクスチャで、ハブ（aegis-alert-system）の `tests/fixtures/hazard-risk/` の実タイル群をハブの変換器（`aggregateHazardRiskTiles` ＋ `toHazardRiskDrafts`）で集約して得た実データ（集約値はハブのテストで独立実装と一致確認済み）。封筒フィールドはテスト側で付ける |
+| `marine-warning-nagasaki-20261203.json` / `marine-forecast-nagasaki-20261203.json` | aegis-lib-jma-xml の実電文フィクスチャ（VPZU53 / VPZU51、2026-12-03 取得） | 海上警報・海上予報のイベント下書き。マスターではなくイベント側のフィクスチャで、実電文 XML を変換器（`convertJmaXml`）で変換して得た実データ。封筒フィールドはテスト側で付ける |
+| `marine-areas-nagasaki.json` | ハブのマスター `marine-areas.json` | 長崎周辺の地方海上予報区4件（九州西方海上・済州島西海上・長崎西海上・女島南西海上）のポリゴン抜粋 |
 
 再抽出は `node tests/golden/extract-fixtures.mjs <マスターのディレクトリ>` で
 行う。マスター側が更新されて画が変わった場合は、変更内容を確認してから

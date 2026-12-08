@@ -26,7 +26,7 @@ import { createLogger, describeError } from "./log.js";
 // 🌊 A.E.G.I.S のエントリポイント。
 // Discord にログインし、A.A.S（A2S）へ SSE で接続して、防災情報の
 // 通知を購読チャンネルへ届ける。情報源は A.A.S のみ。
-// フェーズ2: 全23種別の通知、地震・EEW・津波への地図添付、
+// フェーズ2: 全25種別の通知、地震・EEW・津波への地図添付、
 // /monitor・/stats、日刊地震サマリー（毎朝7時）。
 
 // 📝 ログはコンポーネント付き（Aegis Bot 共通仕様 §8）。本体は main、

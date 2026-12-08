@@ -32,6 +32,8 @@ import { buildForecastTablePng } from "../src/maps/forecast-table.js";
 import { buildVolcanoMapPng } from "../src/maps/volcano-map.js";
 import { buildHeatMapPng, type AmedasMaster } from "../src/maps/heat-map.js";
 import { buildHazardRiskMapPng } from "../src/maps/hazard-risk-map.js";
+import { buildMarineForecastMapPng, buildMarineWarningMapPng } from "../src/maps/marine-map.js";
+import { marineAreaRegions, type MarineAreasMaster } from "../src/maps/marine-areas.js";
 import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
 import {
   findCapital,
@@ -48,6 +50,8 @@ import type {
   EewEvent,
   HazardRiskEvent,
   HeatEvent,
+  MarineForecastEvent,
+  MarineWarningEvent,
   QuakeEvent,
   RiverEvent,
   TsunamiEvent,
@@ -102,6 +106,27 @@ const hazardMunicipalities = (jload(FIXTURE_DIR, "municipalities-kumamoto.json")
 const hazardPolygons = (
   jload(FIXTURE_DIR, "municipality-polygons-kumamoto-excerpt.json") as MunicipalityPolygonsMaster
 ).municipalities;
+// 🌊 海上警報・海上予報の実電文（2026-12-03 気象庁 XML、
+// VPZU51 長崎海上予報・VPZU53 長崎海上警報。変換器の
+// フィクスチャから生成）と、海上マスタの長崎周辺抜粋
+const marineWarningNagasaki = {
+  source: "jma-xml",
+  sources: ["jma-xml"],
+  receivedAt: "2026-12-03T00:00:00.000Z",
+  updatedAt: "2026-12-03T00:00:00.000Z",
+  ...(jload(FIXTURE_DIR, "marine-warning-nagasaki-20261203.json") as object),
+} as MarineWarningEvent;
+const marineForecastNagasaki = {
+  source: "jma-xml",
+  sources: ["jma-xml"],
+  receivedAt: "2026-12-03T00:00:00.000Z",
+  updatedAt: "2026-12-03T00:00:00.000Z",
+  ...(jload(FIXTURE_DIR, "marine-forecast-nagasaki-20261203.json") as object),
+} as MarineForecastEvent;
+const marineRegions = marineAreaRegions(
+  jload(FIXTURE_DIR, "marine-areas-nagasaki.json") as MarineAreasMaster,
+);
+assert.ok(marineRegions);
 
 // ------------------------------------------
 // 🎯 固定イベント群
@@ -579,6 +604,20 @@ const CASES: GoldenCase[] = [
     id: "hazard-risk-kumamoto-20261208",
     guards: "危険度分布図（市区町村塗り＋キキクル凡例色）の全面",
     render: () => buildHazardRiskMapPng(hazardRiskKumamoto, hazardMunicipalities, hazardPolygons),
+  },
+  {
+    // 🌊 2026-12-03 の長崎海上警報（VPZU53）: 強風・濃霧の
+    // 海域塗り（段階色）と、未収録名の件数注記
+    id: "marine-warning-nagasaki-20261203",
+    guards: "海上警報図（海域塗り＋段階色＋凡例）の全面",
+    render: () => buildMarineWarningMapPng(marineWarningNagasaki, marineRegions),
+  },
+  {
+    // 🌊 2026-12-03 の長崎海上予報（VPZU51）: 予報海域の
+    // 塗りと、有効な海上警報の段階色の重ね
+    id: "marine-forecast-nagasaki-20261203",
+    guards: "海上予報図（予報海域塗り＋警報の段階色の重ね）の全面",
+    render: () => buildMarineForecastMapPng(marineForecastNagasaki, marineRegions),
   },
 ];
 

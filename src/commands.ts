@@ -52,7 +52,7 @@ export interface CommandContext {
   // 🕐 Bot の起動時刻（/monitor の稼働時間表示用）
   startedAt: number;
   // 🔢 有効集合型の現在件数（/monitor 用）
-  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number };
+  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number };
   // 📡 /test 用の送信境界と地図生成（実際のパイプラインを通すため）
   sender: ChannelSender;
   // 📍 地図生成（任意。実際のパイプラインを通すため）
@@ -104,10 +104,12 @@ export const KIND_LABELS: Record<string, string> = {
   lightning: "雷活動度",
   "hazard-risk": "危険度分布",
   "fdma-report": "災害被害報",
+  "marine-warning": "海上警報",
+  "marine-forecast": "海上予報",
   "forecast-daily": "天気日報",
 };
 
-// 📌 /subscribe から切り替えられる種別（Bot が通知する全23種別）
+// 📌 /subscribe から切り替えられる種別（Bot が通知する全25種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 
 // 📌 /subscribe のサブコマンドが扱う対象。イベント種別
@@ -132,7 +134,7 @@ export const SUBSCRIBE_GROUPS: {
   kinds: SubscribableKind[];
 }[] = [
   { name: "earthquake", label: "地震・火山", kinds: ["quake", "eew", "quake-advisory", "volcano"] },
-  { name: "tsunami", label: "津波・海洋", kinds: ["tsunami"] },
+  { name: "tsunami", label: "津波・海洋", kinds: ["tsunami", "marine-warning", "marine-forecast"] },
   {
     name: "weather",
     label: "気象",
@@ -227,11 +229,11 @@ export const commandDefinitions = [
     .addStringOption((o) =>
       o
         .setName("kind")
-        .setDescription("投稿するテスト通知の種類")
-        .addChoices(
-          { name: "すべて", value: "all" },
-          ...EVENT_KINDS.map((kind) => ({ name: KIND_LABELS[kind], value: kind })),
-        ),
+        .setDescription("投稿するテスト通知の種類（省略するとすべて）")
+        // 📌 選択肢の静的列挙は Discord の上限（25件）に達した
+        // （25種別＋「すべて」で26件）ため、オートコンプリート
+        // へ切り替えた（2026-12-09 の判断記録）
+        .setAutocomplete(true),
     ),
 ];
 
@@ -588,11 +590,38 @@ export async function handleForecastAutocomplete(
   await interaction.respond(choices);
 }
 
+// /test の種別オートコンプリート。候補は「すべて」＋全種別で、
+// 入力に合うもの（表示名か種別 ID に含むもの）を最大25件返す。
+// 入力が空のときは種別25件だけを返す（「すべて」は種別を
+// 省略した場合と同じで、入力を始めれば候補に出る）
+export function testKindAutocompleteChoices(focused: string): { name: string; value: string }[] {
+  const all = [
+    { name: "すべて", value: "all" },
+    ...EVENT_KINDS.map((kind) => ({ name: KIND_LABELS[kind], value: kind })),
+  ];
+  const q = focused.trim().toLowerCase();
+  if (q === "") return all.slice(1);
+  return all
+    .filter((c) => c.name.toLowerCase().includes(q) || c.value.toLowerCase().includes(q))
+    .slice(0, 25);
+}
+
+export async function handleTestKindAutocomplete(
+  interaction: AutocompleteInteraction,
+): Promise<void> {
+  const focused = interaction.options.getFocused();
+  await interaction.respond(testKindAutocompleteChoices(focused));
+}
+
 // オートコンプリートの振り分け（/forecast の地点と、/subscribe
-// weather forecast-daily の地点が対象。どちらも県庁所在地の候補）
+// weather forecast-daily の地点が対象。どちらも県庁所在地の候補。
+// /test の種別も対象）
 export async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
   if (interaction.commandName === "forecast") {
     return handleForecastAutocomplete(interaction);
+  }
+  if (interaction.commandName === "test") {
+    return handleTestKindAutocomplete(interaction);
   }
   if (interaction.commandName === "subscribe") {
     const focused = interaction.options.getFocused(true);
@@ -640,7 +669,7 @@ async function handleMonitor(
     { name: "購読チャンネル", value: `${ctx.store.size} 件`, inline: true },
     {
       name: "現在有効な警報等（Bot 把握分）",
-      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害`,
+      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害 / 海上警報 ${active.marineWarning} 系列`,
     },
   );
   try {

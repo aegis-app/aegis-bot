@@ -26,6 +26,8 @@ import type {
   LightningEvent,
   HazardRiskEvent,
   LinearRainEvent,
+  MarineForecastEvent,
+  MarineWarningEvent,
   NotifiableEvent,
   PowerOutageEvent,
   QuakeEvent,
@@ -64,6 +66,8 @@ import { buildWarningMapPng } from "./warning-map.js";
 import { buildPowerOutageMapPng } from "./power-outage-map.js";
 import { buildLightningMapPng } from "./lightning-map.js";
 import { buildHazardRiskMapPng } from "./hazard-risk-map.js";
+import { marineAreaRegions, type MarineAreasMaster } from "./marine-areas.js";
+import { buildMarineForecastMapPng, buildMarineWarningMapPng } from "./marine-map.js";
 import { buildTelecomOutageMapPng } from "./telecom-outage-map.js";
 import { buildWeatherInfoMapPng } from "./weather-info-map.js";
 import { describeError, type LogFn } from "../log.js";
@@ -153,6 +157,14 @@ export class MapService implements MapProvider {
       }
     }
     return Object.keys(valid).length > 0 ? valid : null;
+  }
+
+  // 🚢 地方海上予報区ポリゴン（marine-areas）を海域名キーの
+  // 区域表として用意する。マスターが引けない・使える海域が
+  // 無ければ null（海上系の地図は付けない）
+  private async marineRegions(): Promise<RegionPolygons | null> {
+    const data = (await this.masterCache.get("marine-areas")) as MarineAreasMaster | null;
+    return marineAreaRegions(data);
   }
 
   // 🗺️ 地図を生成する。実際の描画は直列化キューを通して
@@ -313,6 +325,18 @@ export class MapService implements MapProvider {
           await this.municipalityPolygons(),
         );
         return png ? { name: "hazard-risk-map.png", data: png } : null;
+      }
+      if (event.kind === "marine-warning") {
+        const regions = await this.marineRegions();
+        if (!regions) return null;
+        const png = await buildMarineWarningMapPng(event as MarineWarningEvent, regions);
+        return png ? { name: "marine-warning-map.png", data: png } : null;
+      }
+      if (event.kind === "marine-forecast") {
+        const regions = await this.marineRegions();
+        if (!regions) return null;
+        const png = await buildMarineForecastMapPng(event as MarineForecastEvent, regions);
+        return png ? { name: "marine-forecast-map.png", data: png } : null;
       }
       if (event.kind === "telecom-outage") {
         const regions = await this.regionPolygons();
