@@ -35,25 +35,26 @@ inventory and the decision log.
 
 ## Features
 
-- **23 event kinds** (the A.A.S hub provides 31 in total; the other
-  8 are hub-only): quake, EEW, tsunami, weather warnings,
+- **25 event kinds** (the A.A.S hub provides 31 in total; the other
+  6 are hub-only): quake, EEW, tsunami, weather warnings,
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
   heatstroke alerts, evacuation information, quake advisories,
   weather information, power outage information, telecom
   outage information, road closure information, lightning
-  activity, hazard risk distribution, and disaster damage
-  reports. Each kind declares a subscription default: kinds are on
+  activity, hazard risk distribution, disaster damage
+  reports, marine warnings, and marine forecasts. Each kind declares a subscription default: kinds are on
   by default for channels that never configured them, except
-  lightning activity, hazard risk distribution, and disaster
-  damage reports, which are off by default and only delivered
+  lightning activity, hazard risk distribution, disaster
+  damage reports, marine warnings, and marine forecasts, which are off by default and only delivered
   to channels that explicitly enable it
-- **Report-style map images** (1280×720) for all 17 kinds — quakes,
+- **Report-style map images** (1280×720) for all 19 kinds — quakes,
   EEW, tsunamis, volcanoes, weather warnings, tornado advisories,
   record-breaking short-duration heavy rain, linear rain bands,
   heatstroke alerts, flood forecasts, typhoons, river observations,
   dam observations, sediment disaster alerts, evacuation
-  information, lightning activity, and hazard risk distribution — whenever the affected area
+  information, lightning activity, hazard risk distribution,
+  marine warnings, and marine forecasts — whenever the affected area
   or coordinates can be
   determined; rendered with @napi-rs/canvas and bundled fonts;
   coordinates are never altered, only marker placement is adjusted
@@ -80,14 +81,14 @@ inventory and the decision log.
 
 | Command | Description | Notes |
 |---|---|---|
-| `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 23 kinds), grouped by category (`earthquake` / `tsunami` / `weather` / `water` / `infrastructure`); the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. Command and subcommand group names are English; descriptions and replies are in Japanese, and all replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
+| `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 25 kinds), grouped by category (`earthquake` / `tsunami` / `weather` / `water` / `infrastructure`); the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. Command and subcommand group names are English; descriptions and replies are in Japanese, and all replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
 | `/unsubscribe` | Stop notifications in this channel | The command name is English; the description and replies are in Japanese, and replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
 | `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of 12 master datasets (a fixed subset of the 67 datasets the hub serves; the index is re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
 | `/forecast` | Compare weather forecasts from multiple sources (JMA official, ECMWF, GFS, and the JMA model) for a prefectural capital, today and tomorrow | Fetched directly from the JMA forecast JSON and Open-Meteo (not via A.A.S); Japanese profile only |
 | `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
 | `/stats` | Show quake statistics for the retention window (up to 72 hours) | Counts, maximum intensity, per-intensity counts |
-| `/test` | Post sample notifications to this channel (display check) | Kind: any of the 23 kinds / all (25 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
+| `/test` | Post sample notifications to this channel (display check) | Kind: any of the 25 kinds / all (27 posts for all). Requires the Manage Channel permission. Samples are fictional and clearly marked as tests |
 | `/help` | Show usage | |
 
 ## Requirements
