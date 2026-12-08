@@ -243,8 +243,9 @@ test("buildNotificationEmbed: 全種別を振り分けられる", () => {
     ["marine-warning", { ...BASE, kind: "marine-warning", key: "k", category: "local", office: "長崎地方気象台", title: "長崎海上気象", areas: ["長崎西海上"], warnings: [{ name: "海上風警報", code: "20", areas: ["長崎西海上"] }], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", validUntil: null, headline: "海上風警報（長崎西海上）", text: "" }],
     ["marine-forecast", { ...BASE, kind: "marine-forecast", key: "k", office: "長崎地方気象台", title: "長崎海上気象", areas: ["長崎西海上"], warnings: [], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", targetDateTime: null, validUntil: null, headline: "長崎海上気象", text: "" }],
     ["outlook", { ...BASE, kind: "outlook", key: "k", category: "seasonal", office: "気象庁本庁", title: "全般1か月予報", areas: ["全国"], reportDatetime: "2026-11-28T07:00:00+09:00", time: "2026-11-28T07:00:00+09:00", targetDateTime: "2026-11-30T00:00:00+09:00", validUntil: null, headline: "期間の前半は、気温がかなり高くなる見込みです。", text: "平均気温は、高い確率70％です。" }],
+    ["tide", { ...BASE, kind: "tide", key: "tide:102331", stationCode: "102331", stationName: "函館", operatorType: "jma", operatorName: "気象庁", address: "北海道 函館市 海岸町", lat: 41.78167, lon: 140.72472, cityCode: "0120200", cityName: "函館市", warningAreaCode: "01701200", standardLevel4Cm: 130, standardLevel5Cm: 180, standardState: "above-level4", observedAt: "2026-11-28T07:00:00+09:00", levelCm: 145, astroCm: 83, departureCm: 62, maxLevelCm: 145, maxDepartureCm: 62, time: "2026-11-28T07:00:00+09:00", sourceUrl: "https://www.jma.go.jp/bosai/tidelevel/data/tide/tide_obs_20261128_102331.json" }],
   ];
-  assert.equal(kinds.length, 26);
+  assert.equal(kinds.length, 27);
   for (const [kind, event] of kinds) {
     const embed = buildNotificationEmbed(event as never).toJSON();
     assert.ok(embed.title, `${kind} の Embed にタイトルがある`);

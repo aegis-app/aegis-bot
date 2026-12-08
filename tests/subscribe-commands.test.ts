@@ -39,7 +39,7 @@ assert.ok(cmd);
 return cmd as unknown as OptionJson & { options?: OptionJson[]};
 }
 
-test("/subscribe 定義: 5グループ＋list サブコマンドで、全26種別＋天気日報がちょうど1回ずつ現れる", () => {
+test("/subscribe 定義: 5グループ＋list サブコマンドで、全27種別＋天気日報がちょうど1回ずつ現れる", () => {
 const cmd = subscribeJson();
 const top = cmd.options?? [];
 // 📌 Discord の上限（25件/階層）に収まる
@@ -157,7 +157,7 @@ store,
 a2s: {} as CommandContext["a2s"],
 getMaster: () => ({ index: []}) as unknown as ReturnType<CommandContext["getMaster"]>,
 startedAt: Date.now(),
-getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0, hazardRisk: 0, fdmaReport: 0, marineWarning: 0, outlook: 0 }),
+getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0, hazardRisk: 0, fdmaReport: 0, marineWarning: 0, outlook: 0, tide: 0 }),
 sender: { send: async () => ({ id: "m1"})} as unknown as CommandContext["sender"],
 };
 }

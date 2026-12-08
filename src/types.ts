@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う26種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う27種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -36,7 +36,8 @@ export type EventKind =
   | "fdma-report"
   | "marine-warning"
   | "marine-forecast"
-  | "outlook";
+  | "outlook"
+  | "tide";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -65,6 +66,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "marine-warning",
   "marine-forecast",
   "outlook",
+  "tide",
 ];
 
 // ------------------------------------------
@@ -1197,7 +1199,66 @@ export interface OutlookEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全26種別）
+// 🌊 潮位観測情報
+// ------------------------------------------
+// 📌 気象庁「潮位観測情報」の観測点ごとの最新値。河川・ダムと
+// 同じ「最新値の参照データ」型で、観測点の数だけ常時存在し、
+// 10分間隔で値が更新される（ハブ判断記録 35）。イベントの発生・
+// 終了の概念はなく、基準潮位との位置づけ（standardState）の
+// 遷移だけが節目になる（判断記録は DESIGN.md）
+
+// 🌊 潮位の基準との位置づけ。区域に基準潮位が無い場合は
+// "unknown"、基準未満は "below"、level4（警報級）以上は
+// "above-level4"、level5（特別警報級）以上は "above-level5"
+export type TideStandardState = "above-level5" | "above-level4" | "below" | "unknown";
+
+export interface TideEvent extends A2sEventBase {
+  kind: "tide";
+  // 🔢 観測点コード（例: 函館 "102331"）。同一視キーは
+  // "tide:<観測点コード>"
+  stationCode: string;
+  // 🗾 観測点名
+  stationName: string;
+  // 🏢 運営主体の種別コード（jma / phb / jcg など出典の表記）
+  operatorType: string;
+  // 🏢 運営主体名（気象庁 / 国土交通省港湾局 / 海上保安庁 など）
+  operatorName: string;
+  // 📍 住所（出典の表記のまま）
+  address: string;
+  // 📍 緯度・経度
+  lat: number;
+  lon: number;
+  // 🏙️ 所在市町村コード（class20）と名称
+  cityCode: string;
+  cityName: string;
+  // ⚠️ 高潮警報区域コード（class30）
+  warningAreaCode: string;
+  // ⚠️ 区域の基準潮位（cm）。level4 = 警報級、level5 = 特別
+  // 警報級。区域に基準が無い場合は null
+  standardLevel4Cm: number | null;
+  standardLevel5Cm: number | null;
+  // ⚠️ 最新潮位と基準の位置づけ
+  standardState: TideStandardState;
+  // 🕐 最新の観測時刻（ISO 8601）
+  observedAt: string;
+  // 🔢 最新の観測潮位（cm、観測点の基準面。多くは TP）
+  levelCm: number;
+  // 🔢 最新の天文潮位（cm。観測潮位 − 偏差で復元した値）
+  astroCm: number;
+  // 🔢 最新の潮位偏差（cm）
+  departureCm: number;
+  // 🔢 その日（JST）の最大の観測潮位（cm）
+  maxLevelCm: number;
+  // 🔢 その日（JST）の最大の潮位偏差（cm）
+  maxDepartureCm: number;
+  // 🕐 代表時刻（= observedAt）
+  time: string;
+  // 🌐 出典（観測値 JSON）の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全27種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -1225,7 +1286,8 @@ export type NotifiableEvent =
   | FdmaReportEvent
   | MarineWarningEvent
   | MarineForecastEvent
-  | OutlookEvent;
+  | OutlookEvent
+  | TideEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;

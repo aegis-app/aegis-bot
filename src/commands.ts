@@ -52,7 +52,7 @@ export interface CommandContext {
   // 🕐 Bot の起動時刻（/monitor の稼働時間表示用）
   startedAt: number;
   // 🔢 有効集合型の現在件数（/monitor 用）
-  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number };
+  getActiveCounts: () => { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number; tide: number };
   // 📡 /test 用の送信境界と地図生成（実際のパイプラインを通すため）
   sender: ChannelSender;
   // 📍 地図生成（任意。実際のパイプラインを通すため）
@@ -107,10 +107,11 @@ export const KIND_LABELS: Record<string, string> = {
   "marine-warning": "海上警報",
   "marine-forecast": "海上予報",
   outlook: "見通し情報",
+  tide: "潮位観測情報",
   "forecast-daily": "天気日報",
 };
 
-// 📌 /subscribe から切り替えられる種別（Bot が通知する全26種別）
+// 📌 /subscribe から切り替えられる種別（Bot が通知する全27種別）
 const SUBSCRIBABLE_KINDS: NotifyKind[] = [...NOTIFY_KINDS];
 
 // 📌 /subscribe のサブコマンドが扱う対象。イベント種別
@@ -135,7 +136,7 @@ export const SUBSCRIBE_GROUPS: {
   kinds: SubscribableKind[];
 }[] = [
   { name: "earthquake", label: "地震・火山", kinds: ["quake", "eew", "quake-advisory", "volcano"] },
-  { name: "tsunami", label: "津波・海洋", kinds: ["tsunami", "marine-warning", "marine-forecast"] },
+  { name: "tsunami", label: "津波・海洋", kinds: ["tsunami", "marine-warning", "marine-forecast", "tide"] },
   {
     name: "weather",
     label: "気象",
@@ -472,7 +473,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
         "`/help` — このヘルプを表示する",
         "",
-        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 指定河川洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 顕著な大雨に関する情報 / 火山情報 / 河川情報 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報 / 道路規制情報 / 雷活動度 / 危険度分布 / 災害被害報（雷活動度・危険度分布・災害被害報は既定は OFF で、/subscribe で有効化したチャンネルだけに通知します）",
+        "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 指定河川洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 顕著な大雨に関する情報 / 火山情報 / 河川情報 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報 / 道路規制情報 / 雷活動度 / 危険度分布 / 災害被害報 / 潮位観測情報（雷活動度・危険度分布・災害被害報・潮位観測情報は既定は OFF で、/subscribe で有効化したチャンネルだけに通知します）",
         "全種別の通知に、対象地域や河川・座標などの位置情報を特定できる場合は地図画像（レポート形式）が付きます。位置を特定できない場合はテキストのみで通知します。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。天気日報を有効にしたチャンネルには、毎朝7時にその地点の天気予報くらべも投稿します。",
         "出典: 気象庁・P2P地震情報｜A.A.S 編集電文",
       ].join("\n"),
@@ -670,7 +671,7 @@ async function handleMonitor(
     { name: "購読チャンネル", value: `${ctx.store.size} 件`, inline: true },
     {
       name: "現在有効な警報等（Bot 把握分）",
-      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害 / 海上警報 ${active.marineWarning} 系列 / 見通し ${active.outlook} 系列`,
+      value: `警報・注意報 ${active.warning} 区域 / 土砂 ${active.sediment} 市町村 / 熱中症 ${active.heat} 区域 / 雷 ${active.lightning} 県 / 危険度 ${active.hazardRisk} 県 / 被害報 ${active.fdmaReport} 災害 / 海上警報 ${active.marineWarning} 系列 / 見通し ${active.outlook} 系列 / 潮位 ${active.tide} 観測点`,
     },
   );
   try {

@@ -35,6 +35,7 @@ import type {
   RiverEvent,
   SedimentEvent,
   TelecomOutageEvent,
+  TideEvent,
   TornadoEvent,
   TsunamiEvent,
   TyphoonEvent,
@@ -68,6 +69,7 @@ import { buildLightningMapPng } from "./lightning-map.js";
 import { buildHazardRiskMapPng } from "./hazard-risk-map.js";
 import { marineAreaRegions, type MarineAreasMaster } from "./marine-areas.js";
 import { buildMarineForecastMapPng, buildMarineWarningMapPng } from "./marine-map.js";
+import { buildTideMapPng } from "./tide-map.js";
 import { buildTelecomOutageMapPng } from "./telecom-outage-map.js";
 import { buildWeatherInfoMapPng } from "./weather-info-map.js";
 import { describeError, type LogFn } from "../log.js";
@@ -337,6 +339,12 @@ export class MapService implements MapProvider {
         if (!regions) return null;
         const png = await buildMarineForecastMapPng(event as MarineForecastEvent, regions);
         return png ? { name: "marine-forecast-map.png", data: png } : null;
+      }
+      if (event.kind === "tide") {
+        // 🌊 潮位は観測点の座標をイベント自身が持つため、
+        // マスター引きなしでマーカー地図を描く
+        const png = await buildTideMapPng(event as TideEvent);
+        return png ? { name: "tide-map.png", data: png } : null;
       }
       if (event.kind === "telecom-outage") {
         const regions = await this.regionPolygons();

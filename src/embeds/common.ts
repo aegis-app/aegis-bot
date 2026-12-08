@@ -25,6 +25,11 @@ export const HEAT_FOOTER = "出典: 環境省熱中症予防情報サイトか�
 // A.A.S が取り込む。詳細へのリンクは Embed の出典フィールドに置く）
 export const EVACUATION_FOOTER = "出典: 都道府県防災ポータル｜A.A.S 編集電文";
 
+// 🌊 潮位観測情報（気象庁が観測点網（気象庁・国土交通省港湾局・
+// 海上保安庁等）の観測値を集約して公開する「潮位観測情報」。
+// 運営主体は観測点ごとに Embed の項目で示す）
+export const TIDE_FOOTER = "出典: 気象庁 潮位観測情報｜A.A.S 編集電文";
+
 import type { EmbedBuilder } from "discord.js";
 
 // ------------------------------------------

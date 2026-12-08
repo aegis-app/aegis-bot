@@ -19,6 +19,8 @@ import type {
   SedimentEvent,
   TelecomOutageEvent,
   TelecomOutageStatus,
+  TideEvent,
+  TideStandardState,
   WarningEvent,
   WeatherInfoEvent,
 } from "./types.js";
@@ -64,6 +66,13 @@ import type {
 //   抑える。早期注意情報（possibility）は定時電文として全官署
 //   から1日3回出る常設型で節目にならないため通知しない
 //   （2026-12-09 の判断記録）
+// - tide: 観測点ごとの最新値型（参照データ）。発生・終了の
+//   概念が無いため、観測点ごとの standardState（基準潮位との
+//   位置づけ）の遷移だけを節目とする: 警報級以上への上昇
+//   （初回の超過と、警報級→特別警報級への格上げ）と、超過を
+//   見ていた観測点が基準未満へ戻った回復だけを通知し、同程度
+//   の更新・格下げ・通常の満干潮は抑える（2026-12-09 の
+//   判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -209,6 +218,25 @@ export function outlookSeriesKey(
 // の同じ周期の再発表は初回として再通知されうるが、周期の
 // 残り時間内に上限へ達する運用は想定しない）
 const OUTLOOK_MAX_SERIES = 1000;
+
+// 🌊 潮位の基準との位置づけの段階（遷移判定用）。基準潮位は
+// ハブが区域ごとに持つ公式値（standardLevel4Cm /
+// standardLevel5Cm）で、位置づけ（standardState）もハブが
+// 判定済みのため、Bot 側は閾値を独自に作らず状態の順序だけ
+// を使う。"below"（基準未満）と "unknown"（区域に基準が無い）は
+// ともに「超過していない」として同じ段階に置く（回復の通知は
+// "below" への遷移でだけ出し、"unknown" への遷移は基準の
+// 有無の変化として静かに記録だけする。applyTide 参照）
+export function tideStandardRank(state: TideStandardState): number {
+  switch (state) {
+    case "above-level5":
+      return 2;
+    case "above-level4":
+      return 1;
+    default:
+      return 0;
+  }
+}
 
 // 📶 通信障害の深刻度（状態比較用。recovered は配信専用の終端で
 // 深刻度比較の対象にしない）
@@ -492,6 +520,11 @@ export class EventStateTracker {
   // 再起動すると再生分から再構築される。早期注意情報の系列は
   // 保持しない（通知しないため）
   private outlooks = new Set<string>();
+  // 🌊 潮位の観測点ごとの前回の基準段階（tideStandardRank）。
+  // メモリ上のみで、再起動すると再生分から再構築される。
+  // 観測点はハブの保持上限（200点）に収まる有限集合のため
+  // 間引きは持たない
+  private tides = new Map<string, number>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -536,7 +569,11 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number; tide: number } {
+    // 🌊 潮位は「現在、警報級以上の基準を超過している観測点数」
+    // を数える（保持している観測点の総数ではない）
+    let tide = 0;
+    for (const rank of this.tides.values()) if (rank >= 1) tide++;
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
@@ -546,6 +583,7 @@ export class EventStateTracker {
       fdmaReport: this.fdmaReports.size,
       marineWarning: this.marineWarnings.size,
       outlook: this.outlooks.size,
+      tide,
     };
   }
 
@@ -715,6 +753,51 @@ export class EventStateTracker {
     }
     if (replay) return SKIP;
     return seen ? SKIP : { type: "notify", change: "publish" };
+  }
+
+  // 🌊 潮位観測情報の通知判定（2026-12-09 の判断記録）。潮位は
+  // 観測点ごとの最新値型（参照データ）で、イベントの発生・終了
+  // の概念が無く、10分間隔で全観測点の値が更新され続ける。
+  // そのまま流すと常時データで埋まるため、観測点ごとの
+  // standardState（基準潮位との位置づけ）の遷移だけを節目と
+  // して通す:
+  // - 警報級以上への上昇（基準未満・基準なしから警報級以上に
+  //   入った初回の超過と、警報級→特別警報級への格上げ）だけを
+  //   通知する。基準はハブが持つ区域の公式値で判定済みの
+  //   standardState をそのまま使う（Bot 側で閾値は作らない）
+  // - 超過を見ていた観測点が基準未満（below）へ戻った回復は、
+  //   その観測点について1回だけ通知する（系列の締めとして。
+  //   見直しレポートは回復を無音とする案だったが、節目として
+  //   実施形態に含める形にした。超過を見ていない観測点の
+  //   below は日常の満干潮であり通知しない）
+  // - 同段階の更新（潮位の値だけが動く通常の満干潮を含む）、
+  //   特別警報級→警報級への格下げ、"unknown"（基準なし）への
+  //   遷移は抑える
+  // - warning 種別（高潮警報・注意報）とは独立のオプトイン
+  //   （既定 OFF）であり、購読は重ねて選べる（二重通知の
+  //   許容は購読側の選択に委ねる）
+  // 📌 比較基準（観測点ごとの前回段階）はメモリ上のみ。再起動
+  // すると記録は消えるが、再生分から再構築されるため、継続中
+  // の超過が初回として再通知されることはない（有効集合型と
+  // 同じ作法）
+  applyTide(e: TideEvent, replay: boolean): TrackDecision {
+    const key = e.stationCode || eventIdentity(e);
+    const prev = this.tides.get(key);
+    const rank = tideStandardRank(e.standardState);
+    this.tides.set(key, rank);
+    if (replay) return SKIP;
+    if (rank >= 1) {
+      if (prev === undefined || prev === 0) return { type: "notify", change: "publish" };
+      if (rank > prev) return { type: "notify", change: "change" };
+      return SKIP;
+    }
+    // 📌 回復は、超過を見ていた観測点が "below" へ戻った場合
+    // だけ通す。"unknown" への遷移は基準の有無の変化であり、
+    // 実測の回復ではないため静かに記録だけする
+    if (prev !== undefined && prev >= 1 && e.standardState === "below") {
+      return { type: "notify", change: "change" };
+    }
+    return SKIP;
   }
 
   // 🚢 海上警報の通知判定（2026-12-09 の判断記録）。海上警報は

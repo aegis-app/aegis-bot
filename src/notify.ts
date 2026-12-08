@@ -50,9 +50,10 @@ import { buildFdmaReportEmbed } from "./embeds/fdma-report.js";
 import { buildMarineWarningEmbed } from "./embeds/marine-warning.js";
 import { buildMarineForecastEmbed } from "./embeds/marine-forecast.js";
 import { buildOutlookEmbed } from "./embeds/outlook.js";
+import { buildTideEmbed } from "./embeds/tide.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全25種別）。
+// 🔄 イベントを Embed に変換する（全27種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -111,6 +112,8 @@ export function buildNotificationEmbed(
       return buildMarineForecastEmbed(event);
     case "outlook":
       return buildOutlookEmbed(event);
+    case "tide":
+      return buildTideEmbed(event, change);
   }
 }
 
@@ -328,6 +331,11 @@ export class Notifier {
         // 初回だけをトラッカーで通す。早期注意情報は定時電文の
         // 常設型のためトラッカーで常に抑える
         return this.state.applyOutlook(event, replay);
+      case "tide":
+        // 🌊 潮位観測情報は観測点ごとの最新値型で、基準潮位との
+        // 位置づけ（standardState）が警報級以上へ上がった遷移と
+        // 超過からの回復だけをトラッカーで通す
+        return this.state.applyTide(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":
