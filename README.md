@@ -35,7 +35,7 @@ inventory and the decision log.
 
 ## Features
 
-- **20 event kinds** (the A.A.S hub provides 29 in total; the other 9
+- **20 event kinds** (the A.A.S hub provides 31 in total; the other 11
   are hub-only): quake, EEW, tsunami, weather warnings,
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
@@ -75,7 +75,7 @@ inventory and the decision log.
 |---|---|---|
 | `/subscribe` | Toggle notifications per kind in this channel | One subcommand per kind (all 20 kinds), grouped by category (`earthquake` / `tsunami` / `weather` / `water` / `infrastructure`); the quake subcommand also takes the minimum intensity. `/subscribe list` shows the current per-kind state. Command and subcommand group names are English; descriptions and replies are in Japanese, and all replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
 | `/unsubscribe` | Stop notifications in this channel | The command name is English; the description and replies are in Japanese, and replies are ephemeral (visible only to the invoker). Requires the Manage Channel permission |
-| `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of 12 master datasets (a fixed subset of the 66 datasets the hub serves; the index is re-fetched at invocation) |
+| `/status` | Show the A.A.S connection state and this channel's subscription | Includes the counts of 12 master datasets (a fixed subset of the 67 datasets the hub serves; the index is re-fetched at invocation) |
 | `/quake` | Show the latest earthquake information | Fetched from the A2S REST API |
 | `/forecast` | Compare weather forecasts from multiple sources (JMA official, ECMWF, GFS, and the JMA model) for a prefectural capital, today and tomorrow | Fetched directly from the JMA forecast JSON and Open-Meteo (not via A.A.S); Japanese profile only |
 | `/monitor` | Show A.A.S status (version, EEW delivery, ingest paths, retained counts) and bot status | |
