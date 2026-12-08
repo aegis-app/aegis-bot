@@ -9,7 +9,8 @@
 import { EmbedBuilder } from "discord.js";
 import { classifyRegion, REGION_NAMES_EN } from "../regions.js";
 import { DEFAULT_MIN_MAGNITUDE, type Subscription } from "../store.js";
-import type { QuakeEvent } from "../types.js";
+import type { QuakeEvent, TsunamiEvent } from "../types.js";
+import { ptwcInstructionText, tsunamiColor } from "../embeds/tsunami.js";
 import { quakeOriginMs } from "./types.js";
 
 // 📌 警報以外の Embed（status・latest・help）のフッター。
@@ -44,10 +45,11 @@ const SOURCE_NAMES: Record<string, string> = {
   bmkg: "BMKG",
   cwa: "Taiwan CWA",
   p2p: "JMA",
-  // 📌 DMDSS 経路は気象庁の電文を運ぶため、P2P 経路と同じ機関名
+  // DMDSS 経路は気象庁の電文を運ぶため、P2P 経路と同じ機関名
   // にする（本体側の attribution と同じ扱い）。この項目が無いと
   // 経路 ID がそのまま表示に出てしまった
   dmdss: "JMA",
+  ptwc: "PTWC",
 };
 
 // 📡 Sources フィールド用の機関表示名。
@@ -129,6 +131,126 @@ export function buildAlertEmbed(event: QuakeEvent): EmbedBuilder {
 }
 
 // ------------------------------------------
+// PTWC 津波速報の Embed（ハブの判断記録 65）
+// ------------------------------------------
+
+// ハブが閉じた grade 語彙へ対応づけた英語の級名。PTWC の原文種別
+// （cap.infos[].eventType）がタイトルでは優先される
+export function tsunamiGradeLabelEn(grade: string): string {
+  switch (grade) {
+    case "MajorWarning":
+    case "Warning":
+      return "Tsunami Warning";
+    case "Watch":
+      return "Tsunami Advisory";
+    case "Forecast":
+      return "Tsunami Information";
+    default:
+      return "Tsunami Information";
+  }
+}
+
+// 津波速報のフッター（警報フッターと同じ書式。情報源は PTWC）
+export function tsunamiAlertFooterText(event: TsunamiEvent): string {
+  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert Service)`;
+}
+
+// Discord のフィールド値上限（1024文字）に収める
+function truncateFieldValueEn(text: string): string {
+  return text.length > 1024 ? text.slice(0, 1021) + "…" : text;
+}
+
+// PTWC CAP 速報1件の Embed。CAP の見出し・本文・指示文は原文
+// （英語）のまま載せる。区域は予報区マスターに解決できないため
+// 地図は付けない（呼び出し側も地図を生成しない）
+export function buildTsunamiAlertEmbed(event: TsunamiEvent): EmbedBuilder {
+  const cap = event.cap ?? null;
+  const info = cap?.infos?.[0] ?? null;
+  const title = event.cancelled
+    ? "Tsunami Cancellation"
+    : (info?.eventType ?? tsunamiGradeLabelEn(event.grade));
+  const embed = new EmbedBuilder()
+    .setTitle(title)
+    .setColor(tsunamiColor(event))
+    .setFooter({ text: tsunamiAlertFooterText(event) });
+
+  // 見出しと本文: 両方あれば見出しを説明文に、本文をフィールドに。
+  // 片方だけなら説明文に載せる
+  if (info?.headline && info?.description) {
+    embed.setDescription(info.headline);
+    embed.addFields({ name: "Details", value: truncateFieldValueEn(info.description), inline: false });
+  } else if (info?.description) {
+    embed.setDescription(info.description);
+  } else if (info?.headline) {
+    embed.setDescription(info.headline);
+  }
+
+  // 発表時刻: CAP の <sent>（ISO）を UTC 表記＋相対時刻で出す
+  const sentMs = cap ? Date.parse(cap.sent) : NaN;
+  if (!Number.isNaN(sentMs)) {
+    const iso = new Date(sentMs).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+    embed.addFields({
+      name: "Issued",
+      value: `${iso} (<t:${Math.floor(sentMs / 1000)}:R>)`,
+      inline: false,
+    });
+    embed.setTimestamp(new Date(sentMs));
+  } else {
+    embed.addFields({ name: "Issued", value: event.time, inline: false });
+  }
+
+  // 震源パラメータ（CAP の parameter 由来）
+  const q = cap?.quake ?? null;
+  if (q) {
+    const magPart =
+      q.magnitude !== null
+        ? `M${q.magnitude.toFixed(1)}${q.magnitudeType ? ` (${q.magnitudeType})` : ""}`
+        : null;
+    const quakeText = [magPart, q.locationName].filter((s) => s).join(" — ");
+    if (quakeText) {
+      embed.addFields({ name: "Earthquake", value: truncateFieldValueEn(quakeText), inline: false });
+    }
+    embed.addFields({
+      name: "Depth",
+      value: q.depthKm === null ? "Unknown" : `${q.depthKm} km`,
+      inline: true,
+    });
+    if (q.lat !== null && q.lon !== null) {
+      const mapsUrl = `https://www.google.com/maps?q=${q.lat},${q.lon}`;
+      embed.addFields({
+        name: "Location",
+        value: `${q.lat.toFixed(2)}, ${q.lon.toFixed(2)} — [Google Maps](${mapsUrl})`,
+        inline: true,
+      });
+    }
+  }
+
+  // 対象区域（区域名と級の列挙。上位15件まで）
+  if (event.areas.length > 0) {
+    const shown = event.areas.slice(0, 15);
+    const lines = shown.map((a) => `${a.name} — ${tsunamiGradeLabelEn(a.grade)}`);
+    const rest = event.areas.length - shown.length;
+    if (rest > 0) lines.push(`and ${rest} more area(s)`);
+    embed.addFields({ name: "Areas", value: truncateFieldValueEn(lines.join("\n")), inline: false });
+  }
+
+  // 指示文（"N/A" の定型文は載せない。本体側と共通の判定を使う）
+  const instruction = ptwcInstructionText(event);
+  if (instruction) {
+    embed.addFields({ name: "Instructions", value: truncateFieldValueEn(instruction), inline: false });
+  }
+
+  // 速報の同定（製品と速報番号。速報文への URL があれば併記）
+  if (cap) {
+    const label = cap.bulletinNr !== null ? `${cap.product} #${cap.bulletinNr}` : cap.product;
+    const value = info?.web ? `${label} — [Full text](${info.web})` : label;
+    embed.addFields({ name: "Bulletin", value, inline: false });
+  }
+
+  return embed;
+}
+
+// ------------------------------------------
 // ⌨️ コマンド応答 Embed（/help・/status・/latest）
 // ------------------------------------------
 
@@ -151,7 +273,8 @@ export function buildHelpEmbed(): EmbedBuilder {
     .setTitle("Aegis Global Alert Service (A.G.A.S) — Help")
     .setDescription(
       "A.G.A.S posts worldwide earthquake alerts from A.A.S (Aegis Alert Service) into subscribed channels. " +
-        "Alerts cover foreign (non-Japan) earthquakes only; Japan alerts are handled by the sister bot A.E.G.I.S.",
+        "Alerts cover foreign (non-Japan) earthquakes only; Japan alerts are handled by the sister bot A.E.G.I.S. " +
+        "PTWC tsunami bulletins for the Pacific are posted to the same subscriptions, filtered by the source earthquake's magnitude and region.",
     )
     .addFields(
       {
