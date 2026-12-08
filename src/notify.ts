@@ -2,7 +2,7 @@
 // 📡 通知の調停（イベントから Embed・送信へ）
 // ==========================================
 import type { EmbedBuilder } from "discord.js";
-import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent, RiverEvent, RoadClosureEvent } from "./types.js";
+import type { A2sEventBase, EewEvent, NotifiableEvent, QuakeEvent, RiverEvent, RoadClosureEvent, TrafficAnomalyEvent } from "./types.js";
 import { eventIdentity, isNotifiableEvent } from "./types.js";
 import { DedupeTracker } from "./a2s/dedupe.js";
 import { SubscriptionStore, type Subscription } from "./store.js";
@@ -16,10 +16,12 @@ import {
   riverDamPolicyFromEnv,
   roadClosurePolicyFromEnv,
   telecomOutageShouldNotify,
+  trafficAnomalyPolicyFromEnv,
   type ForeignQuakePolicy,
   type InfoPolicy,
   type RiverDamPolicy,
   type RoadClosurePolicy,
+  type TrafficAnomalyPolicy,
   type TrackDecision,
 } from "./state.js";
 
@@ -51,9 +53,10 @@ import { buildMarineWarningEmbed } from "./embeds/marine-warning.js";
 import { buildMarineForecastEmbed } from "./embeds/marine-forecast.js";
 import { buildOutlookEmbed } from "./embeds/outlook.js";
 import { buildTideEmbed } from "./embeds/tide.js";
+import { buildTrafficAnomalyEmbed, buildTrafficAnomalyBatchEmbed } from "./embeds/traffic-anomaly.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全27種別）。
+// 🔄 イベントを Embed に変換する（全28種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -114,6 +117,8 @@ export function buildNotificationEmbed(
       return buildOutlookEmbed(event);
     case "tide":
       return buildTideEmbed(event, change);
+    case "traffic-anomaly":
+      return buildTrafficAnomalyEmbed(event);
   }
 }
 
@@ -247,6 +252,19 @@ export class Notifier {
     string,
     { events: Map<string, RoadClosureEvent>; timer: ReturnType<typeof setTimeout> | null }
   >();
+  // 🚗 交通量異常の集約バッチ。状態（発生／解消）をキーに、窓
+  // （既定60秒）内に届いた異常を観測点・方向単位で保持する。
+  // 降雪・大規模規制の発生時は多数の観測点が同時に発火しうる
+  // ため、道路規制と同じく窓で1件にまとめる。保持の作法は
+  // 道路規制バッチと同じ（メモリ上のみ、再起動で未送信分は
+  // 破棄）。キーを都道府県で分けないのは、ペイロードに
+  // 都道府県が無く（roadName / municipality は常に null）、
+  // 座標から都道府県を引く解決器を通知経路が持たないため
+  // （判断記録に明記）
+  private readonly trafficAnomalyBatches = new Map<
+    string,
+    { events: Map<string, TrafficAnomalyEvent>; timer: ReturnType<typeof setTimeout> | null }
+  >();
   // 🌊 河川・ダムの通知量抑制ポリシー（state.ts。環境変数で上書き可）
   private readonly policy: RiverDamPolicy;
   // 🌦️ 洪水予報・気象情報の通知量抑制ポリシー（state.ts。同上）
@@ -255,6 +273,8 @@ export class Notifier {
   private readonly foreignPolicy: ForeignQuakePolicy;
   // 🛣️ 道路規制情報の通知量抑制ポリシー（state.ts。同上）
   private readonly roadPolicy: RoadClosurePolicy;
+  // 🚗 交通量異常の通知量抑制ポリシー（state.ts。同上）
+  private readonly trafficPolicy: TrafficAnomalyPolicy;
 
   constructor(
     private readonly store: SubscriptionStore,
@@ -271,12 +291,15 @@ export class Notifier {
     foreignPolicy: ForeignQuakePolicy = foreignQuakePolicyFromEnv(),
     // 🛣️ 道路規制情報のポリシー（既定は環境変数から解決する）
     roadPolicy: RoadClosurePolicy = roadClosurePolicyFromEnv(),
+    // 🚗 交通量異常のポリシー（既定は環境変数から解決する）
+    trafficPolicy: TrafficAnomalyPolicy = trafficAnomalyPolicyFromEnv(),
   ) {
     this.policy = policy;
     this.infoPolicy = infoPolicy;
     this.foreignPolicy = foreignPolicy;
     this.roadPolicy = roadPolicy;
-    this.state = new EventStateTracker(now, policy, infoPolicy, roadPolicy);
+    this.trafficPolicy = trafficPolicy;
+    this.state = new EventStateTracker(now, policy, infoPolicy, roadPolicy, trafficPolicy);
     this.log = log ?? (() => {});
     this.now = now;
   }
@@ -358,6 +381,11 @@ export class Notifier {
         // 🛣️ 道路規制は開始と解除の節目だけをトラッカーで通す
         // （内容の更新は抑え、初回誤認は古さガードで防ぐ）
         return this.state.applyRoadClosure(event, replay);
+      case "traffic-anomaly":
+        // 🚗 交通量異常は観測点・方向ごとの有効集合で、発火と
+        // 解消だけをトラッカーで通す（発火条件そのものが節目
+        // であり、継続中の更新は抑える）
+        return this.state.applyTrafficAnomaly(event, replay);
       default:
         return { type: "notify", change: "publish" };
     }
@@ -401,6 +429,13 @@ export class Notifier {
     // 2026-12-04 の判断記録）
     if (event.kind === "road-closure") {
       this.enqueueRoadClosure(event);
+      return;
+    }
+    // 🚗 交通量異常も即時に送らず、状態単位の集約バッチへ回す
+    // （降雪・大規模規制の発生時に同時に発火する観測点の束を
+    // 1件にまとめる。2026-12-09 の判断記録）
+    if (event.kind === "traffic-anomaly") {
+      this.enqueueTrafficAnomaly(event);
       return;
     }
     const targets = this.store.targetsFor(event);
@@ -575,6 +610,78 @@ export class Notifier {
     let postedChannels = 0;
     for (const sub of targets) {
       if (await this.trySend(sub.channelId, { embed })) postedChannels++;
+    }
+    if (postedChannels > 0) {
+      this.log(formatPostLog(representative, postedChannels, this.now()));
+    }
+  }
+
+  // 🚗 交通量異常の発生／解消を状態単位のバッチへ積む。キーは
+  // 状態だけ（発生と解消は Embed の形が違うため別バッチ）。
+  // 窓は道路規制と同じくバッチの最初のイベントから数え、窓内
+  // の後続はタイマーを延長しない。同じ観測点・方向が窓内で
+  // 再び届いた場合は新しい版で置き換える
+  private enqueueTrafficAnomaly(event: TrafficAnomalyEvent): void {
+    const key = event.released ? "released" : "started";
+    let batch = this.trafficAnomalyBatches.get(key);
+    if (!batch) {
+      batch = { events: new Map(), timer: null };
+      this.trafficAnomalyBatches.set(key, batch);
+    }
+    batch.events.set(`${event.pointId}:${event.direction}`, event);
+    if (batch.timer === null) {
+      batch.timer = setTimeout(() => {
+        void this.flushTrafficAnomalyBatch(key);
+      }, this.trafficPolicy.batchWindowMs);
+      // 📌 バッチのタイマーだけでプロセスを生かし続けない
+      batch.timer.unref?.();
+    }
+  }
+
+  // 🚗 溜まっている交通量異常バッチを全て即時に送る（テスト・検証用）
+  async flushTrafficAnomalyBatches(): Promise<void> {
+    for (const key of [...this.trafficAnomalyBatches.keys()]) {
+      await this.flushTrafficAnomalyBatch(key);
+    }
+  }
+
+  // 🚗 1状態分のバッチを1件の通知として送る。宛先はバッチ内の
+  // 各イベントの購読判定の和集合（道路規制バッチと同じ）。
+  // Embed は1件なら通常の単独 Embed、複数なら集約 Embed。
+  // 地図は最も平常比の低い（落ち込みの大きい）観測点のものを
+  // 付ける（集約 Embed の一覧には全観測点が載る）
+  private async flushTrafficAnomalyBatch(key: string): Promise<void> {
+    const batch = this.trafficAnomalyBatches.get(key);
+    if (!batch) return;
+    this.trafficAnomalyBatches.delete(key);
+    if (batch.timer !== null) clearTimeout(batch.timer);
+    const events = [...batch.events.values()].sort((a, b) => a.ratio - b.ratio);
+    if (events.length === 0) return;
+    const representative = events[0];
+    const byChannel = new Map<string, Subscription>();
+    for (const e of events) {
+      for (const sub of this.store.targetsFor(e)) byChannel.set(sub.channelId, sub);
+    }
+    const targets = [...byChannel.values()];
+    if (targets.length === 0) return;
+    const embed =
+      events.length === 1
+        ? buildTrafficAnomalyEmbed(events[0])
+        : buildTrafficAnomalyBatchEmbed(events);
+    let attachment: OutgoingAttachment | undefined;
+    if (this.maps) {
+      try {
+        attachment = (await this.maps.generate(representative)) ?? undefined;
+      } catch (err) {
+        this.log(
+          `地図の生成に失敗しました (kind=traffic-anomaly): ${describeError(err)}`,
+        );
+      }
+      if (attachment) embed.setImage(`attachment://${attachment.name}`);
+    }
+    let postedChannels = 0;
+    for (const sub of targets) {
+      if (await this.trySend(sub.channelId, { embed, attachment })) postedChannels++;
     }
     if (postedChannels > 0) {
       this.log(formatPostLog(representative, postedChannels, this.now()));

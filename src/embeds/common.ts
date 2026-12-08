@@ -30,6 +30,12 @@ export const EVACUATION_FOOTER = "出典: 都道府県防災ポータル｜A.A.S
 // 運営主体は観測点ごとに Embed の項目で示す）
 export const TIDE_FOOTER = "出典: 気象庁 潮位観測情報｜A.A.S 編集電文";
 
+// 🚗 交通量異常（国土交通省「交通量API」（xROAD）の常時観測
+// 交通量。値は参考値）。帰属表示は交通量API利用規約第5条で
+// 必須の文言をそのまま使う（ハブ CREDITS.md の交通量APIの節
+// が利用条件の正）
+export const TRAFFIC_FOOTER = "出典: 交通量API（国土交通省）機能による交通量（参考値）｜A.A.S 編集電文";
+
 import type { EmbedBuilder } from "discord.js";
 
 // ------------------------------------------

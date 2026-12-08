@@ -33,6 +33,7 @@ import { buildVolcanoMapPng } from "../src/maps/volcano-map.js";
 import { buildHeatMapPng, type AmedasMaster } from "../src/maps/heat-map.js";
 import { buildHazardRiskMapPng } from "../src/maps/hazard-risk-map.js";
 import { buildMarineForecastMapPng, buildMarineWarningMapPng } from "../src/maps/marine-map.js";
+import { buildTrafficAnomalyMapPng } from "../src/maps/traffic-anomaly-map.js";
 import { marineAreaRegions, type MarineAreasMaster } from "../src/maps/marine-areas.js";
 import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
 import {
@@ -58,6 +59,7 @@ import type {
   TyphoonEvent,
   VolcanoEvent,
   WarningEvent,
+  TrafficAnomalyEvent,
 } from "../src/types.js";
 
 // ------------------------------------------
@@ -127,6 +129,16 @@ const marineRegions = marineAreaRegions(
   jload(FIXTURE_DIR, "marine-areas-nagasaki.json") as MarineAreasMaster,
 );
 assert.ok(marineRegions);
+// 🚗 交通量異常の実測シナリオ（2026-12-03、観測点 3310920。
+// aegis-lib-xroad が実測した観測点の素性と、ハブの変換テスト
+// が固定する発火シナリオの第3スロットの値）
+const trafficAnomalyPoint = {
+  source: "xroad",
+  sources: ["xroad"],
+  receivedAt: "2026-12-03T00:00:00.000Z",
+  updatedAt: "2026-12-03T00:00:00.000Z",
+  ...(jload(FIXTURE_DIR, "traffic-anomaly-point3310920-20261203.json") as object),
+} as TrafficAnomalyEvent;
 
 // ------------------------------------------
 // 🎯 固定イベント群
@@ -618,6 +630,13 @@ const CASES: GoldenCase[] = [
     id: "marine-forecast-nagasaki-20261203",
     guards: "海上予報図（予報海域塗り＋警報の段階色の重ね）の全面",
     render: () => buildMarineForecastMapPng(marineForecastNagasaki, marineRegions),
+  },
+  {
+    // 🚗 2026-12-03 の交通量異常（観測点 3310920）: 観測点
+    // マーカーと平常値ゲージ（観測 16台 / 平常 77.5台）
+    id: "traffic-anomaly-point3310920-20261203",
+    guards: "交通量異常図（観測点マーカー＋平常比ゲージ）の全面",
+    render: () => buildTrafficAnomalyMapPng(trafficAnomalyPoint),
   },
 ];
 
