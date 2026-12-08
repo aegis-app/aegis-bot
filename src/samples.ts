@@ -27,6 +27,7 @@ SedimentEvent,
 TelecomOutageEvent,
 TideEvent,
 TornadoEvent,
+TrafficAnomalyEvent,
 TsunamiEvent,
 TyphoonEvent,
 VolcanoEvent,
@@ -56,7 +57,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全27種別）
+// 📌 /test で選べる種別（A2S の全28種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -533,6 +534,37 @@ sourceUrl: "https://www.jma.go.jp/bosai/tidelevel/data/tide/tide_obs_20990101_10
 };
 }
 
+// 🚗 交通量異常のサンプル（観測点 3310920。観測点コード・
+// 座標・平常交通量はハブの実フィクスチャ（2026-12-03 に
+// aegis-lib-xroad が実測した観測点）と同値で、観測交通量と
+// 日時は架空にする。平常比0.4以下が3スロット継続した形）
+export function sampleTrafficAnomalyEvent(): TrafficAnomalyEvent {
+return {
+...base,
+kind: "traffic-anomaly",
+key: "sample:traffic-anomaly:3310920:up",
+pointId: "3310920",
+direction: "up",
+roadName: null,
+municipality: null,
+lat: 35.74888073,
+lon: 139.6969986,
+layer: "counter",
+roadType: "3",
+observedVolume: 16,
+typicalVolume: 77.5,
+ratio: 0.206,
+baselineSamples: 25,
+baselineDays: 3,
+streakStartAt: "2099-01-01T07:00:00+09:00",
+streakSlots: 3,
+observedAt: "2099-01-01T07:10:00+09:00",
+released: false,
+time: "2099-01-01T07:10:00+09:00",
+sourceUrl: "https://api.jartic-open-traffic.org/geoserver?service=WFS&version=2.0.0&request=GetFeature&typeNames=t_travospublic_measure_5m&srsName=EPSG%3A4326&outputFormat=application%2Fjson&exceptions=application%2Fjson&cql_filter=%E9%81%93%E8%B7%AF%E7%A8%AE%E5%88%A5%3D%273%27+AND+%E6%99%82%E9%96%93%E3%82%B3%E3%83%BC%E3%83%89%3D209901010710+AND+%E5%B8%B8%E6%99%82%E8%A6%B3%E6%B8%AC%E7%82%B9%E3%82%B3%E3%83%BC%E3%83%89%3D3310920",
+};
+}
+
 export function sampleTornadoEvent(): TornadoEvent {
 return {
 ...base,
@@ -880,6 +912,8 @@ case "outlook":
 return sampleOutlookEvent();
 case "tide":
 return sampleTideEvent();
+case "traffic-anomaly":
+return sampleTrafficAnomalyEvent();
 }
 }
 
@@ -895,10 +929,10 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全27種別のいずれか / all）から投稿する
+// 📌 kind オプション（全28種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
-// 情報は解除側を加えた2件になるため、合計は29件）
+// 情報は解除側を加えた2件になるため、合計は30件）
 export function sampleEvents(kind: string | null | undefined): NotifiableEvent[] {
 if (kind && (EVENT_KINDS as readonly string[]).includes(kind)) {
 return sampleEventsForKind(kind as EventKind);

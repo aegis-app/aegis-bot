@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う27種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う28種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -37,7 +37,8 @@ export type EventKind =
   | "marine-warning"
   | "marine-forecast"
   | "outlook"
-  | "tide";
+  | "tide"
+  | "traffic-anomaly";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -67,6 +68,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "marine-forecast",
   "outlook",
   "tide",
+  "traffic-anomaly",
 ];
 
 // ------------------------------------------
@@ -1258,7 +1260,66 @@ export interface TideEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全27種別）
+// 🚗 交通量異常
+// ------------------------------------------
+// 📌 国土交通省「交通量API」（xROAD）の常時観測交通量（5分値、
+// 参考値）を、観測点・方向ごとの平常値（日別中央値の中央値）と
+// 比べて検知した「交通量の異常な落ち込み」。平常比（ratio）が
+// 0.4 以下に落ちた状態が2スロット（10分）続いた時点で発火し、
+// 発火しなくなった観測点・方向は released: true で1回だけ
+// 届く（有効集合型。ハブ判断記録 66、検知とベースライン保持
+// は aegis-lib-xroad）。渋滞そのものではなく、上流の通行止め・
+// 重大事故・深刻な渋滞を示唆する代理指標であるため、表示は
+// 「交通量の異常な落ち込み」に留め、原因を断定しない。
+// 📌 交通量API は観測点の道路名・所在地名を返さないため、
+// roadName / municipality は現状は常に null（観測点マスターの
+// 整備はハブ側の別課題）。表示できるのは観測点コードと座標
+// だけであり、「どこの道路か」はマスター整備後に強くなる
+
+export interface TrafficAnomalyEvent extends A2sEventBase {
+  kind: "traffic-anomaly";
+  // 🔢 常時観測点コード（例: "3310920"）。同一視キーは
+  // "traffic-anomaly:<観測点コード>:<方向>:<継続開始スロット>"
+  pointId: string;
+  // 📌 異常の方向（"up" = 上り / "down" = 下り）
+  direction: "up" | "down";
+  // 🛣️ 路線名（観測点マスターがある場合のみ。現状は常に null）
+  roadName: string | null;
+  // 🏙️ 所在市町村（同上。現状は常に null）
+  municipality: string | null;
+  // 📍 緯度・経度
+  lat: number;
+  lon: number;
+  // 📌 観測レイヤ（"counter" = 常設トラカン / "cctv" = CCTV）
+  layer: "counter" | "cctv";
+  // 📌 道路種別コード（"3" = 一般国道。ハブの取得フィルタが
+  // 一般国道だけを対象にするため、届くのは当面 "3" のみ）
+  roadType: string;
+  // 🔢 最新スロットの観測交通量（台/5分）
+  observedVolume: number;
+  // 🔢 平常時交通量（日別中央値の中央値、台/5分）
+  typicalVolume: number;
+  // 🔢 平常比（observedVolume / typicalVolume、小数第3位まで）
+  ratio: number;
+  // 🔢 ベースラインの母数（5分値の総数と日数）
+  baselineSamples: number;
+  baselineDays: number;
+  // 🕐 落ち込みの継続開始時刻（ISO 8601）
+  streakStartAt: string;
+  // 🔢 継続スロット数（1スロット = 5分）
+  streakSlots: number;
+  // 🕐 最新スロットの観測時刻（ISO 8601）
+  observedAt: string;
+  // 📌 解除イベント（配信専用で保存されない）かどうか
+  released: boolean;
+  // 🕐 代表時刻（= observedAt）
+  time: string;
+  // 🌐 出典（この観測点・時刻の交通量API リクエスト）の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全28種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -1287,7 +1348,8 @@ export type NotifiableEvent =
   | MarineWarningEvent
   | MarineForecastEvent
   | OutlookEvent
-  | TideEvent;
+  | TideEvent
+  | TrafficAnomalyEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;

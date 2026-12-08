@@ -99,6 +99,10 @@ export const KIND_DEFAULTS: Record<NotifyKind, boolean> = {
   "marine-forecast": false,
   outlook: false,
   tide: false,
+  // 🚗 交通量異常は false: 発火は稀とはいえ代理指標（原因を
+  // 特定しない参考値の落ち込み）であり、対象読者が限られる
+  // ため、明示的に有効化したチャンネルへだけ配信する
+  "traffic-anomaly": false,
 };
 
 // 📌 種別の購読既定値（未設定時の解決値）を返す

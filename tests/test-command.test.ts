@@ -65,12 +65,12 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は全27種別（種別順）、kind 指定でその種別だけになる", () => {
+test("sampleEvents: 既定は全28種別（種別順）、kind 指定でその種別だけになる", () => {
   const all = sampleEvents(null);
-  // 📌 27種別＋通信障害の復旧側＋道路規制の解除側で29件。並びは
+  // 📌 28種別＋通信障害の復旧側＋道路規制の解除側で30件。並びは
   // EVENT_KINDS の定義順で、通信障害は発生側（degraded）・復旧側
   // （recovered）、道路規制は開始側（active）・解除側（lifted）が続く
-  assert.equal(all.length, 29);
+  assert.equal(all.length, 30);
   assert.deepEqual(
     all.map((e) => e.kind),
     EVENT_KINDS.flatMap((k) => (k === "telecom-outage" || k === "road-closure" ? [k, k] : [k])),
@@ -288,7 +288,7 @@ test("コマンド定義: /test の kind はオートコンプリート（選択
 });
 
 test("オートコンプリート: /test の種別候補は入力で絞られ、空入力では全種別が返る", async () => {
-  // 📌 空入力: 種別27件（「すべて」は省略と同じため出さない）
+  // 📌 空入力: 種別28件（「すべて」は省略と同じため出さない）
   assert.deepEqual(
     testKindAutocompleteChoices("").map((c) => c.value),
     [...EVENT_KINDS],

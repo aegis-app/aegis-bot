@@ -21,6 +21,7 @@ import type {
   TelecomOutageStatus,
   TideEvent,
   TideStandardState,
+  TrafficAnomalyEvent,
   WarningEvent,
   WeatherInfoEvent,
 } from "./types.js";
@@ -72,6 +73,11 @@ import type {
 //   （初回の超過と、警報級→特別警報級への格上げ）と、超過を
 //   見ていた観測点が基準未満へ戻った回復だけを通知し、同程度
 //   の更新・格下げ・通常の満干潮は抑える（2026-12-09 の
+//   判断記録）
+// - traffic-anomaly: 観測点・方向ごとの有効集合型。ハブ側の
+//   発火条件（平常比0.4以下が2スロット継続）そのものが節目
+//   であるため、発火と、発火を見ていた観測点・方向の解消
+//   だけを通知し、継続中の更新は抑える（2026-12-09 の
 //   判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
@@ -443,6 +449,38 @@ export const DEFAULT_ROAD_CLOSURE_POLICY: RoadClosurePolicy = {
   batchWindowMs: 60 * 1000,
 };
 
+// ------------------------------------------
+// 🚗 交通量異常の通知量抑制ポリシー（2026-12-09 の判断記録）
+// ------------------------------------------
+// 🚗 交通量異常は観測点・方向ごとの有効集合型で、発火そのもの
+// が節目（平常比0.4以下が2スロット継続）であるため、節目の
+// 判定はトラッカーの有効集合だけで足りる。ただし降雪・大規模
+// 規制の発生時は多数の観測点が同時に発火しうるため、道路規制
+// と同じ「窓内の集約」を notify.ts のバッチで担い、ここは窓の
+// 長さだけを持つ。値は既定を正とし、環境変数で上書きできる
+// （運用調整用）
+export interface TrafficAnomalyPolicy {
+  // 🕐 交通量異常: 同じ状態（発生／解消）の異常を1件へ集約
+  // する窓（ミリ秒。notify.ts のバッチが使う）
+  batchWindowMs: number;
+}
+
+export const DEFAULT_TRAFFIC_ANOMALY_POLICY: TrafficAnomalyPolicy = {
+  batchWindowMs: 60 * 1000,
+};
+
+// 📌 環境変数からポリシーを読む。不正値の扱いは他のポリシーと同じ
+// （数値でない・負数は既定へ倒す）
+export function trafficAnomalyPolicyFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): TrafficAnomalyPolicy {
+  const v = Number(env["TRAFFIC_ANOMALY_BATCH_WINDOW_MS"]);
+  return {
+    batchWindowMs:
+      Number.isFinite(v) && v >= 0 ? v : DEFAULT_TRAFFIC_ANOMALY_POLICY.batchWindowMs,
+  };
+}
+
 // 📌 環境変数からポリシーを読む。不正値の扱いは他のポリシーと同じ
 // （数値でない・負数は既定へ倒す）
 export function roadClosurePolicyFromEnv(
@@ -552,6 +590,11 @@ export class EventStateTracker {
   // ため再起動では再構築できず、継続中の規制の初回誤認は古さ
   // ガードで防ぐ）
   private roadClosures = new Set<string>();
+  // 🚗 交通量異常の「発火中」記録（観測点コード＋方向が単位。
+  // イベントのキーは継続開始スロットを含むため、同一性は
+  // 観測点・方向で持つ）。メモ上のみで、再起動すると再生分
+  // から再構築される（有効集合型と同じ作法）
+  private trafficAnomalies = new Set<string>();
   // 🌍 地震の同一性ごとの「取り込み済みの最大震度」（古さガードの比較
   // 基準。通知したものも、古くて記録だけにしたものも同じ基準で数える。
   // 同一性は安定 ID を正とする。types.ts の eventIdentity 参照）
@@ -566,10 +609,12 @@ export class EventStateTracker {
     readonly infoPolicy: InfoPolicy = DEFAULT_INFO_POLICY,
     // 🛣️ 道路規制情報の通知量抑制ポリシー
     readonly roadPolicy: RoadClosurePolicy = DEFAULT_ROAD_CLOSURE_POLICY,
+    // 🚗 交通量異常の通知量抑制ポリシー
+    readonly trafficPolicy: TrafficAnomalyPolicy = DEFAULT_TRAFFIC_ANOMALY_POLICY,
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number; tide: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number; outlook: number; tide: number; trafficAnomaly: number } {
     // 🌊 潮位は「現在、警報級以上の基準を超過している観測点数」
     // を数える（保持している観測点の総数ではない）
     let tide = 0;
@@ -584,6 +629,7 @@ export class EventStateTracker {
       marineWarning: this.marineWarnings.size,
       outlook: this.outlooks.size,
       tide,
+      trafficAnomaly: this.trafficAnomalies.size,
     };
   }
 
@@ -798,6 +844,35 @@ export class EventStateTracker {
       return { type: "notify", change: "change" };
     }
     return SKIP;
+  }
+
+  // 🚗 交通量異常の通知判定（2026-12-09 の判断記録）。観測点・
+  // 方向ごとの有効集合型で、ハブ側の発火条件（平常比0.4以下が
+  // 2スロット継続）そのものが節目であるため、Bot 側で追加の
+  // 閾値は作らない:
+  // - 発火（有効集合に無い観測点・方向の released: false）は
+  //   通知する。継続中の更新（同じ観測点・方向の続報。キーは
+  //   継続開始スロットを含むため同一キーで届く）は通知しない
+  // - 解消（released: true）は、発火を見ていた観測点・方向に
+  //   ついてだけ1回通知する（系列の締め。洪水予報・道路規制
+  //   の解除と同じ作法）。発火を見ていない解消は通知しない
+  // 📌 同一性は観測点コード＋方向で持つ（イベントのキーは
+  // 継続開始スロットを含むため、万一スロットがずれても同じ
+  // 観測点・方向の二重発火として扱わない）。状態はメモリ
+  // 上のみ。再起動すると記録は消えるが、再生分から再構築
+  // されるため、継続中の発火が初回として再通知されることは
+  // ない（有効集合型と同じ作法）
+  applyTrafficAnomaly(e: TrafficAnomalyEvent, replay: boolean): TrackDecision {
+    const id = `${e.pointId}:${e.direction}`;
+    if (e.released) {
+      const had = this.trafficAnomalies.delete(id);
+      if (replay) return SKIP;
+      return had ? { type: "notify", change: "change" } : SKIP;
+    }
+    const had = this.trafficAnomalies.has(id);
+    this.trafficAnomalies.add(id);
+    if (replay) return SKIP;
+    return had ? SKIP : { type: "notify", change: "publish" };
   }
 
   // 🚢 海上警報の通知判定（2026-12-09 の判断記録）。海上警報は
