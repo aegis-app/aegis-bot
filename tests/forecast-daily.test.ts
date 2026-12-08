@@ -268,7 +268,7 @@ function makeCtx(store: SubscriptionStore): CommandContext {
     getMaster: () =>
       ({ index: [] }) as unknown as ReturnType<CommandContext["getMaster"]>,
     startedAt: Date.now(),
-    getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0, hazardRisk: 0 }),
+    getActiveCounts: () => ({ warning: 0, sediment: 0, heat: 0, lightning: 0, hazardRisk: 0, fdmaReport: 0 }),
     sender: { send: async () => "m1" } as unknown as CommandContext["sender"],
   };
 }

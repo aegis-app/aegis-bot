@@ -46,9 +46,10 @@ import { buildTelecomOutageEmbed } from "./embeds/telecom-outage.js";
 import { buildRoadClosureEmbed, buildRoadClosureBatchEmbed, roadClosureGroupLabel } from "./embeds/road-closure.js";
 import { buildLightningEmbed, buildLightningAllReleasedEmbed } from "./embeds/lightning.js";
 import { buildHazardRiskEmbed, buildHazardRiskAllReleasedEmbed } from "./embeds/hazard-risk.js";
+import { buildFdmaReportEmbed } from "./embeds/fdma-report.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全22種別）。
+// 🔄 イベントを Embed に変換する（全23種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -99,6 +100,8 @@ export function buildNotificationEmbed(
       return buildLightningEmbed(event);
     case "hazard-risk":
       return buildHazardRiskEmbed(event);
+    case "fdma-report":
+      return buildFdmaReportEmbed(event);
   }
 }
 
@@ -301,6 +304,10 @@ export class Notifier {
         // 🌧️ 危険度分布は県単位の有効集合で、新規発生・危険度4以上
         // への上昇・全解除だけをトラッカーで通す
         return this.state.applyHazardRisk(event, replay);
+      case "fdma-report":
+        // 🚒 被害報は災害単位の最新値型で、新規災害と被害数値が
+        // 変わった報だけをトラッカーで通す
+        return this.state.applyFdmaReport(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":

@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う22種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う23種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -32,7 +32,8 @@ export type EventKind =
   | "telecom-outage"
   | "road-closure"
   | "lightning"
-  | "hazard-risk";
+  | "hazard-risk"
+  | "fdma-report";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -57,6 +58,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "road-closure",
   "lightning",
   "hazard-risk",
+  "fdma-report",
 ];
 
 // ------------------------------------------
@@ -975,7 +977,110 @@ export interface HazardRiskEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全22種別）
+// 🚒 災害被害報（消防庁「災害情報」）
+// ------------------------------------------
+// 📌 消防庁「災害情報」に掲載される被害報（災害ごとの被害状況
+// 報告 PDF）を1災害1イベントとして表す（形の正本は
+// aegis-lib-fdma、ハブ判断記録 40）。最新値の参照データ型で、
+// 新しい報が出るたびに同じキーの内容が最新報へ置き換わる。
+// 報の系列が終わったことを示す印はペイロードに無い（標題は
+// 「（第N報）」の形のままで、最終報かどうかは到着時点では
+// 分からない）。Bot 側の節目判定は state.ts のトラッカーが
+// 担う（新規災害と被害数値の変化だけを通す）
+
+// 🚒 被害数値13項目（人的・住家被害表の列）。空欄 = 未報告の
+// ため null とし、出典が明示した 0 とは区別する
+export interface FdmaDamageFigures {
+  deaths: number | null;
+  deathsRelated: number | null;
+  missing: number | null;
+  injuredSerious: number | null;
+  injuredMinor: number | null;
+  injuredTotal: number | null;
+  humanTotal: number | null;
+  housesDestroyed: number | null;
+  housesHalfDestroyed: number | null;
+  housesFloodAbove: number | null;
+  housesFloodBelow: number | null;
+  housesPartial: number | null;
+  housesTotal: number | null;
+}
+
+// 🚒 被害表の1行（都道府県ごと。合計行は name が "合計"）
+export interface FdmaDamageRow extends FdmaDamageFigures {
+  name: string;
+}
+
+// 🚒 避難指示等の状況の1行（都道府県ごと）。緊急安全確保と
+// 避難指示の2群 ×（市区町村数・世帯・人数）。発令の無い群は
+// 全項目 null
+export interface FdmaEvacuationRow {
+  name: string;
+  emergencyMunicipalities: number | null;
+  emergencyHouseholds: number | null;
+  emergencyPersons: number | null;
+  instructionMunicipalities: number | null;
+  instructionHouseholds: number | null;
+  instructionPersons: number | null;
+}
+
+// 🕐 本部の設置・廃止の時点。text は出典表記（月日時分）のまま、
+// atIso は公表年からの推定年で補った ISO 8601
+export interface FdmaHqMoment {
+  text: string;
+  atIso: string;
+}
+
+// 🏢 都道府県における災害対策本部等の設置状況の1件
+export interface FdmaHqEntry {
+  prefecture: string;
+  body: string | null;
+  established: FdmaHqMoment | null;
+  abolished: FdmaHqMoment | null;
+}
+
+export interface FdmaReportEvent extends A2sEventBase {
+  kind: "fdma-report";
+  // 🆔 災害の同一視キー素材（PDF ファイル名の stem。ハッシュ
+  // 形式のファイル名では "title-<sha256（標題中核） 先頭16桁>"）。
+  // 同一視キーは "fdma-report:<stem>"
+  stem: string;
+  // 📝 標題（PDF 標題そのもの。数字は半角化し空白は除去）
+  title: string;
+  // 📝 標題から「（第N報）」を取り除いた中核（見出し用）
+  titleCore: string;
+  // 🔢 報数（第N報の N）
+  reportNo: number;
+  // 🕐 公表日時（PDF 記載の公表日時、ISO 8601 JST）
+  publishedAt: string;
+  // 🏢 発行主体（消防庁応急対策室 など）。読み取れなかった
+  // 場合は null
+  issuer: string | null;
+  // 🗾 対象地域（被害表の都道府県を行順に、次に本部設置状況
+  // だけに現れる都道府県）
+  areas: string[];
+  // 🚒 人的・住家被害（都道府県行と合計行）
+  damage: {
+    prefectures: FdmaDamageRow[];
+    total: FdmaDamageRow;
+  };
+  // 🏃 避難指示等の状況。表が無い報では prefectures は空で、
+  // 全て解除の注記がある場合は note にその文面が入る
+  evacuation: {
+    note: string | null;
+    prefectures: FdmaEvacuationRow[];
+    total: FdmaEvacuationRow | null;
+  };
+  // 🏢 災害対策本部等の設置状況
+  hq: FdmaHqEntry[];
+  // 🕐 代表時刻（= publishedAt）
+  time: string;
+  // 🌐 出典（被害報 PDF）の URL
+  sourceUrl: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全23種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -999,7 +1104,8 @@ export type NotifiableEvent =
   | TelecomOutageEvent
   | RoadClosureEvent
   | LightningEvent
-  | HazardRiskEvent;
+  | HazardRiskEvent
+  | FdmaReportEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;
