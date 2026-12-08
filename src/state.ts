@@ -6,6 +6,7 @@ import { eventIdentity } from "./types.js";
 import type {
   DamEvent,
   FloodEvent,
+  HazardRiskEvent,
   HeatEvent,
   LightningEvent,
   QuakeEvent,
@@ -38,6 +39,11 @@ import type {
 //   活動度3以上への上昇・全解除だけを通知し、1〜2の変動と同程度の
 //   続報・低下は抑える。個別県の解除は通知しない（2026-12-09 の
 //   判断記録）
+// - hazard-risk: 県単位の有効集合。10分間隔の実況で、危険度2〜3
+//   の変動は警報系と同時に出て重なるため、新規発生・危険度4以上
+//   への上昇・全解除だけを通知し、2〜3の変動と同程度の続報・
+//   低下は抑える。個別県の解除は通知しない（2026-12-09 の判断
+//   記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -360,6 +366,7 @@ export class EventStateTracker {
   private sediments = new Set<string>();
   private heats = new Map<string, number>();
   private lightnings = new Map<string, number>();
+  private hazardRisks = new Map<string, number>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -404,12 +411,13 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number } {
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
       heat: this.heats.size,
       lightning: this.lightnings.size,
+      hazardRisk: this.hazardRisks.size,
     };
   }
 
@@ -477,6 +485,32 @@ export class EventStateTracker {
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     if (e.maxLevel >= 3 && e.maxLevel > prev) return { type: "notify", change: "change" };
+    return SKIP;
+  }
+
+  // 🌧️ 危険度分布の通知判定（2026-12-09 の判断記録）。都道府県
+  // 単位の有効集合で、ハブは10分間隔に実況フレームを配信する。
+  // 危険度2〜3の変動は警報・土砂災害警戒情報・洪水予報と同時に
+  // 出るため、そのまま流すと投稿が重なる。通すのは節目だけ:
+  // - 新規発生（その県の初回検知）は危険度によらず通知する
+  // - 危険度4以上への上昇（着地点が4以上で前回より高い）だけ
+  //   通知する。2〜3の範囲の変動・同程度の続報・低下は抑える
+  // - 個別県の解除は通知せず、有効な県が全て無くなった時点で
+  //   全解除を1件だけ通知する（lightning と同じ作法）
+  // 📌 比較基準（県ごとの最大危険度）はメモリ上のみ。再起動すると
+  // 記録は消えるが、再生分から再構築されるため、継続中の危険度が
+  // 初回として再通知されることはない（lightning と同じ）
+  applyHazardRisk(e: HazardRiskEvent, replay: boolean): TrackDecision {
+    if (e.released || e.maxLevel <= 0) {
+      const had = this.hazardRisks.delete(eventIdentity(e));
+      if (!replay && had && this.hazardRisks.size === 0) return { type: "all-released" };
+      return SKIP;
+    }
+    const prev = this.hazardRisks.get(eventIdentity(e));
+    this.hazardRisks.set(eventIdentity(e), e.maxLevel);
+    if (replay) return SKIP;
+    if (prev === undefined) return { type: "notify", change: "publish" };
+    if (e.maxLevel >= 4 && e.maxLevel > prev) return { type: "notify", change: "change" };
     return SKIP;
   }
 

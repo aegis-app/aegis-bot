@@ -11,8 +11,8 @@
 //   node tests/golden/extract-fixtures.mjs <マスターのディレクトリ>
 //   （ディレクトリには stations.json / station-prefs.json /
 //     eew-polygons.json / municipality-polygons.json /
-//     tsunami-zones.json / tsunami-zone-coastline.json /
-//     rivers.json が要る）
+//     municipalities.json / tsunami-zones.json /
+//     tsunami-zone-coastline.json / rivers.json が要る）
 // 抽出後にゴールデン画像へ影響が出た場合は、変更内容を確認して
 // から UPDATE_GOLDENS=1 で再生成すること（README.md 参照）。
 import { readFileSync, writeFileSync } from "node:fs";
@@ -86,6 +86,36 @@ for (const [code, m] of Object.entries(allMunis)) {
   }
 }
 save("municipalities-excerpt.json", { municipalities: munis });
+
+// 🌧️ 市区町村ポリゴン・代表点（危険度分布の熊本フレーム用）。
+// ポリゴンは熊本県の画角と外接矩形が交差するもの、代表点は
+// 熊本県（prefCode 43）の全件を切り出す
+const FRAME_KUMAMOTO = { minLon: 129.8, maxLon: 131.4, minLat: 31.9, maxLat: 33.4 };
+const kumamotoMunis = {};
+for (const [code, m] of Object.entries(allMunis)) {
+  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const poly of m.polygons) {
+    for (const ring of poly) {
+      for (const [x, y] of ring) {
+        if (x < minLon) minLon = x;
+        if (x > maxLon) maxLon = x;
+        if (y < minLat) minLat = y;
+        if (y > maxLat) maxLat = y;
+      }
+    }
+  }
+  if (maxLon >= FRAME_KUMAMOTO.minLon && minLon <= FRAME_KUMAMOTO.maxLon && maxLat >= FRAME_KUMAMOTO.minLat && minLat <= FRAME_KUMAMOTO.maxLat) {
+    kumamotoMunis[code] = m;
+  }
+}
+save("municipality-polygons-kumamoto-excerpt.json", { municipalities: kumamotoMunis });
+
+const allPoints = load("municipalities.json").municipalities;
+const kumamotoPoints = {};
+for (const [code, e] of Object.entries(allPoints)) {
+  if (e.prefCode === "43") kumamotoPoints[code] = e;
+}
+save("municipalities-kumamoto.json", { municipalities: kumamotoPoints });
 
 // 🌊 津波予報区の代表座標と海岸線（三陸フレームの区域）
 const zoneNames = ["岩手県", "宮城県", "福島県"];

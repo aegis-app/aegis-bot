@@ -31,6 +31,8 @@ import { buildRiverMapPng } from "../src/maps/river-map.js";
 import { buildForecastTablePng } from "../src/maps/forecast-table.js";
 import { buildVolcanoMapPng } from "../src/maps/volcano-map.js";
 import { buildHeatMapPng, type AmedasMaster } from "../src/maps/heat-map.js";
+import { buildHazardRiskMapPng } from "../src/maps/hazard-risk-map.js";
+import type { MunicipalitiesMaster } from "../src/maps/municipalities.js";
 import {
   findCapital,
   parseJmaForecast,
@@ -44,6 +46,7 @@ import type { RiversMaster } from "../src/maps/flood-map.js";
 import type { VolcanoesMaster } from "../src/maps/volcano-map.js";
 import type {
   EewEvent,
+  HazardRiskEvent,
   HeatEvent,
   QuakeEvent,
   RiverEvent,
@@ -94,6 +97,11 @@ const munis = (jload(FIXTURE_DIR, "municipalities-excerpt.json") as Municipality
 const tsunamiZones = (jload(FIXTURE_DIR, "tsunami-zones-excerpt.json") as TsunamiZonesMaster).zones;
 const tsunamiCoast = (jload(FIXTURE_DIR, "tsunami-coastline-excerpt.json") as CoastlineMaster).zones;
 const rivers = jload(FIXTURE_DIR, "rivers-tamagawa.json") as RiversMaster;
+const hazardMunicipalities = (jload(FIXTURE_DIR, "municipalities-kumamoto.json") as MunicipalitiesMaster)
+  .municipalities;
+const hazardPolygons = (
+  jload(FIXTURE_DIR, "municipality-polygons-kumamoto-excerpt.json") as MunicipalityPolygonsMaster
+).municipalities;
 
 // ------------------------------------------
 // 🎯 固定イベント群
@@ -481,6 +489,20 @@ const heatWakayama = {
   released: false,
 } as unknown as HeatEvent;
 
+// 🌧️ 2026-12-08 03:20 JST の危険度分布・熊本県（土砂災害で
+// 危険度「注意」が17市区町村）。イベントはハブの実フィクスチャ
+// （2026-12-07 18:20 UTC の実況フレームの実タイル群）をハブの
+// 変換器そのもので集約した下書きそのまま（fixtures/
+// hazard-risk-kumamoto-20261208.json。集約値はハブのテストで
+// 独立実装と一致確認済み）。封筒フィールドだけをここで付ける
+const hazardRiskKumamoto = {
+  source: "jma-risk",
+  sources: ["jma-risk"],
+  receivedAt: "2026-12-07T18:31:00.000Z",
+  updatedAt: "2026-12-07T18:31:00.000Z",
+  ...(jload(FIXTURE_DIR, "hazard-risk-kumamoto-20261208.json") as object),
+} as unknown as HazardRiskEvent;
+
 // ------------------------------------------
 // 📋 ケース一覧
 // ------------------------------------------
@@ -552,6 +574,11 @@ const CASES: GoldenCase[] = [
     id: "heat-wakayama-20260815",
     guards: "熱中症図（都道府県塗り＋地点マーカー）の全面",
     render: () => buildHeatMapPng(heatWakayama, HEAT_REGIONS, HEAT_AMEDAS),
+  },
+  {
+    id: "hazard-risk-kumamoto-20261208",
+    guards: "危険度分布図（市区町村塗り＋キキクル凡例色）の全面",
+    render: () => buildHazardRiskMapPng(hazardRiskKumamoto, hazardMunicipalities, hazardPolygons),
   },
 ];
 
