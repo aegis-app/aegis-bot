@@ -62,7 +62,7 @@ A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に�
 - /subscribe は種別ごとのサブコマンドで切り替える（2026-12-03）。カテゴリ別のサブコマンドグループ（earthquake / tsunami / weather / water / infrastructure）に、Bot が通知する全20種別を1つずつサブコマンドとして置き、各サブコマンドは対象種別だけを部分更新する。状態表示はグループ外の `/subscribe list`。旧来の「19個の boolean オプションを1回で渡す」フラットな /subscribe は廃止した。購読ストアのスキーマ・保存形式・通知判定は不変であり、既存の subscriptions.json に移行は不要。
 - 設定コマンド（/subscribe /unsubscribe）の説明文・選択肢名・応答文は日本語とし、応答はすべて ephemeral（実行した人だけが見える）とする（2026-12-03、§8 の判断記録）。英語のまま残すのは識別子（コマンド名・グループ名・サブコマンド名・オプション名）だけで、グループの表示名（ラベル）も日本語にする。同日の先の判断（設定コマンド面の英語化）は本方針で置き換える。対象は設定コマンドだけで、他のコマンドと通知も日本語。/test はチャンネルへの投稿自体が目的なので ephemeral 化の対象外、/status は読み取り専用コマンドとして対象外とする。
 - quake サブコマンドの `min_scale` と `enabled` の優先順位: `enabled` の明示値が正。`enabled` 省略時は ON として解決するため、`min_scale` だけを指定すると地震情報は ON になる（min_scale の指定は有効化を含意する）。OFF のまま震度だけ変えたい場合は `enabled=false` を明示し、その場合も `min_scale` は更新される。
-- 切り替え対象は Bot が通知する20種別のみ。ハブ専用種別（fdma-report / marine-warning / marine-forecast / forecast / outlook / tide / lightning）は Bot が描画しないためトグルを持たない。種別が Bot の描画対象になったら、そのカテゴリのグループへサブコマンドを足す（グループ構造には空きがある）。
+- 切り替え対象は Bot が通知する20種別のみ。ハブ専用種別（fdma-report / marine-warning / marine-forecast / forecast / outlook / tide / lightning / userquake / hazard-risk）は Bot が描画しないためトグルを持たない。種別が Bot の描画対象になったら、そのカテゴリのグループへサブコマンドを足す（グループ構造には空きがある）。
 
 ## 6. マスターデータ
 
