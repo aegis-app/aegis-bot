@@ -13,6 +13,8 @@ FdmaReportEvent,
 HazardRiskEvent,
 LightningEvent,
 LinearRainEvent,
+MarineForecastEvent,
+MarineWarningEvent,
 NotifiableEvent,
 PowerOutageEvent,
 QuakeAdvisoryEvent,
@@ -52,7 +54,7 @@ export const TEST_NOTICE =
 "これはテスト通知です。実際の防災情報ではありません（表示確認用のサンプルデータです）。";
 export const TEST_FOOTER_SUFFIX = "｜テスト用サンプル";
 
-// 📌 /test で選べる種別（A2S の全23種別）
+// 📌 /test で選べる種別（A2S の全25種別）
 export type TestSampleKind = EventKind;
 export const TEST_SAMPLE_KINDS: readonly TestSampleKind[] = EVENT_KINDS;
 
@@ -431,6 +433,52 @@ sourceUrl: "https://www.fdma.go.jp/disaster/info/",
 };
 }
 
+// 🚢 海上警報のサンプル（架空の地方海上警報）。海域名・官署名は
+// 実在の名称を使い、日時は架空にする
+export function sampleMarineWarningEvent(): MarineWarningEvent {
+return {
+...base,
+kind: "marine-warning",
+key: "sample:marine-warning:nagasaki",
+category: "local",
+office: "長崎地方気象台",
+title: "長崎海上気象",
+areas: ["長崎西海上", "済州島西海上"],
+warnings: [
+{ name: "海上風警報", code: "20", areas: ["長崎西海上"] },
+{ name: "海上濃霧警報", code: "11", areas: ["済州島西海上", "長崎西海上"] },
+],
+reportDatetime: "2099-01-01T05:35:00+09:00",
+time: "2099-01-01T05:35:00+09:00",
+validUntil: "2099-01-02T03:00:00+09:00",
+headline: "海上風警報（長崎西海上）、海上濃霧警報（済州島西海上、長崎西海上）",
+text: "",
+};
+}
+
+// 🚢 海上予報のサンプル（架空の地方海上予報）。海上警報の
+// サンプルと同じ海域・警報で揃える
+export function sampleMarineForecastEvent(): MarineForecastEvent {
+return {
+...base,
+kind: "marine-forecast",
+key: "sample:marine-forecast:nagasaki",
+office: "長崎地方気象台",
+title: "長崎海上気象",
+areas: ["済州島西海上", "長崎西海上", "女島南西海上", "九州西方海上"],
+warnings: [
+{ name: "海上濃霧警報", code: "11", areas: ["済州島西海上"] },
+{ name: "海上風警報", code: "20", areas: ["長崎西海上"] },
+],
+reportDatetime: "2099-01-01T07:00:00+09:00",
+time: "2099-01-01T07:00:00+09:00",
+targetDateTime: "2099-01-01T07:00:00+09:00",
+validUntil: null,
+headline: "長崎海上気象",
+text: "長崎西海上では、1日夜遅くまで濃霧による視程障害に注意してください。",
+};
+}
+
 export function sampleTornadoEvent(): TornadoEvent {
 return {
 ...base,
@@ -770,6 +818,10 @@ case "hazard-risk":
 return sampleHazardRiskEvent();
 case "fdma-report":
 return sampleFdmaReportEvent();
+case "marine-warning":
+return sampleMarineWarningEvent();
+case "marine-forecast":
+return sampleMarineForecastEvent();
 }
 }
 
@@ -785,7 +837,7 @@ return [sampleRoadClosureEvent(), sampleRoadClosureLiftedEvent()];
 return [sampleEventForKind(kind)];
 }
 
-// 📌 kind オプション（全23種別のいずれか / all）から投稿する
+// 📌 kind オプション（全25種別のいずれか / all）から投稿する
 // サンプルイベントの列を返す。「すべて」は種別の定義順
 // （EVENT_KINDS）に全種別分を並べる（通信障害は復旧側を、道路規制
 // 情報は解除側を加えた2件になるため、合計は25件）

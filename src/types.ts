@@ -4,7 +4,7 @@
 // 📌 A2S（A.A.S）から受け取るイベントの型定義。
 // A2S API.md §3 のイベント共通フォーマットに準拠し、基盤フェーズで
 // 扱う地震・EEW・津波の3種別について必要なフィールドを持つ。
-// 種別そのものは A2S の種別のうち Bot が扱う23種別を定義し、
+// 種別そのものは A2S の種別のうち Bot が扱う25種別を定義し、
 // ハブ専用種別の扱いを広げられるようにしておく。
 
 // ------------------------------------------
@@ -33,7 +33,9 @@ export type EventKind =
   | "road-closure"
   | "lightning"
   | "hazard-risk"
-  | "fdma-report";
+  | "fdma-report"
+  | "marine-warning"
+  | "marine-forecast";
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "quake",
@@ -59,6 +61,8 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "lightning",
   "hazard-risk",
   "fdma-report",
+  "marine-warning",
+  "marine-forecast",
 ];
 
 // ------------------------------------------
@@ -1080,7 +1084,80 @@ export interface FdmaReportEvent extends A2sEventBase {
 }
 
 // ------------------------------------------
-// 📡 自動通知の対象になるイベント（A2S の全23種別）
+// 🚢 海上警報・海上予報
+// ------------------------------------------
+// 📌 形の正本はハブ（aegis-lib-jma-xml 由来）。海上警報は電文
+// （VPZU54/53 の全般・VPCU51 の地方）ごとに1イベントで、その
+// 時点で発表中の警報一式を運ぶスナップショット型。海上予報は
+// 地方官署ごとの定時発表（VPCY51）で、予報時点で有効な海上
+// 警報も併せて運ぶ
+
+// 📌 電文の系統: VPZU54・VPZU53（全般海上警報）= "general" /
+// VPCU51（地方海上警報）= "local"
+export type MarineWarningCategory = "general" | "local";
+
+// ⚠️ 海上警報の1種別分（種別名・コード・対象海域）
+export interface MarineWarningEntry {
+  // 📝 警報種別名（例「海上強風警報」）
+  name: string;
+  // 🔢 警報種別コード
+  code: string;
+  // 📍 対象海域（全般では現象名（低気圧など）が混ざる場合がある）
+  areas: string[];
+}
+
+export interface MarineWarningEvent extends A2sEventBase {
+  kind: "marine-warning";
+  // 📌 電文の系統
+  category: MarineWarningCategory;
+  // 🏢 編集官署（地方海上警報では実発表官署である編集官署が正）
+  office: string;
+  // 📢 標題（例「全般海上警報」「長崎海上気象」）
+  title: string;
+  // 📍 対象海域の和集合（warnings の areas を文書順に統合）
+  areas: string[];
+  // ⚠️ 発表中の海上警報（文書順）
+  warnings: MarineWarningEntry[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（= reportDatetime）
+  time: string;
+  // 🕐 有効期限。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文（warnings から決定的に生成される。warnings が
+  // 空なら標題にフォールバック）
+  headline: string;
+  // 📝 本文（持たない電文では ""）
+  text: string;
+}
+
+export interface MarineForecastEvent extends A2sEventBase {
+  kind: "marine-forecast";
+  // 🏢 編集官署
+  office: string;
+  // 📢 標題（例「長崎海上気象」）
+  title: string;
+  // 📍 予報海域名（文書順）
+  areas: string[];
+  // ⚠️ 予報時点で有効な海上警報（「海上警報なし」の海域は
+  // 含まれない。Warning ブロックが無ければ空配列）
+  warnings: MarineWarningEntry[];
+  // 🕐 発表日時（ISO 8601 原表記）
+  reportDatetime: string;
+  // 🕐 代表時刻（= reportDatetime）
+  time: string;
+  // 🕐 予報の対象時刻。無ければ null
+  targetDateTime: string | null;
+  // 🕐 有効期限。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文（空なら標題）
+  headline: string;
+  // 📝 本文（持たない電文では ""）
+  text: string;
+}
+
+// ------------------------------------------
+// 📡 自動通知の対象になるイベント（A2S の全25種別）
 // ------------------------------------------
 export type NotifiableEvent =
   | QuakeEvent
@@ -1105,7 +1182,9 @@ export type NotifiableEvent =
   | RoadClosureEvent
   | LightningEvent
   | HazardRiskEvent
-  | FdmaReportEvent;
+  | FdmaReportEvent
+  | MarineWarningEvent
+  | MarineForecastEvent;
 
 // 📌 自動通知の対象種別（フェーズ2で全種別に拡大）
 export const NOTIFIABLE_KINDS: readonly EventKind[] = EVENT_KINDS;

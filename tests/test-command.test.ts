@@ -3,8 +3,8 @@
 // ==========================================
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PermissionFlagsBits } from "discord.js";
-import { commandDefinitions } from "../src/commands.js";
+import { PermissionFlagsBits, type AutocompleteInteraction } from "discord.js";
+import { commandDefinitions, handleAutocomplete, testKindAutocompleteChoices } from "../src/commands.js";
 import { buildStationCoordIndex, masterCountLines } from "../src/master.js";
 import { buildNotificationEmbed } from "../src/notify.js";
 import {
@@ -65,12 +65,12 @@ test("masterCountLines: count が null のものと索引に無いものは「�
   assert.equal(lines[8], "アメダス: 未取得");
 });
 
-test("sampleEvents: 既定は全23種別（種別順）、kind 指定でその種別だけになる", () => {
+test("sampleEvents: 既定は全25種別（種別順）、kind 指定でその種別だけになる", () => {
   const all = sampleEvents(null);
-  // 📌 23種別＋通信障害の復旧側＋道路規制の解除側で25件。並びは
+  // 📌 25種別＋通信障害の復旧側＋道路規制の解除側で27件。並びは
   // EVENT_KINDS の定義順で、通信障害は発生側（degraded）・復旧側
   // （recovered）、道路規制は開始側（active）・解除側（lifted）が続く
-  assert.equal(all.length, 25);
+  assert.equal(all.length, 27);
   assert.deepEqual(
     all.map((e) => e.kind),
     EVENT_KINDS.flatMap((k) => (k === "telecom-outage" || k === "road-closure" ? [k, k] : [k])),
@@ -274,15 +274,44 @@ test("コマンド定義: 購読変更とテスト投稿は定義側でも Manag
   assert.equal(byName.get("help")?.default_member_permissions, undefined);
 });
 
-test("コマンド定義: /test の kind 選択肢は「すべて」＋全21種別（種別順）", () => {
+test("コマンド定義: /test の kind はオートコンプリート（選択肢の静的列挙は上限25件を超えるため）", () => {
   const json = commandDefinitions.map((c) => c.toJSON());
   const testCmd = json.find((c) => c.name === "test");
   assert.ok(testCmd);
   const kindOption = (testCmd.options ?? []).find((o) => "name" in o && o.name === "kind") as
-    | { choices?: { value: string }[] }
+    | { choices?: { value: string }[]; autocomplete?: boolean; required?: boolean }
     | undefined;
+  assert.ok(kindOption);
+  assert.equal(kindOption.choices, undefined);
+  assert.equal(kindOption.autocomplete, true);
+  assert.equal(kindOption.required, false);
+});
+
+test("オートコンプリート: /test の種別候補は入力で絞られ、空入力では全種別が返る", async () => {
+  // 📌 空入力: 種別25件（「すべて」は省略と同じため出さない）
   assert.deepEqual(
-    (kindOption?.choices ?? []).map((c) => c.value),
-    ["all", ...EVENT_KINDS],
+    testKindAutocompleteChoices("").map((c) => c.value),
+    [...EVENT_KINDS],
   );
+  // 📌 表示名での絞り込み
+  assert.deepEqual(
+    testKindAutocompleteChoices("海上").map((c) => c.value),
+    ["marine-warning", "marine-forecast"],
+  );
+  // 📌 「すべて」も入力で出る
+  assert.deepEqual(testKindAutocompleteChoices("すべ"), [{ name: "すべて", value: "all" }]);
+  // 📌 ハンドラ経由でも同じ候補が返る
+  let responded: { name: string; value: string }[] | null = null;
+  const interaction = {
+    commandName: "test",
+    options: { getFocused: () => "海上" },
+    respond: async (choices: { name: string; value: string }[]) => {
+      responded = choices;
+    },
+  } as unknown as AutocompleteInteraction;
+  await handleAutocomplete(interaction);
+  assert.deepEqual(responded, [
+    { name: "海上警報", value: "marine-warning" },
+    { name: "海上予報", value: "marine-forecast" },
+  ]);
 });

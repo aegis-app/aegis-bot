@@ -2,6 +2,7 @@
 // 📌 有効集合・遷移の状態トラッカー
 // ==========================================
 import { classifyRegion } from "./regions.js";
+import { isMarineWindWarning, marineWarningRank } from "./marine.js";
 import { eventIdentity } from "./types.js";
 import type {
   DamEvent,
@@ -10,6 +11,7 @@ import type {
   HazardRiskEvent,
   HeatEvent,
   LightningEvent,
+  MarineWarningEvent,
   QuakeEvent,
   RiverEvent,
   RoadClosureEvent,
@@ -51,6 +53,11 @@ import type {
 //   ペイロードに無いため、到着時点での最終報の検知はせず、
 //   数値が変わった報を通すことで実質的な最終値も届ける
 //   （2026-12-09 の判断記録）
+// - marine-warning: 官署（系列）単位のスナップショット型。
+//   電文ごとに発表中の警報一式が届くため、前回スナップショット
+//   と比べて、海域の新規発表・警報種別の新規追加（格上げを
+//   含む）・全解除だけを通知し、個別の解除・格下げ・同内容の
+//   続報は抑える（2026-12-09 の判断記録）
 // - river: 氾濫注意水位超過以上（stateSeverity 2 以上）への「悪化」
 //   だけを通知する。低下・回復は通知しない。観測所ごとに3時間の
 //   クールダウンを持ち、氾濫危険以上（4 以上）への到達だけは
@@ -135,6 +142,41 @@ export function fdmaDamageSignature(e: FdmaReportEvent): string {
 // して通知される。消防庁の一覧に載る災害は常時30件程度で、
 // 上限に届くのは異常時のみ）
 const FDMA_REPORT_MAX_ENTRIES = 200;
+
+// 🚢 海上警報の系列キー。電文は発表ごとに別イベント（キーは
+// 発表日時を含む）として届くため、同一性では系列を追えない。
+// 系列は「系統＋編集官署」で取る: 全般海上警報は気象庁本庁の
+// 1系列、地方海上警報は官署ごとの系列になる。標題は官署と
+// 対応するため系列キーには含めない（気象情報が官署＋標題で
+// 取るのは、同じ官署が別地域の情報を同時に出すため。海上系は
+// 官署ごとに担当海域が分かれており、官署で足りる）
+export function marineWarningSeriesKey(
+  e: Pick<MarineWarningEvent, "category" | "office">,
+): string {
+  return `${e.category}\n${e.office}`;
+}
+
+// 🚢 海上警報スナップショット（海域 → 発表中の警報種別名の集合）。
+// 電文の warnings から作る比較基準で、種別名の集合だけを持ち、
+// 海域の和集合（areas）は warnings 側から導出できるため持たない
+export function marineWarningSnapshot(
+  e: Pick<MarineWarningEvent, "warnings">,
+): Map<string, Set<string>> {
+  const snapshot = new Map<string, Set<string>>();
+  for (const w of e.warnings ?? []) {
+    if (!w?.name) continue;
+    for (const area of w.areas ?? []) {
+      if (!area) continue;
+      let names = snapshot.get(area);
+      if (!names) {
+        names = new Set();
+        snapshot.set(area, names);
+      }
+      names.add(w.name);
+    }
+  }
+  return snapshot;
+}
 
 // 📶 通信障害の深刻度（状態比較用。recovered は配信専用の終端で
 // 深刻度比較の対象にしない）
@@ -410,6 +452,10 @@ export class EventStateTracker {
   // 🚒 被害報の災害ごとの前回状態（被害署名と公表日時）。
   // メモリ上のみで、再起動すると再生分から再構築される
   private fdmaReports = new Map<string, { signature: string; publishedMs: number }>();
+  // 🚢 海上警報の系列（系統＋官署）ごとの前回スナップショット
+  // （海域 → 警報種別名の集合）。メモリ上のみで、再起動すると
+  // 再生分から再構築される。全解除を取り込んだ系列は消す
+  private marineWarnings = new Map<string, Map<string, Set<string>>>();
   private rivers = new Map<string, number>();
   // 🌊 河川の観測所ごとの最終通知時刻（クールダウン判定用。通知が
   // 決まった時点で記録し、集約バッチの実送信は最大で窓の分だけ
@@ -454,7 +500,7 @@ export class EventStateTracker {
   ) {}
 
   // 🔢 現在把握している有効件数（/status 等の診断用）
-  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number } {
+  get activeCounts(): { warning: number; sediment: number; heat: number; lightning: number; hazardRisk: number; fdmaReport: number; marineWarning: number } {
     return {
       warning: this.warnings.size,
       sediment: this.sediments.size,
@@ -462,6 +508,7 @@ export class EventStateTracker {
       lightning: this.lightnings.size,
       hazardRisk: this.hazardRisks.size,
       fdmaReport: this.fdmaReports.size,
+      marineWarning: this.marineWarnings.size,
     };
   }
 
@@ -593,6 +640,64 @@ export class EventStateTracker {
     if (replay) return SKIP;
     if (prev === undefined) return { type: "notify", change: "publish" };
     if (prev.signature !== signature) return { type: "notify", change: "change" };
+    return SKIP;
+  }
+
+  // 🚢 海上警報の通知判定（2026-12-09 の判断記録）。海上警報は
+  // 電文ごとに、その時点で発表中の警報一式（スナップショット）
+  // が届く。続報のたびに流すと定時の電文で埋まるため、系列
+  // （系統＋官署）ごとに前回スナップショットと比較し、節目
+  // だけを通す:
+  // - 系列の初回検知（警報が1件以上ある場合）は通知する
+  // - 海域の新規発表（前回無かった海域に警報が出た）と、既存
+  //   海域への警報種別の新規追加は通知する。風の警報の格上げ
+  //   （風→強風→暴風）は新しい種別名の追加として現れるため、
+  //   この規則に含まれる
+  // - 個別海域・個別種別の解除と、格下げ（上位の種別が消えて
+  //   下位だけが残る変化）は通知しない
+  // - 全解除（前回は警報があった系列で、警報が0件の電文が
+  //   届いた）は系列の締めとして1件だけ通知する（洪水予報の
+  //   解除と同じ作法。Embed 側が解除の形で出す）。全解除を
+  //   取り込んだら比較基準を消し、同じ系列の再発表を新規の
+  //   系列として扱えるようにする
+  // 📌 比較基準はメモリ上のみ。再起動すると記録は消えるが、
+  // 再生分から再構築されるため、継続中の警報が初回として
+  // 再通知されることはない（有効集合型と同じ作法）
+  applyMarineWarning(e: MarineWarningEvent, replay: boolean): TrackDecision {
+    const key = marineWarningSeriesKey(e);
+    const prev = this.marineWarnings.get(key);
+    const next = marineWarningSnapshot(e);
+    if (next.size === 0) this.marineWarnings.delete(key);
+    else this.marineWarnings.set(key, next);
+    if (replay) return SKIP;
+    if (next.size === 0) {
+      // 📌 全解除は、発表を見ていた系列についてだけ締めとして通す
+      return prev !== undefined && prev.size > 0 ? { type: "notify", change: "change" } : SKIP;
+    }
+    if (prev === undefined) return { type: "notify", change: "publish" };
+    for (const [area, names] of next) {
+      const prevNames = prev.get(area);
+      if (prevNames === undefined) return { type: "notify", change: "change" }; // 📌 海域の新規発表
+      // 🌬️ 風の警報は海域ごとに1つの枠を占めるため、枠内の
+      // 差し替えは段階の比較で判定する（格上げだけを通し、
+      // 格下げは通さない）。枠の新規出現（前回は風の警報が
+      // 無かった海域への風の警報）も格上げとして通る
+      let prevWindMax = 0;
+      for (const name of prevNames) {
+        if (isMarineWindWarning(name)) {
+          prevWindMax = Math.max(prevWindMax, marineWarningRank(name));
+        }
+      }
+      for (const name of names) {
+        if (prevNames.has(name)) continue;
+        if (isMarineWindWarning(name)) {
+          if (marineWarningRank(name) > prevWindMax) return { type: "notify", change: "change" };
+        } else {
+          // 📌 風以外の現象の新規追加は独立した発表として通す
+          return { type: "notify", change: "change" };
+        }
+      }
+    }
     return SKIP;
   }
 

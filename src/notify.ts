@@ -47,9 +47,11 @@ import { buildRoadClosureEmbed, buildRoadClosureBatchEmbed, roadClosureGroupLabe
 import { buildLightningEmbed, buildLightningAllReleasedEmbed } from "./embeds/lightning.js";
 import { buildHazardRiskEmbed, buildHazardRiskAllReleasedEmbed } from "./embeds/hazard-risk.js";
 import { buildFdmaReportEmbed } from "./embeds/fdma-report.js";
+import { buildMarineWarningEmbed } from "./embeds/marine-warning.js";
+import { buildMarineForecastEmbed } from "./embeds/marine-forecast.js";
 import type { PowerOutageEvent } from "./types.js";
 
-// 🔄 イベントを Embed に変換する（全23種別）。
+// 🔄 イベントを Embed に変換する（全25種別）。
 // warning は発表/切替の区別をタイトルに反映するため change を受ける
 export function buildNotificationEmbed(
   event: NotifiableEvent,
@@ -102,6 +104,10 @@ export function buildNotificationEmbed(
       return buildHazardRiskEmbed(event);
     case "fdma-report":
       return buildFdmaReportEmbed(event);
+    case "marine-warning":
+      return buildMarineWarningEmbed(event);
+    case "marine-forecast":
+      return buildMarineForecastEmbed(event);
   }
 }
 
@@ -308,6 +314,12 @@ export class Notifier {
         // 🚒 被害報は災害単位の最新値型で、新規災害と被害数値が
         // 変わった報だけをトラッカーで通す
         return this.state.applyFdmaReport(event, replay);
+      case "marine-warning":
+        // 🚢 海上警報は官署（系列）単位のスナップショット型で、
+        // 新規発表・種別の新規追加（格上げを含む）・全解除だけ
+        // をトラッカーで通す。海上予報は定時の発表ごとに通知
+        // するためトラッカーを通さない（既定の通知判定）
+        return this.state.applyMarineWarning(event, replay);
       case "river":
         return this.state.applyRiver(event, replay);
       case "dam":

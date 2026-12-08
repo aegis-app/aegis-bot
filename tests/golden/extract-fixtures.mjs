@@ -12,7 +12,8 @@
 //   （ディレクトリには stations.json / station-prefs.json /
 //     eew-polygons.json / municipality-polygons.json /
 //     municipalities.json / tsunami-zones.json /
-//     tsunami-zone-coastline.json / rivers.json が要る）
+//     tsunami-zone-coastline.json / rivers.json /
+//     marine-areas.json が要る）
 // 抽出後にゴールデン画像へ影響が出た場合は、変更内容を確認して
 // から UPDATE_GOLDENS=1 で再生成すること（README.md 参照）。
 import { readFileSync, writeFileSync } from "node:fs";
@@ -141,3 +142,16 @@ save("tsunami-coastline-excerpt.json", { zones: coast });
 const allRivers = load("rivers.json").rivers;
 if (!allRivers["多摩川"]) throw new Error("river not found: 多摩川");
 save("rivers-tamagawa.json", { rivers: { "多摩川": allRivers["多摩川"] } });
+
+// 🚢 地方海上予報区ポリゴン（長崎フレームの4海域。海上警報・
+// 海上予報のゴールデンで使う）
+const marineAreaNames = ["長崎西海上", "済州島西海上", "女島南西海上", "九州西方海上"];
+const allMarineAreas = load("marine-areas.json").areas;
+const marineAreas = {};
+for (const [code, entry] of Object.entries(allMarineAreas)) {
+  if (marineAreaNames.includes(entry.name)) marineAreas[code] = entry;
+}
+if (Object.keys(marineAreas).length !== marineAreaNames.length) {
+  throw new Error("marine areas not found");
+}
+save("marine-areas-nagasaki.json", { areas: marineAreas });
