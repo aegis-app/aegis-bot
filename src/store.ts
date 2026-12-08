@@ -172,6 +172,11 @@ function normalizeSubscription(v: unknown): Subscription | null {
 // ------------------------------------------
 export class SubscriptionStore {
   private subs = new Map<string, Subscription>();
+  // 🔒 専用インスタンスモードの対象ギルド。設定時は list() が
+  // そのギルドの購読だけを返すため、通知先の解決（targetsFor
+  // 系）とサマリーはすべて対象ギルドに閉じる。保存ファイル自体
+  // は書き換えない（メモリ上の絞り込みのみ）
+  private guildScope: string | null = null;
 
   constructor(
     private readonly filePath: string,
@@ -181,6 +186,11 @@ export class SubscriptionStore {
 
   get size(): number {
     return this.subs.size;
+  }
+
+  // 🔒 専用モードの対象ギルドを設定する（未指定は null で解除）
+  setGuildScope(guildId: string | null): void {
+    this.guildScope = guildId;
   }
 
   load(): void {
@@ -221,7 +231,9 @@ export class SubscriptionStore {
   }
 
   list(): Subscription[] {
-    return [...this.subs.values()];
+    const all = [...this.subs.values()];
+    if (this.guildScope === null) return all;
+    return all.filter((sub) => sub.guildId === this.guildScope);
   }
 
   get(channelId: string): Subscription | undefined {

@@ -13,6 +13,10 @@ export interface Config {
   discordClientId: string | null;
   // 📌 開発用にコマンドを即時登録するギルド ID（任意）
   discordGuildId: string | null;
+  // 🔒 専用インスタンスモードの対象ギルド ID（任意）。指定時は
+  // そのギルドだけにコマンドを登録し、他のギルドからは退出して
+  // 応答も購読も対象ギルドに閉じる（src/guild-lock.ts）
+  dedicatedGuildId: string | null;
   // 🌐 A.A.S のベース URL
   a2sBaseUrl: string;
   // 📌 A.A.S へのアクセストークン
@@ -35,6 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     discordToken: required(env, "DISCORD_TOKEN"),
     discordClientId: env.DISCORD_CLIENT_ID?.trim() || null,
     discordGuildId: env.DISCORD_GUILD_ID?.trim() || null,
+    dedicatedGuildId: env.AEGIS_GUILD_ID?.trim() || null,
     a2sBaseUrl: (env.A2S_BASE_URL?.trim() || "http://localhost:8730").replace(/\/+$/, ""),
     a2sToken: required(env, "A2S_TOKEN"),
     // 📌 SUBSCRIPTIONS_FILE が正名。旧名 SUBSCRIPTIONS_PATH は

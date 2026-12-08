@@ -19,6 +19,7 @@ import { ForecastDailyScheduler, forecastDailyStatePath } from "./forecast-daily
 import { setForecastHubFetchFn } from "./forecast.js";
 import { handleAutocomplete, handleInteraction } from "./commands.js";
 import { registerCommands } from "./deploy.js";
+import { isForeignGuild, isInteractionAllowed } from "./guild-lock.js";
 import { startPresence } from "./presence.js";
 import { createLogger, describeError } from "./log.js";
 
@@ -43,6 +44,13 @@ async function main(): Promise<void> {
   const store = new SubscriptionStore(config.subscriptionsFile);
   store.load();
   log(`購読を ${store.size} 件読み込みました`);
+  // 🔒 専用インスタンスモード: 購読の解決を対象ギルドに閉じる
+  if (config.dedicatedGuildId) {
+    store.setGuildScope(config.dedicatedGuildId);
+    log(
+      `専用インスタンスモードで起動します（対象ギルド ${config.dedicatedGuildId}、対象の購読 ${store.list().length} 件）`,
+    );
+  }
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
@@ -130,7 +138,23 @@ async function main(): Promise<void> {
     log: commandLog,
   };
 
+  // 🔒 専用モードでは、対象ギルド以外へ招待されても即退出する
+  const leaveForeignGuild = async (guild: { id: string; name: string; leave: () => Promise<unknown> }) => {
+    if (!config.dedicatedGuildId || !isForeignGuild(config.dedicatedGuildId, guild.id)) return;
+    log(`専用モードの対象外ギルドのため退出します: ${guild.name} (${guild.id})`);
+    try {
+      await guild.leave();
+    } catch (err) {
+      log(`ギルド ${guild.id} からの退出に失敗しました: ${describeError(err)}`);
+    }
+  };
+  client.on(Events.GuildCreate, (guild) => {
+    void leaveForeignGuild(guild);
+  });
+
   client.on("interactionCreate", async (interaction) => {
+    // 🔒 専用モードでは対象ギルド以外のインタラクションに応答しない
+    if (!isInteractionAllowed(config.dedicatedGuildId, interaction.guildId)) return;
     // オートコンプリート（/forecast の地点候補）はチャット入力
     // コマンドとは別に捌く。失敗しても候補が空になるだけで、
     // ログに残して握りつぶす
@@ -166,6 +190,12 @@ async function main(): Promise<void> {
 
   client.once(Events.ClientReady, async () => {
     log(`Discord にログインしました: ${client.user?.tag ?? ""}`);
+    // 🔒 専用モード: 起動時点で参加している対象外ギルドから退出する
+    if (config.dedicatedGuildId) {
+      for (const guild of client.guilds.cache.values()) {
+        await leaveForeignGuild(guild);
+      }
+    }
     // 📣 コマンド登録は起動時に1回行う。失敗しても Bot は落とさない
     // （通知の配信を止めないため。単独スクリプト npm run deploy でも
     // 登録できる）
