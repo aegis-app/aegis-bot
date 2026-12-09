@@ -486,6 +486,10 @@ export async function buildQuakeMapPng(
     panelItems: items,
     panelYs: panelYsFor(items),
     credit: quakeMapCredit(e),
+    // 震源が海域に出る図（国外・沖合）が多いため、海底地形の陰影
+    // （ETOPO1 由来）を有効化する。国内・国外で同じビルダーのため
+    // 両方に効く（画の様式を震源の内外で分けない）
+    seafloorRelief: true,
     labelMode: "plan",
     bottomStrip: strip
       ? { height: INTENSITY_STRIP_H, draw: (ctx, rect) => drawIntensityStrip(ctx, rect, strip) }

@@ -322,6 +322,8 @@ export async function buildTsunamiMapPng(
     panelYs: panelYsFor(items),
     legend: heightDefault ? tsunamiHeightLegend(heightDefault) : undefined,
     credit: "地図: 国土地理院 / 出典: 気象庁 津波情報｜A.A.S 編集電文",
+    // 海が主役の地図のため、海底地形の陰影（ETOPO1 由来）を有効化する
+    seafloorRelief: true,
     labelMode: "plan",
     southwestLabel,
     underlayFor: underlayFor(t, points, coastline),

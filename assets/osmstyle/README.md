@@ -12,6 +12,11 @@ OSM のデータ自体は含まない（スタイルの模倣のみ）。
 - `elev.json` + `elev-*.bin.gz` — 世界標高グリッド（0.05°、
   lat 84..-60、int16 の gzip 分割）。出典は AWS Terrain Tiles
   (terrarium: SRTM / GMTED ほか) を再サンプリングしたもの
+- `bathy.json` + `bathy-*.bin.gz` — 世界水深グリッド（0.05°、
+  lat 84..-60、int16 の gzip 分割。海のセルのみ負値）。出典は
+  NOAA NCEI ETOPO1（パブリックドメイン）を再サンプリングした
+  もの。生成は `scripts/build-bathymetry.mjs`（原典 URL・取得日
+  をスクリプト内に記録）
 - `index.json` — データセット→ファイル一覧（git push の都合で
   1 ファイル 2.4MB 未満に分割している）
 
