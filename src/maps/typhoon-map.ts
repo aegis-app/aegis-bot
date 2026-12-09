@@ -29,6 +29,13 @@ import {
   type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
+import {
+  EARTH_RADIUS_KM,
+  destinationPoint,
+  circlePolygon as circlePolygonWithSteps,
+} from "./geo.js";
+
+export { EARTH_RADIUS_KM, destinationPoint };
 
 // 🎨 台風マーカーと Embed の色
 export const TYPHOON_COLOR = "#00838f";
@@ -91,8 +98,6 @@ export function typhoonCoord(e: Pick<TyphoonEvent, "lat" | "lon">): { lat: numbe
 // ------------------------------------------
 // 🌀 進路予報（詳細 JSON 由来の予報点列）
 // ------------------------------------------
-// 📐 地球半径 (km)。円の描画と距離検証に使う
-export const EARTH_RADIUS_KM = 6371;
 // 📐 緯度1度あたりの距離 (km)。画角アンカーの概算に使う
 const KM_PER_DEG_LAT = 110.574;
 // 📐 経度1度あたりの距離 (km、赤道)。同上
@@ -188,44 +193,14 @@ export function haversineKm(
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-// 📍 中心から方位角 (度、北が 0 で時計回り) へ距離 (km) 進んだ
-// 到達点 (球面近似)。円の輪郭生成に使う
-export function destinationPoint(
-  centre: { lat: number; lon: number },
-  bearingDeg: number,
-  distanceKm: number,
-): { lat: number; lon: number } {
-  const toRad = (d: number): number => (d * Math.PI) / 180;
-  const toDeg = (r: number): number => (r * 180) / Math.PI;
-  const delta = distanceKm / EARTH_RADIUS_KM;
-  const bearing = toRad(bearingDeg);
-  const lat1 = toRad(centre.lat);
-  const lon1 = toRad(centre.lon);
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(delta) + Math.cos(lat1) * Math.sin(delta) * Math.cos(bearing),
-  );
-  const lon2 =
-    lon1 +
-    Math.atan2(
-      Math.sin(bearing) * Math.sin(delta) * Math.cos(lat1),
-      Math.cos(delta) - Math.sin(lat1) * Math.sin(lat2),
-    );
-  return { lat: toDeg(lat2), lon: toDeg(lon2) };
-}
-
-// ⭕ 円の輪郭 (方位角を刻んだ点列)。半径は km で受け取り、各点は
-// 中心から測地距離で半径ちょうどの位置に置く (投影の歪みは
-// 描画側の射影が吸収する)
+// ⭕ 円の輪郭 (方位角を刻んだ点列)。実装は geo.ts に集約し、
+// ここでは台風側の既定ステップ数 (72) を保持する
 export function circlePolygon(
   centre: { lat: number; lon: number },
   radiusKm: number,
   steps = 72,
 ): { lat: number; lon: number }[] {
-  const out: { lat: number; lon: number }[] = [];
-  for (let i = 0; i < steps; i++) {
-    out.push(destinationPoint(centre, (i / steps) * 360, radiusKm));
-  }
-  return out;
+  return circlePolygonWithSteps(centre, radiusKm, steps);
 }
 
 // 📐 予報点列の画角アンカー: 各点そのものと、その点の最大半径

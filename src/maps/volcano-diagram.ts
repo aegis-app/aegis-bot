@@ -15,7 +15,10 @@
 // ポリゴンで描くので、こちらは実形状になる。
 import type { SKRSContext2D } from "@napi-rs/canvas";
 import type { VolcanoEvent } from "../types.js";
+import { destinationPoint, circlePolygon as circlePolygonWithSteps } from "./geo.js";
 import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
+
+export { destinationPoint };
 
 // ------------------------------------------
 // 🧭 噴煙の流向（16方位 → 方位角）
@@ -47,27 +50,14 @@ export function plumeDirectionBearing(direction: string | null | undefined): num
   return PLUME_DIRECTION_BEARINGS.get(direction.trim()) ?? null;
 }
 
-// 📐 球面上の測地線で、始点から方位角・距離だけ進んだ点
-export function destinationPoint(
-  from: { lat: number; lon: number },
-  bearingDeg: number,
-  distanceKm: number,
-): { lat: number; lon: number } {
-  const R = 6371;
-  const d = distanceKm / R;
-  const br = (bearingDeg * Math.PI) / 180;
-  const lat1 = (from.lat * Math.PI) / 180;
-  const lon1 = (from.lon * Math.PI) / 180;
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(br),
-  );
-  const lon2 =
-    lon1 +
-    Math.atan2(
-      Math.sin(br) * Math.sin(d) * Math.cos(lat1),
-      Math.cos(d) - Math.sin(lat1) * Math.sin(lat2),
-    );
-  return { lat: (lat2 * 180) / Math.PI, lon: (lon2 * 180) / Math.PI };
+// ⭕ 中心から半径 km の円の頂点列（純粋関数）。実装は geo.ts に
+// 集約し、ここでは火山側の既定ステップ数 (48) を保持する
+export function circlePolygon(
+  center: { lat: number; lon: number },
+  radiusKm: number,
+  steps = 48,
+): { lat: number; lon: number }[] {
+  return circlePolygonWithSteps(center, radiusKm, steps);
 }
 
 // 🌋 噴煙ウェッジの長さ (km) と半開き角 (度)。推定噴煙流向報の
@@ -96,18 +86,6 @@ export function plumeWedgePolygon(
   return points;
 }
 
-// ⭕ 中心から半径 km の円の頂点列（純粋関数）
-export function circlePolygon(
-  center: { lat: number; lon: number },
-  radiusKm: number,
-  steps = 48,
-): { lat: number; lon: number }[] {
-  const points: { lat: number; lon: number }[] = [];
-  for (let i = 0; i < steps; i++) {
-    points.push(destinationPoint(center, (i / steps) * 360, radiusKm));
-  }
-  return points;
-}
 
 // ------------------------------------------
 // 🎨 図化の色
