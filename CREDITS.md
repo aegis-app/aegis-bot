@@ -83,6 +83,22 @@
   従う。地図上への帰属掲示は行わない（COMMON-SPEC §7 の
   クレジット方式）。
 
+## 海底地形データ（海底陰影用）
+
+- データ: 世界水深グリッド（0.05°、緯度 84〜−60、int16。
+  海のセルのみ負値）を津波・地震レポート図の海底陰影
+  （深さの段階色＋陰影起伏）に使用（`assets/osmstyle/bathy.json`
+  と `bathy-*.bin.gz`）
+- 出典: NOAA National Centers for Environmental Information
+  (NCEI) の ETOPO1 1 Arc-Minute Global Relief Model
+  （Ice Surface、grid-registered）を再サンプリングしたもの。
+  生成手順と原典 URL・取得日（2026-12-09）は
+  `scripts/build-bathymetry.mjs` に記録する
+- 利用条件: ETOPO1 は米国政府の著作物でパブリックドメイン
+  （帰属表示はライセンス上不要。本節に礼儀として記録する）。
+  地図上への帰属掲示は行わない（COMMON-SPEC §7 の
+  クレジット方式）。
+
 ## フォント（地図描画）
 
 - BIZ UDPGothic（主フォント）: モリサワ／タイプバンクの UD 書体。

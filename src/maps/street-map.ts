@@ -357,6 +357,117 @@ export function elevationAt(lat: number, lon: number): number {
 
 
 // ------------------------------------------
+// 海底地形グリッド（0.05°、ETOPO1 由来）と海底の陰影
+// ------------------------------------------
+// 標高グリッドと同じ形式・幾何の水深グリッド。陸とグリッド範囲外は
+// 0、海は負値（水深 m）を格納する。生成は scripts/build-bathymetry.mjs
+// （出典: NOAA NCEI ETOPO1、パブリックドメイン）。
+interface BathyGrid { latMax: number; step: number; cols: number; rows: number; data: Int16Array }
+let cachedBathy: BathyGrid | null | undefined;
+
+export function loadBathymetryGrid(): BathyGrid | null {
+  if (cachedBathy !== undefined) return cachedBathy;
+  try {
+    const base = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "osmstyle");
+    const meta = JSON.parse(readFileSync(join(base, "bathy.json"), "utf8")) as {
+      latMax: number; step: number; cols: number; rows: number; chunks: string[];
+    };
+    const buf = Buffer.concat(meta.chunks.map((f) => readFileSync(join(base, f))));
+    const raw = gunzipSync(buf);
+    const data = new Int16Array(raw.buffer, raw.byteOffset, meta.cols * meta.rows);
+    cachedBathy = { latMax: meta.latMax, step: meta.step, cols: meta.cols, rows: meta.rows, data };
+  } catch {
+    cachedBathy = null;
+  }
+  return cachedBathy;
+}
+
+// 水深 (m)。陸・グリッド範囲外は 0、海は負値を返す。双線形補間
+export function bathymetryAt(lat: number, lon: number): number {
+  const g = loadBathymetryGrid();
+  if (!g) return 0;
+  const fx = (lon + 180) / g.step - 0.5;
+  const fy = (g.latMax - lat) / g.step - 0.5;
+  if (fx < -1 || fy < -1 || fx > g.cols || fy > g.rows) return 0;
+  const x0 = Math.max(0, Math.min(g.cols - 1, Math.floor(fx)));
+  const y0 = Math.max(0, Math.min(g.rows - 1, Math.floor(fy)));
+  const x1 = Math.min(g.cols - 1, x0 + 1);
+  const y1 = Math.min(g.rows - 1, y0 + 1);
+  const tx = Math.max(0, Math.min(1, fx - x0));
+  const ty = Math.max(0, Math.min(1, fy - y0));
+  const v00 = g.data[y0 * g.cols + x0], v10 = g.data[y0 * g.cols + x1];
+  const v01 = g.data[y1 * g.cols + x0], v11 = g.data[y1 * g.cols + x1];
+  return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+}
+
+// 海底陰影の深海側の色（海色 SEA へ深さの平方根で混ぜる）。
+// 海溝・海嶺の陰影が読める範囲で抑え、重ねる区域塗り・マーカーの
+// 視認性を奪わないための控えめな値にする
+const SEAFLOOR_DEEP: [number, number, number] = [94, 148, 189];
+const SEAFLOOR_BASE: [number, number, number] = [170, 211, 223]; // SEA (#aad3df) と同じ
+
+// 海底地形の陰影を海の画素へ描く。呼び出し時点では rect 内は海色で
+// 均一に塗られている前提で、半解像度で色を計算し全解像度へ書き戻す
+// （陸地の陰影起伏と同じ構成）。陸地ポリゴンはこの後に描かれるため、
+// 水深グリッドと海岸線の僅かなずれは陸の塗りで覆われる。
+function drawSeafloorRelief(
+  ctx: SKRSContext2D,
+  rect: StreetRect,
+  locate: (px: number, py: number, sw: number, sh: number, step: number) => { lat: number; lon: number },
+  cosLat: number,
+): void {
+  if (!loadBathymetryGrid()) return;
+  const step = 2;
+  const sw = Math.max(2, Math.floor(rect.w / step));
+  const sh = Math.max(2, Math.floor(rect.h / step));
+  const rgb = new Uint8ClampedArray(sw * sh * 3);
+  const sea = new Uint8Array(sw * sh);
+  // 勾配のサンプリング距離はグリッド解像度 (0.05°≒5km) に合わせる
+  const sampleKm = 5.0;
+  const dLat = sampleKm / 110.57;
+  const dLon = sampleKm / (111.32 * cosLat);
+  const AZ = (315 * Math.PI) / 180;
+  const ALT = (45 * Math.PI) / 180;
+  const flat = Math.sin(ALT);
+  for (let py = 0; py < sh; py++) {
+    for (let px = 0; px < sw; px++) {
+      const { lat: latC, lon: lonC } = locate(px, py, sw, sh, step);
+      const depth = bathymetryAt(latC, lonC);
+      if (depth >= 0) continue;
+      const dzdx = (bathymetryAt(latC, lonC + dLon) - bathymetryAt(latC, lonC - dLon)) / (2 * sampleKm * 1000);
+      const dzdy = (bathymetryAt(latC + dLat, lonC) - bathymetryAt(latC - dLat, lonC)) / (2 * sampleKm * 1000);
+      // 海底の勾配は陸より緩いため、陰影の誇張は陸（3.2）より強める
+      const slope = Math.atan(Math.hypot(dzdx, dzdy) * 5.0);
+      const aspect = Math.atan2(dzdy, -dzdx);
+      let v = Math.sin(ALT) * Math.cos(slope) + Math.cos(ALT) * Math.sin(slope) * Math.cos(AZ - aspect);
+      v = Math.max(0, Math.min(1, 0.5 + (v - flat) * 2.6));
+      const bright = 0.86 + 0.28 * v;
+      const mix = 0.8 * Math.sqrt(Math.min(1, -depth / 7000));
+      const si = py * sw + px;
+      sea[si] = 1;
+      for (let ch = 0; ch < 3; ch++) {
+        rgb[si * 3 + ch] = (SEAFLOOR_BASE[ch] + (SEAFLOOR_DEEP[ch] - SEAFLOOR_BASE[ch]) * mix) * bright;
+      }
+    }
+  }
+  const base = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
+  const bd = base.data;
+  for (let y = 0; y < rect.h; y++) {
+    const sy = Math.min(sh - 1, Math.floor(y / step));
+    for (let x = 0; x < rect.w; x++) {
+      const sx = Math.min(sw - 1, Math.floor(x / step));
+      const si = sy * sw + sx;
+      if (!sea[si]) continue;
+      const o = (y * rect.w + x) * 4;
+      bd[o] = rgb[si * 3];
+      bd[o + 1] = rgb[si * 3 + 1];
+      bd[o + 2] = rgb[si * 3 + 2];
+    }
+  }
+  ctx.putImageData(base, rect.x, rect.y);
+}
+
+// ------------------------------------------
 // 🎨 描画
 // ------------------------------------------
 // 🎯 外部投影の注入（レポート図の下地として使う場合）。
@@ -382,6 +493,9 @@ export interface StreetMapOptions {
   labels?: boolean;
   // ⛰️ 陰影起伏を重ねるか（既定 true、標高グリッドがある場合のみ）
   relief?: boolean;
+  // 海底地形の陰影を重ねるか（既定 false、水深グリッドがある場合
+  // のみ）。海が主役の地図（津波・地震）だけが有効化する
+  seafloor?: boolean;
   // 🎯 外部投影（任意）。指定時は centerLat/centerLon/spanLonDeg
   // より projector 側の射影・範囲が優先される
   projector?: StreetProjector;
@@ -442,6 +556,24 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
   // 🌊 海
   ctx.fillStyle = SEA;
   ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+
+  // 海底地形の陰影（ETOPO1 由来の水深グリッドから。深さの段階色＋
+  // 陰影起伏）。陸地はこの後に描かれるため、海底グリッドの海岸線
+  // 付近のずれは陸の塗りで覆われる
+  if (opts.seafloor) {
+    drawSeafloorRelief(
+      ctx,
+      rect,
+      (px, py, sw, sh, step) =>
+        ext
+          ? ext.inverse(rect.x + (px + 0.5) * step, rect.y + (py + 0.5) * step)
+          : {
+              lat: opts.centerLat + latSpan / 2 - ((py + 0.5) / sh) * latSpan,
+              lon: opts.centerLon - lonSpan / 2 + ((px + 0.5) / sw) * lonSpan,
+            },
+      cosLat,
+    );
+  }
 
   const traceLine = (l: [number, number][]): void => {
     l.forEach(([lon, lat], i) => {
