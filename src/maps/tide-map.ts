@@ -198,6 +198,8 @@ export async function buildTideMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 潮位観測情報｜A.A.S 編集電文",
     labelMode: "plan",
+    // 🌋 沿岸の図のため海溝線（PB2002 由来）を重ねる
+    trenches: true,
     now: opts.now,
   });
 }

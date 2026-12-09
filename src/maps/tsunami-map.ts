@@ -360,6 +360,9 @@ export async function buildTsunamiMapPng(
     credit: "地図: 国土地理院 / 出典: 気象庁 津波情報｜A.A.S 編集電文",
     // 海が主役の地図のため、海底地形の陰影（ETOPO1 由来）を有効化する
     seafloorRelief: true,
+    // 🌋 海溝線（PB2002 由来）も重ねる。警報区域の海岸線強調は
+    // underlay 側（下地より後）で引くため、海溝線はその下に残る
+    trenches: true,
     labelMode: "plan",
     southwestLabel,
     underlayFor: underlayFor(t, points, coastline, zones),

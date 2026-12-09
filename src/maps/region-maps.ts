@@ -11,6 +11,7 @@
 import { createCanvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { drawHypocenterMark, FONT } from "./core.js";
 import { JAPAN_COUNTRY_ID, loadWorldCountries, type WorldCountry } from "./world-map.js";
+import { drawTrenchLines } from "./trenches.js";
 
 // ------------------------------------------
 // 🗂️ 地域定義
@@ -268,7 +269,7 @@ export function drawRegionMap(
   rect: RegionRect,
   region: RegionDef,
   hypo: { lat: number; lon: number } | null,
-  opts: { labels?: boolean; credit?: boolean } = {},
+  opts: { labels?: boolean; credit?: boolean; trenches?: boolean } = {},
 ): void {
   const proj = regionProjection(rect, region);
   const { project } = proj;
@@ -357,6 +358,11 @@ export function drawRegionMap(
         ctx.stroke();
       }
     }
+  }
+  // 🌋 海溝線（PB2002 由来。任意）。国境線より上、国名ラベル
+  // より下に、暗い海でも読める淡い青で引く
+  if (opts.trenches) {
+    drawTrenchLines(ctx, project, null, "rgba(140,190,235,0.55)", Math.max(1, rect.w / 900));
   }
   // 🏷️ 国名ラベル（大きな図のみ。国の最大ポリゴンの中心付近）
   // 📌 読みやすさのため太字＋濃い角丸の背地にし、背地が地図の

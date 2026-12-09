@@ -682,6 +682,7 @@ function drawBase(
   w: number,
   h: number,
   seafloor = false,
+  trenches = false,
 ): string[] {
   const minLon = worldXToLon(view.left, view.zoom);
   const maxLon = worldXToLon(view.left + w, view.zoom);
@@ -709,6 +710,7 @@ function drawBase(
       labels: true,
       relief: true,
       seafloor,
+      trenches,
       projector,
       // 🏷️ 地図内クレジットはレポート図のクレジット帯が担う
       credit: false,
@@ -1619,6 +1621,9 @@ export interface DrawRegionOptions {
   // 海底地形の陰影を下地に重ねるか（任意。海が主役の地図だけが
   // 有効化する。津波・地震のビルダーが assembleReportMap 経由で渡す）
   seafloor?: boolean;
+  // 🌋 海溝線を下地に重ねるか（任意。海が主役の地図だけが
+  // 有効化する。assembleReportMap 経由で渡す）
+  trenches?: boolean;
   underlay?: (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void;
   // 🗺️ 細分区域の塗り（任意。下地の上、マーカーの下に描く）
   regionFill?: RegionFillSpec | null;
@@ -1795,7 +1800,7 @@ async function drawRegion(
   ctx.beginPath();
   ctx.rect(region.x, region.y, region.w, region.h);
   ctx.clip();
-  const baseSources = drawBase(ctx, region.view, region.x, region.y, region.w, region.h, opts.seafloor ?? false);
+  const baseSources = drawBase(ctx, region.view, region.x, region.y, region.w, region.h, opts.seafloor ?? false, opts.trenches ?? false);
   if (opts.underlay) {
     opts.underlay(ctx, (lat, lon) => {
       const p = projectInView(region.view, lat, lon);
@@ -2099,6 +2104,7 @@ async function drawOverview(
   overviewLines: OverviewLineSpec | null = null,
   overviewDraw: AssembleReportMapOptions["overviewDraw"] = undefined,
   seafloor = false,
+  trenches = false,
 ): Promise<void> {
   // 🌏 自前描画の指定があれば、通常の概観図の代わりにそちらを
   // 描く（枠線だけ共通。クレジットは描画側が担う）
@@ -2120,7 +2126,7 @@ async function drawOverview(
   ctx.beginPath();
   ctx.rect(OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H);
   ctx.clip();
-  const sources = drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H, seafloor);
+  const sources = drawBase(ctx, view, OVERVIEW_X, OVERVIEW_Y, OVERVIEW_W, OVERVIEW_H, seafloor, trenches);
   // 🗺️ 対象の線（河川線など）は点・マーカーより先に引く。
   // 枠外へ出る部分はクリップで切り落とされる
   if (overviewLines && overviewLines.lines.length > 0) {
@@ -2373,6 +2379,10 @@ export interface AssembleReportMapOptions {
   // 海が主役の地図（津波・地震）だけが有効化する。メイン図・
   // 差し込み図・概観図の全ての下地に効く
   seafloorRelief?: boolean;
+  // 🌋 海溝線（PB2002 由来）を下地の海へ重ねるか（任意）。
+  // 海が主役の地図（津波・地震・EEW・台風・火山・海上系）だけが
+  // 有効化する。メイン図・差し込み図・概観図の全ての下地に効く
+  trenches?: boolean;
   // 🗺️ 全国概観図に描く線群（任意。河川線など、点を持たない
   // 種別が概観図でも対象を示すために使う）
   overviewLines?: OverviewLineSpec | null;
@@ -2440,6 +2450,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     const drawn = await drawRegion(ctx, region, {
       labelMode: opts.labelMode,
       seafloor: opts.seafloorRelief ?? false,
+      trenches: opts.trenches ?? false,
       underlay,
       regionFill: opts.regionFill ?? null,
       municipalityBoundaries: opts.municipalityBoundaries ?? null,
@@ -2537,7 +2548,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   // 📐 パネルの開始 Y は組み立て側で一律に fitPanelYs を通し、
   // 最終項目が概観図の下へ隠れないことを全種別で保証する
   drawPanel(ctx, opts.panelItems, fitPanelYs(opts.panelItems));
-  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null, opts.overviewDraw, opts.seafloorRelief ?? false);
+  await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null, opts.overviewDraw, opts.seafloorRelief ?? false, opts.trenches ?? false);
 
   return canvas.toBuffer("image/png");
 }
