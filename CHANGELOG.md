@@ -2,6 +2,10 @@
 
 ## 未リリース
 
+### 変更
+
+- 構造見直し（挙動不変のリファクタ）: 台風図と火山図で重複していた球面幾何（destinationPoint・circlePolygon・EARTH_RADIUS_KM）を src/maps/geo.ts へ集約した（各図の既定ステップ数と公開名は従来どおり）。火山図が自前で持っていた colorHex を河川図の共有実装へ寄せた。依存パッケージのバージョン指定を固定化した（discord.js 14.28.1・@napi-rs/canvas 0.1.100・@types/node 24.19.4・typescript 5.9.3。いずれも解決済みバージョンと同一）
+
 ## v1.21.0（2026-12-09）
 
 ### 修正
