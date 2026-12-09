@@ -28,6 +28,7 @@ import {
   type PrefStationIndex,
 } from "./eew-area-coords.js";
 import type { RegionPolygons } from "./region-fill.js";
+import { regionFillGeometry } from "./region-geometry.js";
 
 // 📍 震源座標の正規化（(0,0) は欠測として扱う）
 function eewHypo(e: EewEvent): { lat: number; lon: number } | null {
@@ -290,7 +291,9 @@ export async function buildEewMapPng(
     credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
     labelMode: "choose",
     legend: legendParts.length > 0 ? legendParts.join("　") : undefined,
-    regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
+    regionFill: scaleByName
+      ? { regions: regions!, scaleByName, geometryByName: regionFillGeometry(regions!) }
+      : null,
     municipalityBoundaries: polygons,
     now: opts.now,
   });

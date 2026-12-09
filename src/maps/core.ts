@@ -1650,6 +1650,10 @@ export interface RegionFillSpec {
   // 塗る場合に、その出典の表記へ差し替える。未指定なら
   // EEW_REGION_CREDIT_SUFFIX）
   creditSuffix?: string;
+  // 🗺️ 塗り形状の差し替え（任意。区域名→市区町村ポリゴンの
+  // リング列。region-geometry が組み立てる。区域ポリゴンは
+  // 海岸線の一般化が粗いため、形状だけを差し替える）
+  geometryByName?: ReadonlyMap<string, [number, number][][]> | null;
 }
 
 // 📍 マーカーの重なり回避（描画位置のみをずらす）
@@ -1823,6 +1827,7 @@ async function drawRegion(
       opts.regionFill.regions,
       opts.regionFill.scaleByName,
       opts.regionFill.colorByName,
+      opts.regionFill.geometryByName,
     );
   }
   const inRegion = (x: number, y: number, margin: number): boolean =>

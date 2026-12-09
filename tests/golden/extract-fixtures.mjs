@@ -42,6 +42,13 @@ const hokkaidoPrefs = {};
 for (const s of hokkaidoStations) hokkaidoPrefs[s.addr] = prefs[s.addr];
 save("hokkaido-stations.json", { stations: hokkaidoStations, stationPrefs: hokkaidoPrefs });
 
+// 📍 熊本県の震度観測点（2026-12-09 18:10 天草・芦北 M2.6 の
+// 実イベントのゴールデンで使う。北海道と同じ切り出し方）
+const kumamotoStations = stations.filter((s) => prefs[s.addr] === "熊本県");
+const kumamotoPrefs = {};
+for (const s of kumamotoStations) kumamotoPrefs[s.addr] = prefs[s.addr];
+save("kumamoto-stations.json", { stations: kumamotoStations, stationPrefs: kumamotoPrefs });
+
 // 🗾 EEW 細分区域ポリゴン（ゴールデンフレームで使う区域だけ）
 const regionNames = [
   "根室地方北部",
@@ -56,6 +63,7 @@ const regionNames = [
   "上川地方南部",
   "群馬県南部",
   "群馬県北部",
+  "熊本県天草・芦北",
 ];
 const allRegions = load("eew-polygons.json").regions;
 const regions = {};
