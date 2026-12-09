@@ -569,12 +569,12 @@ const CASES: GoldenCase[] = [
   },
   {
     id: "quake-gunma-20261127",
-    guards: "国内地震図（観測点＋区域塗り＋概観図）の全面",
+    guards: "国内地震図（観測点＋区域塗り＋概観図）と震度別ストリップ（単一階級・間は0件）の全面",
     render: () => buildQuakeMapPng(quakeGunma, buildStationCoordIndex(GUNMA_STATIONS), {}, regions),
   },
   {
     id: "quake-taiwan-20261130",
-    guards: "国外地震図（地域下地＋繁体字ラベル）の全面",
+    guards: "国外地震図（地域下地＋繁体字ラベル）と震度別ストリップ（実フィクスチャで最多の2階級）の全面",
     render: () => buildQuakeMapPng(quakeTaiwan, new Map()),
   },
   {

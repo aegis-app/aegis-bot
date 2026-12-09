@@ -9,6 +9,7 @@
 // - 震源は × 印（白の下地＋赤の本線）
 // - 遠方地域は左下へ差し込み図を分離（本土と混在する場合のみ）
 // 📍 マーカーの重なり回避で座標データは改変しない。
+import type { SKRSContext2D } from "@napi-rs/canvas";
 import { coordsLabel, scaleLabel, tsunamiKindTerm } from "../scale.js";
 import { quakeMapCredit } from "../attribution.js";
 import { displayHypocenter } from "../cwa-text.js";
@@ -16,6 +17,7 @@ import { regionLabel } from "../regions.js";
 import type { QuakeEvent } from "../types.js";
 import {
   assembleReportMap,
+  FONT,
   isValidCoord,
   OVERVIEW_Y,
   panelLayout,
@@ -286,6 +288,164 @@ export function quakeHypoFrameAnchors(hypo: { lat: number; lon: number }): { lat
   ];
 }
 
+// ------------------------------------------
+// 📊 震度別ストリップ（地図下部の帯）
+// ------------------------------------------
+// 📌 ArcGIS Dashboards の地震ダッシュボード（ESRIジャパン
+// 「気象オンライン（ゲヒルン版）」のアプリ例）の下段にある
+// 「最大震度別の市区町村数」の色帯を参考に、地震レポート図の
+// 下部へ震度階級ごとの件数の帯を置く。数える対象はペイロード
+// の points そのもの（観測点または区域）で、地図マーカーの
+// 都道府県代表点への寄せや座標解決の成否には依らない。
+// 📐 帯の範囲は震度1から観測された最大の階級までとし、間の
+// 階級は件数0でもセルを出す（階級の物差しが連続して読める
+// ことを優先する。参考元のダッシュボードも0件のセルを全階級
+// 並べている）。最大より上の階級は出さない。
+
+// 📊 ストリップが扱う震度コード列（気象庁の震度階級の全段）
+export const INTENSITY_STRIP_SCALES: readonly number[] = [10, 20, 30, 40, 45, 50, 55, 60, 70];
+
+// 📝 セルの階級ラベル（気象庁の震度階級の日本語表記）。
+// マーカー内の 5- / 5+ 表記（scaleLabel）とは別に、帯の見出し
+// では公式の「弱・強」で出す
+const INTENSITY_STRIP_LABELS: Record<number, string> = {
+  10: "1",
+  20: "2",
+  30: "3",
+  40: "4",
+  45: "5弱",
+  50: "5強",
+  55: "6弱",
+  60: "6強",
+  70: "7",
+};
+
+// 📝 ストリップのセルの階級ラベル。対象外のコードは空文字
+export function intensityStripLabel(scale: number): string {
+  return INTENSITY_STRIP_LABELS[scale] ?? "";
+}
+
+// 🎨 セル文字を暗色にする階級（明るい公式色のセル用。マーカーの
+// darkLabel は震度4だけだが、帯は面積が大きく文字も大きいため、
+// 灰（震度1）と橙（5弱）も暗文字にする）
+const INTENSITY_STRIP_DARK_TEXT: ReadonlySet<number> = new Set([10, 40, 45]);
+
+// 📌 数えた点の単位。区域だけなら「区域数」、観測点だけなら
+// 「観測地点数」、混在する場合は両方を数えた旨を出す
+export type IntensityStripUnit = "stations" | "areas" | "mixed";
+
+// 📊 ストリップのセル（階級と件数）
+export interface IntensityStripCell {
+  // 📌 震度コード
+  scale: number;
+  // 🔢 その階級の点の件数（0 でもセルは出す）
+  count: number;
+}
+
+// 📊 震度別ストリップの内容
+export interface QuakeIntensityStrip {
+  // 📊 震度1から最大階級までのセル列（昇順）
+  cells: IntensityStripCell[];
+  // 📌 数えた点の単位
+  unit: IntensityStripUnit;
+}
+
+/**
+ * 📊 イベントの points を震度階級ごとに数える（純粋関数）。
+ * 震度コードが正規の階級に無い点は数えない（階級として読めない
+ * 値を帯に混ぜない）。数えられる点が1つも無ければ null
+ * （帯自体を出さない。件数を推測で作らないため）。
+ */
+export function quakeIntensityStrip(e: QuakeEvent): QuakeIntensityStrip | null {
+  const counts = new Map<number, number>();
+  let areas = 0;
+  let stations = 0;
+  let max = 0;
+  for (const p of e.points ?? []) {
+    if (!p || !INTENSITY_STRIP_SCALES.includes(p.scale)) continue;
+    counts.set(p.scale, (counts.get(p.scale) ?? 0) + 1);
+    if (p.isArea) areas++;
+    else stations++;
+    if (p.scale > max) max = p.scale;
+  }
+  if (areas + stations === 0) return null;
+  const cells = INTENSITY_STRIP_SCALES.filter((s) => s <= max).map((scale) => ({
+    scale,
+    count: counts.get(scale) ?? 0,
+  }));
+  const unit: IntensityStripUnit = areas > 0 && stations > 0 ? "mixed" : areas > 0 ? "areas" : "stations";
+  return { cells, unit };
+}
+
+// 📝 帯の標題（日本語＋英語サブ）。地図全体の作法（パネル項目の
+// label / sub）と同じく日英を併記し、A.G.A.S（英語プロファイル）
+// でも英語の標題が読めるようにする
+export function intensityStripTitle(unit: IntensityStripUnit): { main: string; sub: string } {
+  switch (unit) {
+    case "areas":
+      return { main: "震度別 区域数", sub: "Areas by Intensity" };
+    case "mixed":
+      return { main: "震度別 観測地点・区域数", sub: "Stations & Areas by Intensity" };
+    default:
+      return { main: "震度別 観測地点数", sub: "Stations by Intensity" };
+  }
+}
+
+// 📐 帯の高さと標題ブロックの幅
+export const INTENSITY_STRIP_H = 54;
+const INTENSITY_STRIP_TITLE_W = 150;
+// 📐 セル間の間隔と帯の左右の余白
+const INTENSITY_STRIP_CELL_GAP = 4;
+const INTENSITY_STRIP_PAD_X = 8;
+
+// 🎨 震度別ストリップを描く（core の bottomStrip へ渡す描画）。
+// 左に標題（日英2行）、右に階級色のセルを均等割りで並べ、各セル
+// に「震度N」の見出しと件数を出す。文字はセルの寸法に対して
+// 固定サイズで、件数が3桁でもセル幅（最小でも階級9段で約86px）
+// に収まる
+export function drawIntensityStrip(
+  ctx: SKRSContext2D,
+  rect: { x: number; y: number; w: number; h: number },
+  strip: QuakeIntensityStrip,
+): void {
+  ctx.fillStyle = "#0b0f14";
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.fillStyle = "rgba(255,255,255,0.25)";
+  ctx.fillRect(rect.x, rect.y, rect.w, 1);
+  // 📝 標題（パネルと同じ日英併記。2行に積む）
+  const title = intensityStripTitle(strip.unit);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 15px ${FONT}`;
+  ctx.fillText(title.main, rect.x + 16, rect.y + rect.h / 2 - 11);
+  ctx.fillStyle = "#9fb4c8";
+  ctx.font = `11px ${FONT}`;
+  ctx.fillText(title.sub, rect.x + 16, rect.y + rect.h / 2 + 12);
+  // 📊 セル列（標題の右から帯の右端までを均等割り）
+  const cellsX = rect.x + INTENSITY_STRIP_TITLE_W;
+  const cellsW = rect.x + rect.w - INTENSITY_STRIP_PAD_X - cellsX;
+  const cellW = (cellsW - INTENSITY_STRIP_CELL_GAP * (strip.cells.length - 1)) / strip.cells.length;
+  const cellY = rect.y + 7;
+  const cellH = rect.h - 14;
+  strip.cells.forEach((cell, i) => {
+    const cx = cellsX + i * (cellW + INTENSITY_STRIP_CELL_GAP);
+    ctx.fillStyle = scaleColor(cell.scale);
+    ctx.beginPath();
+    ctx.roundRect(cx, cellY, cellW, cellH, 3);
+    ctx.fill();
+    const dark = INTENSITY_STRIP_DARK_TEXT.has(cell.scale);
+    ctx.fillStyle = dark ? "#0b0f14" : "#ffffff";
+    ctx.textAlign = "center";
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.fillText(`震度${intensityStripLabel(cell.scale)}`, cx + cellW / 2, cellY + 11);
+    ctx.font = `bold 19px ${FONT}`;
+    ctx.fillText(String(cell.count), cx + cellW / 2, cellY + 29);
+  });
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
 /**
  * 🗾 地震レポート形式マップの PNG を生成する。
  * 震度点も震源も無い場合は null（描く意味がないため）。
@@ -301,6 +461,8 @@ export async function buildQuakeMapPng(
   if (points.length === 0 && !hypo) return null;
   // 🗺️ 区域ポリゴンが渡された場合だけ区域塗りを有効にする
   const scaleByName = regions ? quakeRegionScales(e, index, regions) : null;
+  // 📊 震度別ストリップ（数えられる点がある場合だけ付ける）
+  const strip = quakeIntensityStrip(e);
   const items = quakePanelItems(e, unresolved);
   const title = quakeMapTitle(points.length > 0);
   // 🌏 遠方の国外地震は、概観図をオリジナル地図（自前描画）に
@@ -325,6 +487,9 @@ export async function buildQuakeMapPng(
     panelYs: panelYsFor(items),
     credit: quakeMapCredit(e),
     labelMode: "plan",
+    bottomStrip: strip
+      ? { height: INTENSITY_STRIP_H, draw: (ctx, rect) => drawIntensityStrip(ctx, rect, strip) }
+      : undefined,
     regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
     municipalityBoundaries: polygons,
     now: opts.now,

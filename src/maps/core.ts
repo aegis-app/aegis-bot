@@ -364,6 +364,11 @@ export interface ReportRegionPlanOptions {
   // 流向ウェッジのように「図形の上へラベルを置きたくない」場合
   // に使う
   labelAvoidPolygons?: { lat: number; lon: number }[][];
+  // 📐 メイン図の高さ（任意。既定は MAP_H）。地図下部に帯
+  // （震度別ストリップなど）を置くビルダーが、帯の分だけ
+  // メイン図を縮めるために指定する。差し込み図の積み位置も
+  // この高さを基準にする
+  mapH?: number;
 }
 
 // 📍 震源位置マーカーの形。cross=震源の × 印、triangle=火山の ▲、
@@ -382,6 +387,8 @@ export function planReportRegions(
   hypo: { lat: number; lon: number } | null,
   opts: ReportRegionPlanOptions = {},
 ): MapRegion[] {
+  // 📐 メイン図の高さ（帯を置く場合は呼び出し側が縮めた値を渡す）
+  const mapH = opts.mapH ?? MAP_H;
   const allCoords: { lat: number; lon: number }[] = [...points];
   if (hypo) allCoords.push(hypo);
   const split = splitRemotePoints(allCoords);
@@ -419,7 +426,7 @@ export function planReportRegions(
     mainPoints,
     mainHypo,
     MAP_W,
-    MAP_H,
+    mapH,
     TILE_SIZE,
     opts.viewCoords ?? [],
     opts.freeOrigin ?? false,
@@ -434,7 +441,7 @@ export function planReportRegions(
       ...(mainHypo ? [...mainPoints, mainHypo] : mainPoints),
       ...(opts.viewCoords ?? []),
     ];
-    mainView = computeMapView(coords, MAP_W, MAP_H, TILE_SIZE, opts.freeOrigin ?? false);
+    mainView = computeMapView(coords, MAP_W, mapH, TILE_SIZE, opts.freeOrigin ?? false);
   }
 
   const regions: MapRegion[] = [
@@ -442,7 +449,7 @@ export function planReportRegions(
       x: MAP_X,
       y: MAP_Y,
       w: MAP_W,
-      h: MAP_H,
+      h: mapH,
       view: mainView,
       points: mainPoints,
       hypo: mainHypo,
@@ -452,7 +459,7 @@ export function planReportRegions(
       labelAvoidPolygons: opts.labelAvoidPolygons,
     },
   ];
-  let insetY = MAP_H - INSET_MARGIN - INSET_H;
+  let insetY = mapH - INSET_MARGIN - INSET_H;
   for (const inset of insets) {
     const coords = inset.hypo ? [...inset.points, inset.hypo] : inset.points;
     regions.push({
@@ -2052,9 +2059,9 @@ const LEGEND_H = 26;
  * のままだと凡例が差し込み図の上に描かれてしまうため。Issue #15）。
  * insetCount は積み重なる差し込み図の段数（0〜2）。
  */
-export function legendTopFor(insetCount: number): number {
-  if (insetCount <= 0) return MAP_H - 40;
-  const topInsetY = MAP_H - INSET_MARGIN - insetCount * INSET_H - (insetCount - 1) * INSET_MARGIN;
+export function legendTopFor(insetCount: number, mapH: number = MAP_H): number {
+  if (insetCount <= 0) return mapH - 40;
+  const topInsetY = mapH - INSET_MARGIN - insetCount * INSET_H - (insetCount - 1) * INSET_MARGIN;
   return topInsetY - INSET_MARGIN - LEGEND_H;
 }
 
@@ -2104,6 +2111,9 @@ const CREDIT_FONT_PX = 13;
 const CREDIT_BASELINE_BOTTOM = 14;
 // 📐 クレジット帯の上余白（文字の上に取る）
 const CREDIT_BAND_PAD_TOP = 7;
+// 📐 クレジット帯の高さ（= creditBandRect の h）。地図下部に
+// 帯を置くビルダーが、メイン図を縮める量の算出に使う
+export const CREDIT_BAND_H = CREDIT_BASELINE_BOTTOM + CREDIT_FONT_PX + CREDIT_BAND_PAD_TOP;
 
 /**
  * 📐 メインクレジット帯の矩形を返す（純粋関数）。
@@ -2114,8 +2124,7 @@ export function creditBandRect(
   canvasW: number,
   canvasH: number,
 ): { x: number; y: number; w: number; h: number } {
-  const h = CREDIT_BASELINE_BOTTOM + CREDIT_FONT_PX + CREDIT_BAND_PAD_TOP;
-  return { x: 0, y: canvasH - h, w: canvasW, h };
+  return { x: 0, y: canvasH - CREDIT_BAND_H, w: canvasW, h: CREDIT_BAND_H };
 }
 
 // 📐 概観図クレジットのフォントサイズと、ベースラインから
@@ -2236,6 +2245,17 @@ export interface AssembleReportMapOptions {
   // が渡す。実際に描けた場合だけクレジットへ市区町村ポリゴンの
   // 出典を追記する）
   municipalityBoundaries?: MunicipalityPolygonsMaster["municipalities"] | null;
+  // 📊 地図下部の帯（任意。地震の震度別地点数ストリップ用）。
+  // 指定がある場合、メイン図の高さは帯＋クレジット帯の分だけ
+  // 縮み（地図の内容に帯が被ることはない）、帯はメイン図の
+  // 直下・クレジット帯の直上に、地図幅（MAP_W）いっぱいで
+  // 描かれる。右パネルと概観図の配置は変わらない
+  bottomStrip?: {
+    // 📐 帯の高さ（px）
+    height: number;
+    // 🎨 帯の描画（矩形は x=0・幅 MAP_W・高さ height）
+    draw: (ctx: SKRSContext2D, rect: { x: number; y: number; w: number; h: number }) => void;
+  } | null;
   // 🕐 現在時刻（任意。テスト用）
   now?: Date;
 }
@@ -2245,6 +2265,11 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = FALLBACK_BG;
   ctx.fillRect(0, 0, W, H);
+
+  // 📊 下部の帯がある場合、メイン図は帯＋クレジット帯の分だけ
+  // 縮める（帯を指定しない地図の画は従来と完全に同じ）
+  const stripH = opts.bottomStrip ? opts.bottomStrip.height : 0;
+  const mapH = opts.bottomStrip ? MAP_H - stripH - CREDIT_BAND_H : MAP_H;
 
   // 🗾 地域構成（メイン図＋差し込み図）の計画は純粋関数へ切り出した
   const regions = planReportRegions(opts.points, opts.hypo, {
@@ -2256,6 +2281,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
     freeOrigin: opts.freeOrigin,
     hypoLabelAvoidsMarker: opts.hypoLabelAvoidsMarker,
     labelAvoidPolygons: opts.labelAvoidPolygons,
+    mapH,
   });
 
   const underlay = opts.underlayFor?.();
@@ -2319,6 +2345,12 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.font = `16px ${FONT}`;
   ctx.fillText(opts.issueTime, 24, 68);
 
+  // 📊 地図下部の帯（メイン図の直下・クレジット帯の直上）。
+  // クレジット帯より先に描く（帯同士は重ならない）
+  if (opts.bottomStrip) {
+    opts.bottomStrip.draw(ctx, { x: 0, y: mapH, w: MAP_W, h: stripH });
+  }
+
   // 📝 クレジットの帯（キャンバス下端・全幅）。クレジット文字と
   // 凡例より先に敷く。凡例は自前の濃色背景を持つため、帯の上に
   // 重なっても従来どおり読める（Issue #34）
@@ -2330,7 +2362,7 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   if (opts.legend) {
     ctx.font = `14px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(opts.legend).width) + 16;
-    const legendTop = legendTopFor(insetCount);
+    const legendTop = legendTopFor(insetCount, mapH);
     ctx.fillStyle = "rgba(4,10,16,0.72)";
     ctx.fillRect(16, legendTop, lw, LEGEND_H);
     ctx.fillStyle = "#ffffff";
