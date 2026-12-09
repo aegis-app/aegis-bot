@@ -38,6 +38,9 @@ export interface A2sClientOptions {
 
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 60000;
+// 📄 REST 回収のページング上限 (1ページ200件 × 100ページ)。
+// ハブの保持上限 (23,500件) を全て辿っても届く範囲に置く
+const MAX_RECOVERY_PAGES = 100;
 
 // ------------------------------------------
 // 📡 A2S クライアント本体
@@ -106,15 +109,56 @@ export class A2sClient {
     return this.getJson<A2sStatus>("/v1/status");
   }
 
-  // 📌 イベント一覧。since は ISO 8601 または epoch ミリ秒
+  // 📌 イベント一覧 (1ページ分だけ)。since は ISO 8601 または epoch ミリ秒
   async getEvents(params: { kind?: string; since?: string; limit?: number } = {}): Promise<A2sEventBase[]> {
+    const page = await this.getEventsPage(params);
+    return page.events;
+  }
+
+  // 📄 イベント一覧の1ページ。ハブのカーソルページング
+  // (ハブの判断記録 77) に対応し、応答の nextCursor / truncated
+  // をそのまま返す。旧ハブ (nextCursor を返さない) に対しては
+  // nextCursor は null になり、従来どおり1ページで終わる
+  async getEventsPage(
+    params: { kind?: string; since?: string; limit?: number; cursor?: string } = {},
+  ): Promise<{ events: A2sEventBase[]; nextCursor: string | null; truncated: boolean }> {
     const q = new URLSearchParams();
     if (params.kind) q.set("kind", params.kind);
     if (params.since) q.set("since", params.since);
     if (params.limit) q.set("limit", String(params.limit));
+    if (params.cursor) q.set("cursor", params.cursor);
     const qs = q.toString();
-    const body = await this.getJson<{ events: A2sEventBase[] }>(`/v1/events${qs ? `?${qs}` : ""}`);
-    return body.events ?? [];
+    const body = await this.getJson<{
+      events: A2sEventBase[];
+      nextCursor?: string | null;
+      truncated?: boolean;
+    }>(`/v1/events${qs ? `?${qs}` : ""}`);
+    return {
+      events: body.events ?? [],
+      nextCursor: body.nextCursor ?? null,
+      truncated: body.truncated ?? false,
+    };
+  }
+
+  // 📄 カーソルを辿って該当イベントを全件取得する。1ページの
+  // 上限 (200件) を超える回収でも取りこぼさないための土台
+  // (2026-12-09 監査是正)。暴走防止にページ数の上限を置き、
+  // 達した場合はログに残す
+  private async fetchAllEvents(
+    params: { kind?: string; since?: string; limit?: number },
+  ): Promise<A2sEventBase[]> {
+    const all: A2sEventBase[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_RECOVERY_PAGES; page++) {
+      const res = await this.getEventsPage({ ...params, cursor });
+      all.push(...res.events);
+      if (!res.nextCursor) return all;
+      cursor = res.nextCursor;
+    }
+    this.log(
+      `REST 回収がページ上限 (${MAX_RECOVERY_PAGES}) に達しました。これより古い更新は次回の回収で拾います`,
+    );
+    return all;
   }
 
   // 📦 マスターデータの索引
@@ -136,7 +180,9 @@ export class A2sClient {
   async seedFromRest(
     onSeed: (event: A2sEventBase) => void | Promise<void>,
   ): Promise<void> {
-    const events = await this.getEvents({ limit: 200 });
+    // 📄 従来は最新200件だけだったが、カーソルで全ページを
+    // 辿り保持中の全件を土台にする (判断記録 77 の是正)
+    const events = await this.fetchAllEvents({ limit: 200 });
     for (const e of events) {
       this.noteUpdatedAt(e);
       await onSeed(e);
@@ -183,7 +229,10 @@ export class A2sClient {
   private async catchUp(): Promise<void> {
     if (!this.lastUpdatedAt) return;
     try {
-      const events = await this.getEvents({ since: this.lastUpdatedAt, limit: 200 });
+      // 📄 上限200件で切り捨てず、カーソルで全ページを回収
+      // する (切り捨てられた古い更新は since の前進で二度と
+      // 届かなかった。2026-12-09 監査是正)
+      const events = await this.fetchAllEvents({ since: this.lastUpdatedAt, limit: 200 });
       const sorted = sortByUpdatedAt(events);
       for (const e of sorted) {
         this.noteUpdatedAt(e);

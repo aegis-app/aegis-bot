@@ -201,7 +201,7 @@ function allReleasedEmbed(kind: "warning" | "sediment" | "heat" | "lightning" | 
 // 有効集合型の状態（warning 等）は再生分からも構築する（起動時点で
 // 発表中かどうかを正しく把握するため）。
 export class Notifier {
-  readonly dedupe = new DedupeTracker();
+  readonly dedupe: DedupeTracker;
   readonly state: EventStateTracker;
   private log: (message: string) => void;
   private readonly now: () => number;
@@ -293,7 +293,13 @@ export class Notifier {
     roadPolicy: RoadClosurePolicy = roadClosurePolicyFromEnv(),
     // 🚗 交通量異常のポリシー（既定は環境変数から解決する）
     trafficPolicy: TrafficAnomalyPolicy = trafficAnomalyPolicyFromEnv(),
+    // 💾 重複排除の状態ファイル（未指定ならメモリのみ。ハブの判断記録 77 の是正）
+    dedupeFile?: string,
   ) {
+    this.dedupe = new DedupeTracker(
+      5000,
+      dedupeFile ? { filePath: dedupeFile, log: log ?? (() => {}) } : undefined,
+    );
     this.policy = policy;
     this.infoPolicy = infoPolicy;
     this.foreignPolicy = foreignPolicy;
