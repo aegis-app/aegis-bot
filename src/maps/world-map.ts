@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drawHypocenterMark, FONT } from "./core.js";
+import { drawTrenchLines } from "./trenches.js";
 
 // 🌏 世界地図の中心経度（日本中心）
 export const WORLD_CENTER_LON = 140;
@@ -217,7 +218,7 @@ export function drawWorldMap(
   ctx: SKRSContext2D,
   rect: WorldRect,
   hypo: { lat: number; lon: number } | null,
-  opts: { credit?: boolean } = {},
+  opts: { credit?: boolean; trenches?: boolean } = {},
 ): void {
   const proj = worldProjection(rect);
   const { project } = proj;
@@ -295,6 +296,11 @@ export function drawWorldMap(
       }
       ctx.fill();
     }
+  }
+  // 🌋 海溝線（PB2002 由来。任意）。暗い海の上でも読める淡い
+  // 青で、ドットマトリクスより上・震源マーカーより下に引く
+  if (opts.trenches) {
+    drawTrenchLines(ctx, project, null, "rgba(140,190,235,0.55)", Math.max(1, rect.w / 900));
   }
   // 📍 震源（同心円リング＋×印）
   if (hypo) {

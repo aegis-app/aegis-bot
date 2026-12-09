@@ -369,6 +369,8 @@ export async function buildVolcanoMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁｜A.A.S 編集電文",
     labelMode: "plan",
+    // 🌋 海底火山・島嶼の火山では画角に海溝線が入るため重ねる
+    trenches: true,
     now: opts.now,
   });
 }

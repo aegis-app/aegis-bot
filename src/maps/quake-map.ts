@@ -598,8 +598,8 @@ export async function buildQuakeMapPng(
     freeOrigin: points.length > 0,
     overviewDraw: farForeign
       ? overviewRegion
-        ? (ctx, rect, h) => drawRegionMap(ctx, rect, overviewRegion, h ?? hypo, { labels: false })
-        : (ctx, rect, h) => drawWorldMap(ctx, rect, h ?? hypo)
+        ? (ctx, rect, h) => drawRegionMap(ctx, rect, overviewRegion, h ?? hypo, { labels: false, trenches: true })
+        : (ctx, rect, h) => drawWorldMap(ctx, rect, h ?? hypo, { trenches: true })
       : undefined,
     points,
     hypo,
@@ -610,6 +610,8 @@ export async function buildQuakeMapPng(
     // （ETOPO1 由来）を有効化する。国内・国外で同じビルダーのため
     // 両方に効く（画の様式を震源の内外で分けない）
     seafloorRelief: true,
+    // 🌋 海溝線（PB2002 由来）も同じ理由で有効化する
+    trenches: true,
     labelMode: "plan",
     bottomStrip: strip
       ? { height: INTENSITY_STRIP_H, draw: (ctx, rect) => drawIntensityStrip(ctx, rect, strip) }

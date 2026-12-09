@@ -519,6 +519,8 @@ export async function buildTyphoonMapPng(
     panelYs: panelYsFor(items),
     credit: "地図: 国土地理院 / 出典: 気象庁 台風情報｜A.A.S 編集電文",
     labelMode: "plan",
+    // 🌋 進路が海上の図のため海溝線（PB2002 由来）を重ねる
+    trenches: true,
     legend: hasTrack ? TYPHOON_TRACK_LEGEND : undefined,
     underlayFor: hasTrack ? typhoonTrackUnderlay(track) : undefined,
     overviewLines: typhoonOverviewLines(track),

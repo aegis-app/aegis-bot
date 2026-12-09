@@ -40,6 +40,7 @@ import { gunzipSync } from "node:zlib";
 import { MARINE_NAME_JA, REGION_NAME_JA, placeNameJa } from "./place-names-ja.js";
 import { drawHypocenterMark, FONT } from "./core.js";
 import { loadWorldCountries } from "./world-map.js";
+import { isJapanTrenchFrame, drawTrenchLines, TRENCH_LABELS } from "./trenches.js";
 
 // ------------------------------------------
 // 🗂️ データ読み込み（index.json の分割ファイル群）
@@ -496,6 +497,11 @@ export interface StreetMapOptions {
   // 海底地形の陰影を重ねるか（既定 false、水深グリッドがある場合
   // のみ）。海が主役の地図（津波・地震）だけが有効化する
   seafloor?: boolean;
+  // 🌋 海溝線（PB2002 由来）を重ねるか（既定 false）。海が主役の
+  // 地図（津波・地震・EEW・台風・火山・海上系）だけが有効化する。
+  // 海底陰影・海岸線より上、区域塗り・マーカー・ラベルより下に
+  // 描く。日本周辺の画角では海溝名ラベルも出す
+  trenches?: boolean;
   // 🎯 外部投影（任意）。指定時は centerLat/centerLon/spanLonDeg
   // より projector 側の射影・範囲が優先される
   projector?: StreetProjector;
@@ -791,6 +797,16 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
     ctx.stroke();
   }
 
+  // 🌋 海溝線（PB2002 由来の沈み込み帯ポリライン）。海底陰影と
+  // 海岸線・行政界より上、区域塗り・マーカー・ラベルより下に
+  // 細く引く。警報区域の塗りや海岸線の強調と競合しないよう、
+  // 濃紺の半透明に留める。線は海の上だけが意味を持つが、原典
+  // ポリラインは全て海溝軸（海上）にあるためクリップは画角の
+  // 矩形に任せる
+  if (opts.trenches) {
+    drawTrenchLines(ctx, project, view, "rgba(43,72,133,0.55)", Math.max(1.1, 1.8 * scale));
+  }
+
   // 🌊⛰️ 海域名・地域名ラベル（広域表示のときだけ。斜体で
   // 水域名は青、地域名はグレー）
   const placedL: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -820,6 +836,29 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
         ctx.fillText(text, p.x, p.y);
       }
     };
+    // 🌋 海溝名ラベル（日本周辺の画角だけ。アンカーは同梱データ
+    // の実頂点＝線の上。海域名・地名ラベルと重ならないよう、
+    // 占有箱を placedL へ先に登録する）
+    if (opts.trenches && isJapanTrenchFrame(view)) {
+      ctx.textAlign = "center";
+      for (const l of TRENCH_LABELS) {
+        if (l.lon < view.minLon || l.lon > view.maxLon || l.lat < view.minLat || l.lat > view.maxLat) continue;
+        const p = project(l.lat, l.lon);
+        const fontSize = Math.max(13, 24 * scale);
+        ctx.font = `italic ${fontSize}px ${FONT}`;
+        const tw = ctx.measureText(l.name).width;
+        const box = { x0: p.x - tw / 2 - 3, y0: p.y - fontSize, x1: p.x + tw / 2 + 3, y1: p.y + 4 };
+        if (box.x0 < rect.x || box.x1 > rect.x + rect.w) continue;
+        if (box.y0 < rect.y || box.y1 > rect.y + rect.h) continue;
+        if (placedL.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+        placedL.push(box);
+        ctx.lineWidth = Math.max(2.4, 4 * scale);
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.strokeText(l.name, p.x, p.y);
+        ctx.fillStyle = "rgba(43,72,133,0.95)";
+        ctx.fillText(l.name, p.x, p.y);
+      }
+    }
     drawAreaLabels(data.marineLabels, MARINE_NAME_JA, "rgba(64,105,140,0.95)", 27);
     drawAreaLabels(data.regionLabels, REGION_NAME_JA, "rgba(105,105,98,0.95)", 25);
   }
