@@ -12,7 +12,7 @@ to Discord channels.
 
 | Item | Detail |
 |---|---|
-| Version | v1.17.1 |
+| Version | v1.18.0 |
 | Status | Live (recreated v1.0.0, cut over to production on 2026-11-29) |
 | Hosting | Server 2 (mabu) |
 | Implementation | TypeScript / discord.js v14 / Node.js 20 or later |
