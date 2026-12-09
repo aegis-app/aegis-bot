@@ -231,16 +231,17 @@ test("volcanoPanelItems: 構造化詳細がパネル項目になる（無い場�
   assert.deepEqual(plumeItem?.values, ["流向 東"]);
   assert.equal(plumeItem?.note, "噴煙高度 火口上 1100 m");
 
-  // 📌 詳細が全部あるとパネルに収まらないため、あふれ時の
-  // 安全弁で噴煙が落ち、火口・噴火日時が残る（噴煙の流向と
-  // 高度は地図の凡例が担う）
+  // 📌 詳細が全部あっても噴煙は残る。旧来は生の配置が概観図
+  // を超えたため安全弁で噴煙が落ちていたが、組み立て側の
+  // 収まり保証（fitPanelYs）で収まるようになった（落とすのは
+  // 調整しても収まらない場合だけ。2026-12-09）
   const plume = volcanoEvent({
     category: "推定噴煙流向報",
     plume: { direction: "東", heightAboveCraterM: 1100 },
     eruption: { time: "2026-11-30T14:26:00+09:00", craterName: "南岳山頂火口" },
   });
   const labels = volcanoPanelItems(plume).map((i) => i.label);
-  assert.deepEqual(labels, ["種別", "火山名", "火口", "噴火日時", "発表日時"]);
+  assert.deepEqual(labels, ["種別", "火山名", "火口", "噴火日時", "噴煙", "発表日時"]);
 
   const ash = volcanoEvent({ category: "降灰予報", ashfall: ASHFALL });
   const ashItem = volcanoPanelItems(ash).find((i) => i.label === "降灰範囲");

@@ -25,6 +25,7 @@ import { Notifier, type ChannelSender } from "../src/notify.js";
 import { EventStateTracker } from "../src/state.js";
 import { SubscriptionStore } from "../src/store.js";
 import type { MasterCache, MasterData } from "../src/master.js";
+import { municipalityNameAt } from "../src/maps/municipality-polygons.js";
 import { MapService } from "../src/maps/service.js";
 import type { TrafficAnomalyEvent } from "../src/types.js";
 import {
@@ -282,6 +283,39 @@ test("交通量異常マップ: 座標が引けない観測点は地図を付け
   const items = trafficAnomalyPanelItems(anomaly({ typicalVolume: 0 }));
   assert.ok(!items.some((i) => i.kind === "gauge"));
   assert.ok(items.some((i) => i.label === "観測交通量"));
+});
+
+test("交通量異常マップ: 所在地は市区町村ポリゴンから逆引きして併記する", async () => {
+  // 📌 実マスター（municipality-polygons）の板橋区ポリゴンの
+  // 形だけを使った最小フィクスチャではなく、実ポリゴンの抜粋は
+  // ゴールデン側（tests/golden）で固定する。ここでは逆引きの
+  // 規則（内外判定・引けない場合は従来表示）だけを固定する
+  const square = (lon0: number, lat0: number): [number, number][][][] => [
+    [[[lon0, lat0], [lon0 + 0.1, lat0], [lon0 + 0.1, lat0 + 0.1], [lon0, lat0 + 0.1], [lon0, lat0]]],
+  ];
+  const polygons = {
+    "13119": { name: "板橋区", pref: "東京都", polygons: square(139.65, 35.7) },
+    "13117": { name: "北区", pref: "東京都", polygons: square(139.7, 35.75) },
+  };
+  // 📌 観測点 3310920 の実座標は板橋区のポリゴン内（実マスター
+  // でも確認済み）
+  assert.equal(municipalityNameAt(polygons, 35.74888073, 139.6969986), "板橋区");
+  assert.equal(municipalityNameAt(polygons, 35.0, 139.0), null);
+  assert.equal(municipalityNameAt(null, 35.74888073, 139.6969986), null);
+  // 📌 パネル: ペイロードに所在地が無くても逆引き結果が注記に
+  // 出る。ペイロードの値がある場合はそちらが正
+  const items = trafficAnomalyPanelItems(anomaly(), "板橋区");
+  assert.equal(items.find((i) => i.label === "観測点")?.note, "板橋区");
+  const payloadFirst = trafficAnomalyPanelItems(
+    anomaly({ municipality: "さいたま市" }),
+    "板橋区",
+  );
+  assert.equal(payloadFirst.find((i) => i.label === "観測点")?.note, "さいたま市");
+  // 📌 ビルダーにポリゴンを渡せば PNG が返り、渡さなければ
+  // 従来どおり（方向の注記）になる
+  const png = await buildTrafficAnomalyMapPng(anomaly(), {}, polygons);
+  assert.ok(png);
+  assert.deepEqual(pngSize(png), { w: 1280, h: 720 });
 });
 
 test("MapService: 交通量異常イベントに traffic-anomaly-map.png を付ける", async () => {

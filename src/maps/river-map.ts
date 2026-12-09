@@ -17,6 +17,7 @@ import {
   dropPanelItemsToFit,
   isValidCoord,
   OVERVIEW_Y,
+  fittedPanelBottom,
   panelLayout,
   panelYsFor,
   type MapPoint,
@@ -142,12 +143,12 @@ export function riverPanelItems(e: RiverEvent): ReportPanelItem[] {
   // 📐 ゲージを入れると概観図へあふれる場合は、文字の階段へ
   // 倒す（階段の方が行数次第で低く収まることがある）。それ
   // でもあふれる場合は従来どおり階段ごと落とす安全弁が働く
-  if (spec && panelLayout(items).bottom > OVERVIEW_Y) {
+  if (spec && fittedPanelBottom(items) > OVERVIEW_Y) {
     items = buildRiverPanelItems(e, null, rainSpec);
   }
   // 📐 雨量ゲージも同様に、あふれる場合はゲージを落として
   // 従来表示（現在値・10分雨量の文字）に戻す
-  if (rainSpec && panelLayout(items).bottom > OVERVIEW_Y) {
+  if (rainSpec && fittedPanelBottom(items) > OVERVIEW_Y) {
     items = buildRiverPanelItems(e, spec, null);
   }
   // 📐 あふれる場合は基準水位を落とす（ヒーロー・状態・観測所・

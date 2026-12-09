@@ -18,7 +18,7 @@ import {
   assembleReportMap,
   fitPanelListText,
   OVERVIEW_Y,
-  panelLayout,
+  fittedPanelBottom,
   panelYsFor,
   type ReportPanelItem,
 } from "./core.js";
@@ -113,10 +113,12 @@ export function recordRainPanelItems(e: RecordRainEvent, unresolvedCount = 0): R
   // 📐 ゲージを足した分、あふれる場合は発表官署→種別→対象
   // 地域の順に落とす（対象地域は地図に出ていない地域の注記
   // を担うため最後まで残す。ヒーロー・ゲージ・発表日時・
-  // 地点は落とさない）
+  // 地点は落とさない）。収まりの判定は組み立て側の調整後
+  // （fittedPanelBottom）で見る: 調整で吸収できるあふれでは
+  // 落とさない
   let result = items;
   for (const label of ["発表官署", "種別", "対象地域"]) {
-    if (panelLayout(result).bottom <= OVERVIEW_Y) break;
+    if (fittedPanelBottom(result) <= OVERVIEW_Y) break;
     result = result.filter((i) => i.label !== label);
   }
   return result;

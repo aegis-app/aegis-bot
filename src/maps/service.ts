@@ -349,9 +349,14 @@ export class MapService implements MapProvider {
         return png ? { name: "tide-map.png", data: png } : null;
       }
       if (event.kind === "traffic-anomaly") {
-        // 🚗 交通量異常は観測点の座標をイベント自身が持つ
-        // ため、マスター引きなしでマーカー地図を描く
-        const png = await buildTrafficAnomalyMapPng(event as TrafficAnomalyEvent);
+        // 🚗 交通量異常は観測点の座標をイベント自身が持つ。
+        // 所在地市町村の併記のために市区町村ポリゴンだけ渡す
+        // （座標からの逆引きはビルダー側）
+        const png = await buildTrafficAnomalyMapPng(
+          event as TrafficAnomalyEvent,
+          {},
+          await this.municipalityPolygons(),
+        );
         return png ? { name: "traffic-anomaly-map.png", data: png } : null;
       }
       if (event.kind === "telecom-outage") {

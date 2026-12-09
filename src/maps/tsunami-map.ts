@@ -15,6 +15,7 @@ import {
   assembleReportMap,
   dateValues,
   OVERVIEW_Y,
+  fittedPanelBottom,
   panelLayout,
   panelYsFor,
   type PanelGaugeSpec,
@@ -28,6 +29,7 @@ import {
   tsunamiHeightLegend,
   tsunamiMarkerLabel,
   tsunamiPointLabel,
+  tsunamiZoneCode,
   type CoastlineMaster,
   type TsunamiAreaPoint,
   type TsunamiZonesMaster,
@@ -214,7 +216,7 @@ export function tsunamiPanelItems(
       kind: "gauge",
       gauge: spec,
     });
-    if (panelLayout(items).bottom > OVERVIEW_Y) items.pop();
+    if (fittedPanelBottom(items) > OVERVIEW_Y) items.pop();
   }
   return items;
 }
@@ -232,6 +234,7 @@ function underlayFor(
   t: TsunamiEvent,
   points: TsunamiAreaPoint[],
   coastline: CoastlineMaster["zones"] | null,
+  zones: TsunamiZonesMaster["zones"],
 ): (() => (ctx: SKRSContext2D, toPx: (lat: number, lon: number) => { x: number; y: number }) => void) | undefined {
   if (!coastline) return undefined;
   const gradeByName = new Map<string, string>();
@@ -240,20 +243,54 @@ function underlayFor(
   }
   const drawn = new Set<string>();
   return () => (ctx, toPx) => {
+    // 📌 対象予報区の海岸線を先に集める（同じ予報区は1回だけ）
+    const targets: { lines: [number, number][][]; color: string }[] = [];
     for (const p of points) {
       if (drawn.has(p.name)) continue;
       drawn.add(p.name);
-      const lines =
+      // 📌 海岸線マスターのキーは予報区コードで、値は線分列を
+      // 持つオブジェクト。名称のまま・線分列そのもののつもりで
+      // 引いていた間は一度も一致せず、強調線が描かれていな
+      // かった。名称キーで引く形は将来の形式変更への保険と
+      // して残す
+      const code = tsunamiZoneCode(zones, p.name);
+      const entry =
+        (code !== null ? coastline[String(code)] : undefined) ??
         coastline[p.name] ??
         (p.name.endsWith("沿岸") ? coastline[p.name.slice(0, -"沿岸".length)] : undefined) ??
         coastline[`${p.name}沿岸`];
+      const lines = entry?.lines;
       if (!lines) continue;
-      ctx.strokeStyle = tsunamiGradeColor(gradeByName.get(p.name) ?? p.grade);
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 3;
-      ctx.lineJoin = "round";
+      targets.push({ lines, color: tsunamiGradeColor(gradeByName.get(p.name) ?? p.grade) });
+    }
+    // 🎨 二度なぞり: 先に白いハロー（太め）を敷き、その上に区分色
+    // を引く。海底陰影（ETOPO1 由来、v1.19.0）で海が暗くなり、
+    // 区分色の線（旧: 3px・不透明度0.85）だけでは赤い線が海に
+    // 沈んで読みにくかった（2026-12-09 の利用者目視）。区分色
+    // そのものは変えず、視認性だけを上げる
+    const traceAll = (): void => {
       ctx.beginPath();
-      for (const line of lines) {
+      for (const t of targets) {
+        for (const line of t.lines) {
+          line.forEach(([lon, lat], i) => {
+            const { x, y } = toPx(lat, lon);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+        }
+      }
+    };
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = 7;
+    traceAll();
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    for (const t of targets) {
+      ctx.strokeStyle = t.color;
+      ctx.beginPath();
+      for (const line of t.lines) {
         line.forEach(([lon, lat], i) => {
           const { x, y } = toPx(lat, lon);
           if (i === 0) ctx.moveTo(x, y);
@@ -261,7 +298,6 @@ function underlayFor(
         });
       }
       ctx.stroke();
-      ctx.globalAlpha = 1;
     }
   };
 }
@@ -326,7 +362,7 @@ export async function buildTsunamiMapPng(
     seafloorRelief: true,
     labelMode: "plan",
     southwestLabel,
-    underlayFor: underlayFor(t, points, coastline),
+    underlayFor: underlayFor(t, points, coastline, zones),
     now: opts.now,
   });
 }

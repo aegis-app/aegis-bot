@@ -54,6 +54,8 @@ import {
 } from "../src/maps/typhoon-map.js";
 import {
   computeMapView,
+  GAUGE_BODY_H,
+  fittedPanelBottom,
   gaugeMarkerY,
   MAP_H,
   MAP_W,
@@ -521,7 +523,7 @@ test("riverPanelItems: 雨量観測所は絶対スケールの雨量ゲージが
   // 📌 数値項目（現在値・10分雨量）は従来どおり残る
   assert.equal(items[0].values[0], "55mm");
   assert.equal(items.find((i) => i.label === "10分雨量")?.values[0], "9mm");
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
   // 📌 欠測（現在値なし）ではゲージを出さない
   const missing = riverPanelItems(
     riverEvent({ metric: "rain", value: null, rain10m: null, levelState: "欠測", stateSeverity: -1 }),
@@ -615,7 +617,7 @@ test("riverPanelItems: ゲージが出せる場合は階段の代わりにゲー
     items.map((i) => i.label),
     ["現在水位", "状態", "観測所", "基準水位", "観測時刻"],
   );
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
   // 📌 一部の基準水位でもゲージになる
   const partial = riverPanelItems(
     riverEvent({ thresholds: { standby: null, caution: 2, refuge: null, danger: 4, flood: null } }),
@@ -637,14 +639,14 @@ test("gaugeMarkerY: スケール外の現在値は端へクランプして方向
   const top = 100;
   const mid = gaugeMarkerY(spec, 3.42, top);
   assert.equal(mid.clamped, null);
-  assert.ok(mid.y > top && mid.y < top + 74);
+  assert.ok(mid.y > top && mid.y < top + GAUGE_BODY_H);
   // 📌 最高の基準水位を超えた現在値（6.1m）は上端へクランプ
   const above = gaugeMarkerY(spec, 6.1, top);
   assert.equal(above.clamped, "above");
   assert.equal(above.y, top);
   const below = gaugeMarkerY(spec, -1, top);
   assert.equal(below.clamped, "below");
-  assert.equal(below.y, top + 74);
+  assert.equal(below.y, top + GAUGE_BODY_H);
 });
 
 test("planGaugeLabelYs: 密集した境界ラベルは間隔を保って本体の内側に収まる", () => {
@@ -724,7 +726,7 @@ test("damPanelItems: ヒーローは放流状態で、貯水率はゲージが�
   assert.equal(gauge.gauge?.currentLabel, "貯水率 68.7%");
   // 📌 数値項目（全放流量・観測時刻）は従来どおり文字で残る
   assert.equal(items.find((i) => i.label === "全放流量")?.values[0], "4.01m³/s");
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
   const stopped = damPanelItems(damEvent({ discharging: false }));
   assert.equal(stopped[0].values[0], "放流なし");
   assert.equal(damStateColor(damEvent({ discharging: false })), "#42a5f5");
@@ -913,9 +915,11 @@ test("evacuationPanelItems: ヒーローは警戒レベルで、地区と世帯�
   assert.equal(items[0].values[0], "レベル4 避難指示");
   assert.equal(items[0].color, "#8e24aa");
   assert.equal(items.find((i) => i.label === "対象地区")?.values[0], "1地区");
-  // 📌 ラダーが付く場合は対象世帯数・人数が間引き対象になる
-  // （従来からの指定どおり。Embed には残る）
-  assert.equal(items.find((i) => i.label === "対象世帯数・人数"), undefined);
+  // 📌 ラダーが付く場合も対象世帯数・人数は残る。旧来は生の配置
+  // が概観図を超えたため間引き対象として落ちていたが、組み立て
+  // 側の収まり保証（fitPanelYs）で収まるようになった（落とすの
+  // は調整しても収まらない場合だけ。2026-12-09）
+  assert.equal(items.find((i) => i.label === "対象世帯数・人数")?.values[0], "464世帯 / 996人");
   // 📌 解除は灰色の解除表示、レベル不明の発令はオレンジの発令中
   const lifted = evacuationPanelItems(evacuationEvent({ status: "lifted", maxLevel: null }));
   assert.equal(lifted[0].values[0], "解除");
@@ -955,7 +959,7 @@ test("evacuationPanelItems: 発令中はラダーが付き、解除・不明で�
   const ladder = items.find((i) => i.kind === "ladder");
   assert.ok(ladder);
   assert.equal(ladder.ladder?.currentIndex, 3);
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
   const lifted = evacuationPanelItems(evacuationEvent({ status: "lifted", maxLevel: null }));
   assert.equal(lifted.find((i) => i.kind === "ladder"), undefined);
   const noLevel = evacuationPanelItems(evacuationEvent({ maxLevel: null }));

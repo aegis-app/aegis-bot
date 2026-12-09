@@ -14,7 +14,7 @@
 // 📍 解決は municipalities.json と同じ解決結果（コード確定済み
 // の MunicipalityEntry）を起点に、そのコードでポリゴンを引く。
 // 名前だけでは引かない（同名市区町村を誤って塗らないため）。
-import { regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
+import { pointInPolygon, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
 import type { MunicipalityEntry } from "./municipalities.js";
 
 // 📦 A2S /v1/master/municipality-polygons の形式（コード → 境界）
@@ -47,6 +47,30 @@ export const MUNICIPALITY_POLYGON_CREDIT_SUFFIX = "／境界：国土数値情�
  * anchors はポリゴン全体の外接矩形の四隅で、画角を塗りの範囲
  * へ寄せるために assembleReportMap の viewCoords へ渡す。
  */
+/**
+ * 📍 座標が属する市区町村名をポリゴンマスターから引く（逆引き）。
+ * 外接矩形で候補を絞ってから内外判定する。どの市区町村にも
+ * 属さなければ null（推測で最も近い市区町村は返さない）。
+ * 📌 用途は、所在地名を持たない観測点（交通量API の観測点など）
+ * の地図表示への併記。名前の表記はマスターの name（政令市の区は
+ * 「横浜市中区」の形）そのまま。
+ */
+export function municipalityNameAt(
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null,
+  lat: number,
+  lon: number,
+): string | null {
+  if (!polygons || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  for (const entry of Object.values(polygons)) {
+    if (!entry || !Array.isArray(entry.polygons) || entry.polygons.length === 0) continue;
+    const bbox = regionPolygonsBbox(entry.polygons);
+    if (!bbox) continue;
+    if (lon < bbox.lonMin || lon > bbox.lonMax || lat < bbox.latMin || lat > bbox.latMax) continue;
+    if (pointInPolygon(lon, lat, entry.polygons)) return entry.name;
+  }
+  return null;
+}
+
 export function resolveMunicipalityFill(
   polygons: MunicipalityPolygonsMaster["municipalities"] | null,
   entry: Pick<MunicipalityEntry, "code" | "name" | "prefName"> | null,

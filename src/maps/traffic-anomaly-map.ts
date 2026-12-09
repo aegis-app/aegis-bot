@@ -26,6 +26,10 @@ import {
   type PanelGaugeSpec,
   type ReportPanelItem,
 } from "./core.js";
+import {
+  municipalityNameAt,
+  type MunicipalityPolygonsMaster,
+} from "./municipality-polygons.js";
 import { colorHex } from "./river-map.js";
 
 // 🎨 状態の色（Embed の trafficAnomalyColor と同じ段階）
@@ -68,8 +72,15 @@ export function trafficAnomalyGaugeSpec(
 }
 
 // 📋 交通量異常レポートのパネル項目
-export function trafficAnomalyPanelItems(e: TrafficAnomalyEvent): ReportPanelItem[] {
+// 📌 resolvedMunicipality は、ペイロードの municipality が無い
+// 場合に地図側が市区町村ポリゴンから逆引きした所在地。ペイ
+// ロードの値があればそちらを正とする
+export function trafficAnomalyPanelItems(
+  e: TrafficAnomalyEvent,
+  resolvedMunicipality?: string | null,
+): ReportPanelItem[] {
   const spec = trafficAnomalyGaugeSpec(e);
+  const municipality = e.municipality ?? resolvedMunicipality ?? null;
   const items: ReportPanelItem[] = [
     {
       // 📌 状態の値は区分バンド（固定幅）に入る長さに留める。
@@ -85,7 +96,7 @@ export function trafficAnomalyPanelItems(e: TrafficAnomalyEvent): ReportPanelIte
       sub: "Point",
       values: [e.roadName ? `${e.roadName} 観測点 ${e.pointId}` : `観測点 ${e.pointId}`],
       kind: "epicenter",
-      note: e.municipality ?? `${trafficAnomalyDirectionLabel(e.direction)}方向`,
+      note: municipality ?? `${trafficAnomalyDirectionLabel(e.direction)}方向`,
     },
   ];
   // 📏 交通量: ゲージが出せる場合は文字の代わりにゲージを
@@ -127,16 +138,29 @@ export function trafficAnomalyPanelItems(e: TrafficAnomalyEvent): ReportPanelIte
 /**
  * 🚗 交通量異常レポート形式マップの PNG を生成する。
  * 観測点の座標が引けない場合は null（Embed のみ）。
+ * 📌 所在地市町村: ペイロード（ハブの観測点マスター整備後に
+ * 入る想定の municipality）が無ければ、Bot が既に取得している
+ * 市区町村ポリゴンマスターで座標から逆引きして併記する。
+ * 道路名は Bot 側のどのマスターにも無いため引かない（ペイ
+ * ロードに値が入るまでは観測点コードだけの表示になる部分が
+ * 残る。DESIGN.md の判断記録）。
  */
 export async function buildTrafficAnomalyMapPng(
   e: TrafficAnomalyEvent,
   opts: { now?: Date } = {},
+  polygons: MunicipalityPolygonsMaster["municipalities"] | null = null,
 ): Promise<Buffer | null> {
   if (!isValidCoord(e.lat, e.lon) || (e.lat === 0 && e.lon === 0)) return null;
   const color = trafficAnomalyStateColor(e);
+  const municipality =
+    e.municipality ?? municipalityNameAt(polygons, e.lat, e.lon);
   const points: MapPoint[] = [
     {
-      name: e.roadName ? `${e.roadName} 観測点 ${e.pointId}` : `観測点 ${e.pointId}`,
+      name: e.roadName
+        ? `${e.roadName} 観測点 ${e.pointId}`
+        : municipality
+          ? `${municipality} 観測点 ${e.pointId}`
+          : `観測点 ${e.pointId}`,
       lat: e.lat,
       lon: e.lon,
       rank: 100,
@@ -146,7 +170,7 @@ export async function buildTrafficAnomalyMapPng(
       darkLabel: false,
     },
   ];
-  const items = trafficAnomalyPanelItems(e);
+  const items = trafficAnomalyPanelItems(e, municipality);
   return assembleReportMap({
     titleMain: "交通量異常",
     titleSub: "Traffic Anomaly",

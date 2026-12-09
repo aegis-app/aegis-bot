@@ -4,7 +4,7 @@
 // ==========================================
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OVERVIEW_Y, panelLayout } from "../src/maps/core.js";
+import { OVERVIEW_Y, fittedPanelBottom } from "../src/maps/core.js";
 import {
   buildHeatMapPng,
   heatPanelItems,
@@ -133,7 +133,7 @@ test("tsunamiPanelItems: ゲージは最大区域名を添え、数値項目も�
   assert.ok(gauge);
   assert.equal(gauge.label, "予想高さ");
   assert.equal(gauge.sub, "岩手県沿岸");
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
 });
 
 test("buildTsunamiMapPng: ゲージつきでも PNG が生成される", async () => {
@@ -223,14 +223,14 @@ test("typhoonPanelItems: 気圧・風速はゲージ項目になり、数値は�
   assert.equal(pressure?.gauge?.currentLabel, "985 hPa");
   assert.equal(wind?.kind, "gauge");
   assert.equal(wind?.gauge?.currentLabel, "35 m/s");
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
   // 📐 名称（SANBA）が無い形では中心位置まで収まる
   const noName = typhoonPanelItems(typhoonEvent({ englishName: null, name: null }), {
     lat: 20.5,
     lon: 130.0,
   });
   assert.ok(noName.some((i) => i.label === "中心位置"));
-  assert.ok(panelLayout(noName).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(noName) <= OVERVIEW_Y);
 
   const missing = typhoonPanelItems(typhoonEvent({ pressureHpa: null, maxWindMs: null }), {
     lat: 20.5,
@@ -325,7 +325,7 @@ test("heatPanelItems: ゲージはヒーローの直下に入り、数値項目�
   assert.equal(items[0].values[0], "33");
   assert.equal(items[1].kind, "gauge");
   assert.equal(items[1].label, "暑さ指数");
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
 
   const noWbgt = heatPanelItems(heatEvent({ maxWbgt: null, maxWbgtStation: null }));
   assert.ok(!noWbgt.some((i) => i.kind === "gauge"));

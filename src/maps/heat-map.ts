@@ -26,6 +26,7 @@ import {
   dropPanelItemsToFit,
   isValidCoord,
   OVERVIEW_Y,
+  fittedPanelBottom,
   panelLayout,
   panelYsFor,
   type MapPoint,
@@ -301,7 +302,7 @@ export function heatPanelItems(
     });
   }
   const fitted = dropPanelItemsToFit(items, (i) => i.label === "対象日");
-  if (spec && panelLayout(fitted).bottom > OVERVIEW_Y) {
+  if (spec && fittedPanelBottom(fitted) > OVERVIEW_Y) {
     return dropPanelItemsToFit(
       fitted.filter((i) => i.kind !== "gauge"),
       (i) => i.label === "対象日",
