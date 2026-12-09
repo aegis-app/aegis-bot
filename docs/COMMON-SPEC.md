@@ -64,11 +64,14 @@
   air-quality（大気環境）、traffic-anomaly（交通量異常）、
   tide-info（潮位情報）、wave（波浪観測）、
   global-alert（国際災害警報）。
-- このうち forecast / userquake / air-quality / wave /
-  global-alert / tide-info の 6 種別はハブ専用で、現時点では
-  表示・通知を持つ面は扱わない（ハブのみ）。
-  A.E.G.I.S（aegis-bot）が扱うのは、道路規制情報を含む
-  残りの 28 種別である。
+- A.E.G.I.S（aegis-bot）が扱うのは、道路規制情報を含む
+  28 種別である。残りの forecast / userquake / air-quality /
+  wave / global-alert / tide-info の 6 種別は Bot では扱わない。
+- bosai が扱うのは 27 種別（Bot の 28 種別から hazard-risk /
+  traffic-anomaly を除き、forecast を加えたもの）で、bosai
+  だけが扱う種別は forecast の 1 種別である。userquake /
+  air-quality / tide-info / wave / global-alert の 5 種別は、
+  現時点ではどの表示・通知面も扱わない（ハブのみ）。
 - 表示・通知を持つ面は、原則として自面の対象種別すべてを扱う。
   扱わない種別がある場合は製品差として DESIGN.md に明記する（例:
   global-aegis-bot は quake のみ）。
