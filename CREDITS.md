@@ -82,3 +82,14 @@
   Registry of Open Data で公開され、各基データの公開条件に
   従う。地図上への帰属掲示は行わない（COMMON-SPEC §7 の
   クレジット方式）。
+
+## フォント（地図描画）
+
+- BIZ UDPGothic（主フォント）: モリサワ／タイプバンクの UD 書体。
+  Copyright 2022 The BIZ UDGothic Project Authors
+  （https://github.com/googlefonts/morisawa-biz-ud-gothic）。
+  公式のオープンソース配布 v1.051 の TTF（Regular / Bold）を
+  `assets/fonts/` に同梱する。ライセンスは SIL Open Font
+  License 1.1（`assets/fonts/OFL-BIZ-UDPGothic.txt`）
+- Noto Sans JP / Noto Sans TC（フォールバック）: SIL Open Font
+  License 1.1（`assets/fonts/OFL.txt`）

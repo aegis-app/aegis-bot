@@ -1,5 +1,11 @@
 # 変更履歴
 
+## Unreleased
+
+### 変更
+
+- 地図描画の主フォントを BIZ UDPGothic（モリサワ／タイプバンクの UD 書体、SIL Open Font License 1.1）へ切り替えた。フォールバックは従来どおり Noto Sans JP → Noto Sans TC の順とし、ゴールデンイメージ16件を再生成した
+
 ## v1.17.1（2026-12-09）
 
 ### 修正
