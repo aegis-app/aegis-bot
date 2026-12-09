@@ -108,6 +108,27 @@
   地図上への帰属掲示は行わない（COMMON-SPEC §7 の
   クレジット方式）。
 
+## 海溝線データ（PB2002）
+
+- データ: 世界の海溝・沈み込み帯ポリライン（66 セグメント、
+  1,306 点）を、海が主役のレポート地図（津波・地震・EEW・
+  台風・火山・海上警報・海上予報・潮位）の海溝線オーバー
+  レイに使用（`assets/trenches.json`）
+- 出典: PB2002 プレート境界モデル — Bird, P. (2003) "An
+  updated digital model of plate boundaries", Geochemistry,
+  Geophysics, Geosystems, 4(3), 1027,
+  doi:10.1029/2001GC000252。GeoJSON 変換版（Hugo Ahlenius /
+  Nordpil、変換 csterling）を fraxen/tectonicplates
+  （https://github.com/fraxen/tectonicplates）から取得した
+  （取得日: 2026-12-09）。生成手順と抽出規則は
+  `scripts/build-trenches.mjs` に記録する
+- 利用条件: Open Data Commons Attribution License
+  (ODC-By) 1.0。本節をもって帰属表示とする。あわせて同
+  リポジトリの求めに従い、Hugo Ahlenius、Nordpil、Peter
+  Bird をデータ源としてここに記す。地図上への帰属掲示は
+  行わない（COMMON-SPEC §7 のクレジット方式。ODC-By は
+  帰属の方法を媒体に適した形で認めている）
+
 ## フォント（地図描画）
 
 - BIZ UDPGothic（主フォント）: モリサワ／タイプバンクの UD 書体。
