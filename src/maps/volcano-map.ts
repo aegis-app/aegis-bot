@@ -33,6 +33,7 @@ import {
   type ReportPanelItem,
 } from "./core.js";
 import { resolveMunicipality, type MunicipalitiesMaster } from "./municipalities.js";
+import { colorHex } from "./river-map.js";
 import {
   ASH_DOT_COLOR,
   plumeDirectionBearing,
@@ -47,10 +48,6 @@ export interface VolcanoesMaster {
   volcanoes: { name: string; lat: number; lon: number }[];
 }
 
-// 📌 Embed の色（数値）を地図用の #rrggbb へ
-function colorHex(n: number): string {
-  return `#${n.toString(16).padStart(6, "0")}`;
-}
 
 // 🌋 名前の正規化（火口限定の括弧書きを落とす）
 function baseVolcanoName(name: string): string {
