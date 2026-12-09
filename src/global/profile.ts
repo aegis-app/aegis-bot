@@ -16,7 +16,7 @@
 
 import type { ChatInputCommandInteraction, Client, EmbedBuilder } from "discord.js";
 import { A2sClient } from "../a2s/client.js";
-import { DedupeTracker } from "../a2s/dedupe.js";
+import { DedupeTracker, dedupeStatePath } from "../a2s/dedupe.js";
 import type { Config } from "../config.js";
 import { createErrorLogger, createLogger, describeError, type LogFn } from "../log.js";
 import { formatPostLog } from "../post-log.js";
@@ -48,7 +48,7 @@ export type GlobalSendFn = (channelId: string, embed: EmbedBuilder) => Promise<v
 // 🌊 取り込みパイプライン
 // ------------------------------------------
 export class GlobalNotifier {
-  readonly dedupe = new DedupeTracker();
+  readonly dedupe: DedupeTracker;
   readonly guard = new QuakeGuard();
   readonly journal = new QuakeJournal();
   private foreignSeen = 0;
@@ -64,7 +64,13 @@ export class GlobalNotifier {
     private readonly now: () => number = Date.now,
     // 📬 投稿記録用ロガー（[notify] タグ。未指定なら標準ロガー）
     postLog?: LogFn,
+    // 💾 重複排除の状態ファイル（未指定ならメモリのみ。ハブの判断記録 77 の是正）
+    dedupeFile?: string,
   ) {
+    this.dedupe = new DedupeTracker(
+      5000,
+      dedupeFile ? { filePath: dedupeFile, log: postLog ?? createLogger("notify") } : undefined,
+    );
     this.errorLog = errorLog ?? createErrorLogger("notify");
     this.postLog = postLog ?? createLogger("notify");
   }
@@ -194,6 +200,7 @@ export class GlobalBot {
       undefined,
       undefined,
       createLogger("notify"),
+      dedupeStatePath(config.subscriptionsFile),
     );
 
     this.a2s = new A2sClient({

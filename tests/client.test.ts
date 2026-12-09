@@ -121,6 +121,111 @@ test("A2sClient: 壊れた SSE フレームは内容なしでログに出し、�
   assert.ok(!logs.some((m) => m.includes("not json")));
 });
 
+test("A2sClient: seedFromRest はカーソルで全ページを辿る (判断記録 77 の是正)", async () => {
+  const pages: Record<string, { events: { kind: string; key: string; updatedAt: string }[]; nextCursor: string | null; truncated: boolean }> = {
+    "": {
+      events: [
+        { kind: "quake", key: "e5", updatedAt: "2026-11-28T05:00:00.000Z" },
+        { kind: "quake", key: "e4", updatedAt: "2026-11-28T04:00:00.000Z" },
+      ],
+      nextCursor: "cur1",
+      truncated: true,
+    },
+    cur1: {
+      events: [
+        { kind: "quake", key: "e3", updatedAt: "2026-11-28T03:00:00.000Z" },
+        { kind: "quake", key: "e2", updatedAt: "2026-11-28T02:00:00.000Z" },
+      ],
+      nextCursor: "cur2",
+      truncated: true,
+    },
+    cur2: {
+      events: [{ kind: "quake", key: "e1", updatedAt: "2026-11-28T01:00:00.000Z" }],
+      nextCursor: null,
+      truncated: false,
+    },
+  };
+  const fetchFn = (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/v1/events")) {
+      const cursor = new URL(url).searchParams.get("cursor") ?? "";
+      return jsonResponse(pages[cursor]);
+    }
+    return jsonResponse({}, 404);
+  }) as typeof fetch;
+
+  const client = new A2sClient({ baseUrl: "http://a2s.local:8730", token: "t", fetchFn });
+  // 📄 getEventsPage は nextCursor / truncated をそのまま返す
+  const first = await client.getEventsPage({ limit: 2 });
+  assert.equal(first.events.length, 2);
+  assert.equal(first.nextCursor, "cur1");
+  assert.equal(first.truncated, true);
+  // 🌱 seed は全ページ分 (5件) を取り込む
+  const seeded: string[] = [];
+  await client.seedFromRest((e) => {
+    seeded.push(e.key);
+  });
+  assert.deepEqual([...seeded].sort(), ["e1", "e2", "e3", "e4", "e5"]);
+});
+
+test("A2sClient: 切断時の REST 回収はカーソルで全ページを辿り古い順に流す", async () => {
+  let streamCalls = 0;
+  const fetchFn = (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/v1/stream")) {
+      streamCalls++;
+      if (streamCalls === 1) {
+        // 🧪 1件だけ流して切断する (lastUpdatedAt が立つ)
+        const text =
+          'event: quake\ndata: {"kind":"quake","key":"live","updatedAt":"2026-11-28T00:00:00.000Z"}\n\n' +
+          "event: ready\ndata: {}\n\n";
+        return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      // 🧪 2回目の接続は開いたままにする (テスト側で stop する)
+      return new Response(new ReadableStream({ start() {} }), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    if (url.includes("/v1/events")) {
+      const cursor = new URL(url).searchParams.get("cursor") ?? "";
+      if (cursor === "") {
+        return jsonResponse({
+          events: [
+            { kind: "quake", key: "e3", updatedAt: "2026-11-28T03:00:00.000Z" },
+            { kind: "quake", key: "e2", updatedAt: "2026-11-28T02:00:00.000Z" },
+          ],
+          nextCursor: "cur1",
+          truncated: true,
+        });
+      }
+      return jsonResponse({
+        events: [{ kind: "quake", key: "e1", updatedAt: "2026-11-28T01:00:00.000Z" }],
+        nextCursor: null,
+        truncated: false,
+      });
+    }
+    return jsonResponse({}, 404);
+  }) as typeof fetch;
+
+  const received: string[] = [];
+  const client = new A2sClient({
+    baseUrl: "http://a2s.local:8730",
+    token: "t",
+    fetchFn,
+    onEvent: (event: A2sEventBase) => {
+      received.push(event.key);
+    },
+  });
+  client.start();
+  // 🧪 再接続バックオフ (1秒) + 回収を待つ
+  for (let i = 0; i < 150 && received.length < 4; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  client.stop();
+  assert.deepEqual(received, ["live", "e1", "e2", "e3"]);
+});
+
 test("A2sClient: 壊れたフレームのログは100回ごとにも出る", async () => {
   const streamText = "event: quake\ndata: ???\n\n".repeat(101) + "event: ready\ndata: {}\n\n";
   const fetchFn = (async (input: unknown) => {

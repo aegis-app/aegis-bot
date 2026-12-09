@@ -2,8 +2,11 @@
 // 🧪 重複排除と SSE 解析のテスト
 // ==========================================
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { DedupeTracker } from "../src/a2s/dedupe.js";
+import { DedupeTracker, dedupeStatePath } from "../src/a2s/dedupe.js";
 import { parseSseFrames } from "../src/a2s/sse.js";
 import type { A2sEventBase } from "../src/types.js";
 
@@ -38,6 +41,39 @@ test("重複排除: seed は通知せずに既見として取り込む", () => {
   d.seed([ev("k1", "2026-11-28T00:00:00.000Z"), ev("k2", "2026-11-28T00:00:00.000Z")]);
   assert.equal(d.shouldNotify(ev("k1", "2026-11-28T00:00:00.000Z")), false);
   assert.equal(d.shouldNotify(ev("k3", "2026-11-28T00:00:00.000Z")), true);
+});
+
+test("重複排除: 永続化した既見状態は再生成したトラッカーでも効く (判断記録 77 の是正)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-dedupe-"));
+  const filePath = join(dir, "dedupe-state.json");
+  const d1 = new DedupeTracker(5000, { filePath });
+  d1.mark(ev("k1", "2026-11-28T00:00:00.000Z"));
+  d1.mark(ev("k2", "2026-11-28T00:05:00.000Z"));
+  d1.flush();
+  // 🧪 再起動を模して新しいトラッカーを作る
+  const d2 = new DedupeTracker(5000, { filePath });
+  assert.equal(d2.size, 2);
+  assert.equal(d2.shouldNotify(ev("k1", "2026-11-28T00:00:00.000Z")), false);
+  // 📌 updatedAt が進んだ続報は永続化後も通知対象に戻る
+  assert.equal(d2.shouldNotify(ev("k1", "2026-11-28T00:10:00.000Z")), true);
+  assert.equal(d2.shouldNotify(ev("k3", "2026-11-28T00:00:00.000Z")), true);
+});
+
+test("重複排除: 状態ファイルが壊れていても空から始める", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aegis-dedupe-"));
+  const filePath = join(dir, "dedupe-state.json");
+  writeFileSync(filePath, "{ broken json");
+  const d = new DedupeTracker(5000, { filePath });
+  assert.equal(d.size, 0);
+  assert.equal(d.shouldNotify(ev("k1", "2026-11-28T00:00:00.000Z")), true);
+});
+
+test("重複排除: 状態ファイルの場所は購読ファイルと同じフォルダ", () => {
+  assert.equal(dedupeStatePath("data/subscriptions.json"), join("data", "dedupe-state.json"));
+  assert.equal(
+    dedupeStatePath("/root/aegis-global/data/subscriptions.json"),
+    "/root/aegis-global/data/dedupe-state.json",
+  );
 });
 
 test("SSE 解析: フレームと heartbeat を処理し、未完分を残す", () => {

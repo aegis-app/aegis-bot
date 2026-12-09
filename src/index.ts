@@ -15,6 +15,7 @@ import { Notifier, type ChannelSender, type OutgoingMessage } from "./notify.js"
 import { loadMasterData, MasterCache, type MasterData } from "./master.js";
 import { MapService } from "./maps/service.js";
 import { DailySummaryScheduler, summaryStatePath } from "./summary.js";
+import { dedupeStatePath } from "./a2s/dedupe.js";
 import { ForecastDailyScheduler, forecastDailyStatePath } from "./forecast-daily.js";
 import { setForecastHubFetchFn } from "./forecast.js";
 import { handleAutocomplete, handleInteraction } from "./commands.js";
@@ -108,7 +109,19 @@ async function main(): Promise<void> {
   let master: MasterData = { index: [], stations: [], stationPrefs: {}, loadedAt: null };
   const masterCache = new MasterCache(a2s, createLogger("master"));
   const mapService = new MapService(masterCache, () => master, createLogger("notify"));
-  notifier = new Notifier(store, sender, createLogger("notify"), mapService);
+  notifier = new Notifier(
+    store,
+    sender,
+    createLogger("notify"),
+    mapService,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    dedupeStatePath(config.subscriptionsFile),
+  );
 
   const summary = new DailySummaryScheduler({
     a2s,
