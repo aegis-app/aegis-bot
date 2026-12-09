@@ -132,11 +132,37 @@ export function darkenColor(hex: string, factor: number): string {
   return `#${channel(0)}${channel(2)}${channel(4)}`;
 }
 
+// 📐 リング列（[経度, 緯度]）の外接矩形。点が無ければ null
+function ringsBbox(
+  rings: [number, number][][],
+): { lonMin: number; lonMax: number; latMin: number; latMax: number } | null {
+  let lonMin = Infinity;
+  let lonMax = -Infinity;
+  let latMin = Infinity;
+  let latMax = -Infinity;
+  for (const ring of rings ?? []) {
+    for (const [lon, lat] of ring ?? []) {
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      if (lon < lonMin) lonMin = lon;
+      if (lon > lonMax) lonMax = lon;
+      if (lat < latMin) latMin = lat;
+      if (lat > latMax) latMax = lat;
+    }
+  }
+  if (!Number.isFinite(lonMin)) return null;
+  return { lonMin, lonMax, latMin, latMax };
+}
+
 /**
  * 🎨 1つのビュー（本図・差し込み図）へ区域の塗りを描く。
  * scaleByName にある区域だけを対象とし、投影した外接矩形がビュー
  * と重ならない区域は描かずに飛ばす。実際に描いた区域数を返す
  * （クレジットへの出典追記の要否に使う）。
+ * 📌 geometryByName に区域がある場合は、区域ポリゴンの代わりに
+ * その形状（市区町村ポリゴンを束ねたリング列。region-geometry）
+ * で塗り・輪郭を描く。区域ポリゴンは海岸線の一般化が粗く小島が
+ * 欠落するため、形状だけを差し替える（どの区域を塗るかは
+ * scaleByName が決める）。
  */
 export function drawRegionFill(
   ctx: SKRSContext2D,
@@ -148,12 +174,16 @@ export function drawRegionFill(
   regions: RegionPolygons,
   scaleByName: ReadonlyMap<string, number>,
   colorByName?: ReadonlyMap<string, string>,
+  geometryByName?: ReadonlyMap<string, [number, number][][]> | null,
 ): number {
   let filled = 0;
   for (const [name, scale] of scaleByName) {
     const entry = regions[name];
     if (!entry || !Array.isArray(entry.polygons)) continue;
-    const bbox = regionPolygonsBbox(entry.polygons);
+    // 🗺️ 形状の差し替え（市区町村ポリゴン）があればそちらを使う
+    const geometry = geometryByName?.get(name);
+    const useGeometry = geometry !== undefined && geometry.length > 0;
+    const bbox = useGeometry ? ringsBbox(geometry) : regionPolygonsBbox(entry.polygons);
     if (!bbox) continue;
     const nw = projectInView(view, bbox.latMax, bbox.lonMin);
     const se = projectInView(view, bbox.latMin, bbox.lonMax);
@@ -163,14 +193,19 @@ export function drawRegionFill(
     const color = colorByName?.get(name) ?? scaleColor(scale);
     ctx.save();
     ctx.beginPath();
-    for (const polygon of entry.polygons) {
-      for (const ring of polygon ?? []) {
-        (ring ?? []).forEach(([lon, lat], i) => {
-          const p = projectInView(view, lat, lon);
-          if (i === 0) ctx.moveTo(ox + p.x, oy + p.y);
-          else ctx.lineTo(ox + p.x, oy + p.y);
-        });
-        ctx.closePath();
+    const traceRing = (ring: [number, number][]): void => {
+      (ring ?? []).forEach(([lon, lat], i) => {
+        const p = projectInView(view, lat, lon);
+        if (i === 0) ctx.moveTo(ox + p.x, oy + p.y);
+        else ctx.lineTo(ox + p.x, oy + p.y);
+      });
+      ctx.closePath();
+    };
+    if (useGeometry) {
+      for (const ring of geometry) traceRing(ring);
+    } else {
+      for (const polygon of entry.polygons) {
+        for (const ring of polygon ?? []) traceRing(ring);
       }
     }
     // 📌 穴は even-odd で抜く（外周と穴を1パスで描くため）

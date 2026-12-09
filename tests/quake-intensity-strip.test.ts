@@ -11,11 +11,14 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { buildStationCoordIndex } from "../src/master.js";
 import {
   buildQuakeMapPng,
+  drawIntensityStrip,
   INTENSITY_STRIP_H,
+  INTENSITY_STRIP_MIN_CELL_W,
+  intensityStripLayout,
   intensityStripTitle,
   quakeIntensityStrip,
 } from "../src/maps/quake-map.js";
-import { CREDIT_BAND_H, MAP_H, scaleColor } from "../src/maps/core.js";
+import { CREDIT_BAND_H, FONT, MAP_H, scaleColor } from "../src/maps/core.js";
 import type { QuakeEvent } from "../src/types.js";
 
 // 📍 群馬県の実在観測点（tests/map-golden.test.ts と同じ実地点列）
@@ -152,8 +155,20 @@ test("震度別ストリップ: 実描画で帯のセルが公式色で塗られ
   // セルの左上隅の内側（文字に触れない位置）を探色する
   const stripTop = MAP_H - CREDIT_BAND_H - INTENSITY_STRIP_H;
   const cellY = stripTop + 9;
-  // 📐 セル列の幾何（quake-map の配置規則と同じ式）
-  const cellsX = 150;
+  // 📐 セル列の幾何（quake-map の配置規則と同じ式。標題ブロック
+  // 幅は標題の実測値から決まる）
+  const measureCanvas = createCanvas(8, 8);
+  const mctx = measureCanvas.getContext("2d");
+  const layout = intensityStripLayout(
+    960,
+    6,
+    intensityStripTitle("stations"),
+    (text, px, bold) => {
+      mctx.font = `${bold ? "bold " : ""}${px}px ${FONT}`;
+      return mctx.measureText(text).width;
+    },
+  );
+  const cellsX = layout.titleW;
   const cellsW = 960 - 8 - cellsX;
   const cellW = (cellsW - 4 * 5) / 6;
   const firstCell = await pixelAt(png, Math.floor(cellsX + 3), cellY);
@@ -161,6 +176,109 @@ test("震度別ストリップ: 実描画で帯のセルが公式色で塗られ
   const lastCellX = Math.floor(cellsX + 5 * (cellW + 4) + 3);
   const lastCell = await pixelAt(png, lastCellX, cellY);
   assert.deepEqual(lastCell, hexToRgb(scaleColor(50)), "震度5強（8件）のセルが公式色で塗られる");
+});
+
+test("震度別ストリップ: 標題レイアウトは単位・段数・帯幅のどの組合せでもセルと重ならない", () => {
+  // 📐 決め打ちの文字幅（全角=サイズ、全角以外=サイズ×0.55）で
+  // 配置規則だけを検証する。フォント実測でも同じ規則が効くこと
+  // はゴールデン（quake-kumamoto-20261209）が守る
+  const measure = (text: string, px: number): number =>
+    [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 0xff ? px : px * 0.55), 0);
+  for (const unit of ["stations", "areas", "mixed"] as const) {
+    const title = intensityStripTitle(unit);
+    for (let cells = 1; cells <= 9; cells++) {
+      for (const rectW of [960, 480, 320]) {
+        const layout = intensityStripLayout(rectW, cells, title, measure);
+        // 📌 描かれる標題（返されたフォントサイズでの幅）＋余白が
+        // 標題ブロック内に収まる = セルは標題に重ならない
+        const drawnW = Math.max(
+          measure(title.main, layout.mainPx),
+          measure(title.sub, layout.subPx),
+        );
+        assert.ok(
+          drawnW + 30 <= layout.titleW + 1,
+          `${unit}/${cells}段/${rectW}px: 標題 ${drawnW.toFixed(1)}px + 余白がブロック ${layout.titleW}px を超える`,
+        );
+        // 📌 本番の帯幅（960）ではセル最小幅も守られる
+        if (rectW === 960) {
+          const cellsW = rectW - 8 - layout.titleW;
+          const cellW = (cellsW - 4 * (cells - 1)) / cells;
+          assert.ok(
+            cellW >= INTENSITY_STRIP_MIN_CELL_W - 1,
+            `${unit}/${cells}段: セル幅 ${cellW.toFixed(1)}px が最小幅を割る`,
+          );
+        }
+      }
+    }
+  }
+  // 📌 混在単位の標題は旧固定幅（150px）より広いブロックを取る
+  const mixed = intensityStripLayout(960, 1, intensityStripTitle("mixed"), measure);
+  assert.ok(mixed.titleW > 150, `混在標題のブロック幅 ${mixed.titleW}px`);
+});
+
+test("震度別ストリップ: 単一階級・混在単位の実描画で標題とセルが重ならない", () => {
+  // 📌 2026-12-09 18:10 熊本県天草・芦北地方 M2.6 の本番図の
+  // 欠陥（標題「震度別 観測地点・区域数」が単一の幅広セルに
+  // 重なって読めなかった）の直接の回帰。帯だけを描き、セルの
+  // 左端が標題の右端より右にあることを画素で確認する
+  const strip = quakeIntensityStrip(
+    quakeEvent([
+      { pref: "熊本県", name: "芦北町芦北", scale: 10, isArea: false },
+      { pref: "熊本県", name: "芦北町田浦町", scale: 10, isArea: false },
+      { pref: "熊本県", name: "熊本県天草・芦北", scale: 10, isArea: true },
+    ]),
+  );
+  assert.ok(strip);
+  assert.equal(strip.unit, "mixed");
+  assert.equal(strip.cells.length, 1);
+  const canvas = createCanvas(960, INTENSITY_STRIP_H);
+  const ctx = canvas.getContext("2d");
+  drawIntensityStrip(ctx, { x: 0, y: 0, w: 960, h: INTENSITY_STRIP_H }, strip);
+  const data = ctx.getImageData(0, 0, 960, INTENSITY_STRIP_H).data;
+  const [sr, sg, sb] = hexToRgb(scaleColor(10));
+  // 📐 セルの内側の行（セルの上端+2px）で公式色の最初の画素 =
+  // セルの左端
+  const rowY = 9;
+  let cellLeft = -1;
+  for (let x = 0; x < 960; x++) {
+    const o = (rowY * 960 + x) * 4;
+    if (data[o] === sr && data[o + 1] === sg && data[o + 2] === sb) {
+      cellLeft = x;
+      break;
+    }
+  }
+  assert.ok(cellLeft > 0, "セルが描かれている");
+  // 📐 標題の日本語行は白色（#ffffff）で描かれる。帯の上半分
+  // （日本語行の帯域）にある白色画素の右端 = 標題の実際の
+  // 右端で、これがセルの左端より左に無ければ重なりである。
+  // セル内の文字は震度1では暗色のため、白色は標題だけが持つ
+  let titleRight = -1;
+  for (let y = 6; y < 26; y++) {
+    for (let x = 0; x < 960; x++) {
+      const o = (y * 960 + x) * 4;
+      if (data[o] > 240 && data[o + 1] > 240 && data[o + 2] > 240 && x > titleRight) {
+        titleRight = x;
+      }
+    }
+  }
+  assert.ok(titleRight > 0, "標題が描かれている");
+  assert.ok(
+    titleRight < cellLeft,
+    `標題の右端 ${titleRight}px がセルの左端 ${cellLeft}px に重なっている`,
+  );
+  // 📐 配置規則どおり、セルの左端は標題ブロック幅（実測）と
+  // 一致する（角丸の分で最大2pxの遅れを許す）
+  const measureCanvas = createCanvas(8, 8);
+  const mctx = measureCanvas.getContext("2d");
+  const layout = intensityStripLayout(960, 1, intensityStripTitle("mixed"), (text, px, bold) => {
+    mctx.font = `${bold ? "bold " : ""}${px}px ${FONT}`;
+    return mctx.measureText(text).width;
+  });
+  assert.ok(
+    cellLeft >= layout.titleW && cellLeft <= layout.titleW + 2,
+    `セルの左端 ${cellLeft}px / 標題ブロック ${layout.titleW}px`,
+  );
+  assert.ok(layout.titleW > 200, `混在標題のブロック幅 ${layout.titleW}px（旧固定幅 150px では不足）`);
 });
 
 test("震度別ストリップ: 観測点が無い震源のみの図では帯を付けない", async () => {

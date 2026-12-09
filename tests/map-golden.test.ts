@@ -97,6 +97,10 @@ const hokkaido = jload(FIXTURE_DIR, "hokkaido-stations.json") as {
   stationPrefs: Record<string, string>;
 };
 const hkIndex = buildPrefStationIndex(hokkaido.stations, hokkaido.stationPrefs);
+const kumamotoStations = jload(FIXTURE_DIR, "kumamoto-stations.json") as {
+  stations: { addr: string; lat: number; lon: number }[];
+  stationPrefs: Record<string, string>;
+};
 const regions = jload(FIXTURE_DIR, "regions-excerpt.json") as RegionPolygons;
 const munis = (jload(FIXTURE_DIR, "municipalities-excerpt.json") as MunicipalityPolygonsMaster)
   .municipalities;
@@ -314,6 +318,43 @@ const quakeTaiwan = {
     { pref: "宜蘭縣", name: "牛鬥", scale: 20, isArea: false, lat: 24.638, lon: 121.574 },
     { pref: "宜蘭縣", name: "蘇澳", scale: 10, isArea: false, lat: 24.595, lon: 121.851 },
     { pref: "新北市", name: "汐止", scale: 10, isArea: false, lat: 25.067, lon: 121.662 },
+  ],
+} as unknown as QuakeEvent;
+
+// 🗾 2026-12-09 18:10 熊本県天草・芦北地方 M2.6（ハブの保持
+// イベント quake:mxfwv8ex-1u547a990d そのもの。震度1の観測点2
+// （芦北町芦北・芦北町田浦町）と区域1（熊本県天草・芦北）の
+// 混在で、震度別ストリップは単一階級・混在単位になる。区域点
+// は座標を持たないため本番と同じく未解決1件の注記が出る）
+const quakeKumamoto = {
+  source: "p2p",
+  sources: ["dmdss", "p2p"],
+  receivedAt: "2026-12-09T09:13:44.757Z",
+  updatedAt: "2026-12-09T09:14:14.485Z",
+  kind: "quake",
+  key: "551:2026/12/09 18:10:00|@32.4,130.5",
+  telegramId: "20261209181054",
+  time: "2026/12/09 18:10:00",
+  announcedTime: "2026/12/09 18:13:44",
+  originTime: "2026/12/09 18:10:00",
+  hypocenter: "熊本県天草・芦北地方",
+  magnitude: 2.6,
+  depthKm: 10,
+  maxScale: 10,
+  tsunamiKind: "None",
+  tsunamiText: null,
+  foreign: false,
+  issueType: "DetailScale",
+  issueCorrect: "None",
+  lat: 32.4,
+  lon: 130.5,
+  topPoint: "芦北町芦北",
+  topPointIsArea: false,
+  prefScales: [{ pref: "熊本県", scale: 10 }],
+  points: [
+    { pref: "熊本県", name: "芦北町芦北", scale: 10, isArea: false },
+    { pref: "熊本県", name: "芦北町田浦町", scale: 10, isArea: false },
+    { pref: "熊本県", name: "熊本県天草・芦北", scale: 10, isArea: true },
   ],
 } as unknown as QuakeEvent;
 
@@ -581,6 +622,17 @@ const CASES: GoldenCase[] = [
     id: "quake-taiwan-20261130",
     guards: "国外地震図（地域下地＋繁体字ラベル）と震度別ストリップ（実フィクスチャで最多の2階級）の全面",
     render: () => buildQuakeMapPng(quakeTaiwan, new Map()),
+  },
+  {
+    // 🗾 2026-12-09 18:10 熊本県天草・芦北地方 M2.6（ハブの
+    // 72時間ストアに残っていた本番イベントそのもの）。観測点2＋
+    // 区域1の混在で、震度別ストリップは単一階級・混在単位に
+    // なる。本番図で標題がセルに重なった欠陥と、区域塗りの
+    // 海岸線が粗かった欠陥の両方の回帰を守る
+    id: "quake-kumamoto-20261209",
+    guards: "震度別ストリップの標題とセルの重なり（単一階級・混在単位）と、区域塗りの形状（市区町村ポリゴン）の全面",
+    render: () =>
+      buildQuakeMapPng(quakeKumamoto, buildStationCoordIndex(kumamotoStations.stations), {}, regions),
   },
   {
     id: "eew-kumamoto-inset",

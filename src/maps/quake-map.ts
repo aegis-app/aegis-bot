@@ -30,6 +30,7 @@ import {
 import type { MunicipalityPolygonsMaster } from "./municipality-polygons.js";
 import { dateValues } from "./core.js";
 import { pointInPolygon, regionPolygonsBbox, type RegionPolygons } from "./region-fill.js";
+import { regionFillGeometry } from "./region-geometry.js";
 import { drawWorldMap, useWorldOverview } from "./world-map.js";
 import { drawRegionMap, regionForHypo } from "./region-maps.js";
 
@@ -428,18 +429,85 @@ export function intensityStripTitle(unit: IntensityStripUnit): { main: string; s
   }
 }
 
-// 📐 帯の高さと標題ブロックの幅
+// 📐 帯の高さ
 export const INTENSITY_STRIP_H = 54;
-const INTENSITY_STRIP_TITLE_W = 150;
 // 📐 セル間の間隔と帯の左右の余白
 const INTENSITY_STRIP_CELL_GAP = 4;
 const INTENSITY_STRIP_PAD_X = 8;
+// 📐 標題の基本フォントサイズ（日本語・英語サブ）と、標題
+// ブロックの左余白・セル列との間隔
+const INTENSITY_STRIP_TITLE_MAIN_PX = 15;
+const INTENSITY_STRIP_TITLE_SUB_PX = 11;
+const INTENSITY_STRIP_TITLE_PAD_L = 16;
+const INTENSITY_STRIP_TITLE_GAP = 14;
+// 📐 セルの最小幅。標題が長く、この幅を割るようなら標題の
+// フォントを縮めてセル幅を守る
+export const INTENSITY_STRIP_MIN_CELL_W = 64;
+// 📐 標題フォントの縮小の下限（これ以上は小さくしない）
+const INTENSITY_STRIP_TITLE_MIN_SCALE = 0.6;
+
+// 📐 震度別ストリップの標題レイアウト（標題ブロック幅と実際に
+// 使うフォントサイズ）
+export interface IntensityStripLayout {
+  // 📐 標題ブロックの幅（左余白＋本文＋セル列との間隔を含む）
+  titleW: number;
+  // 📐 標題の日本語行のフォントサイズ（px）
+  mainPx: number;
+  // 📐 標題の英語サブ行のフォントサイズ（px）
+  subPx: number;
+}
+
+/**
+ * 📐 標題ブロックの幅とフォントサイズを決める（純粋関数）。
+ * 📌 標題ブロック幅は固定値にしない。単位が混在の標題
+ * （「震度別 観測地点・区域数」／"Stations & Areas by Intensity"）
+ * は実測で約163px／約179px（基本サイズ時）あり、旧固定幅 150px
+ * では本文がセル列へはみ出し、先に描いた標題の上へセルが重なって
+ * 読めなくなった（2026-12-09 18:10 熊本県天草・芦北地方 M2.6 の
+ * 本番図。単一階級・混在単位の組合せでだけ起きるため、観測点のみ
+ * のゴールデンでは再現しなかった）。幅は必ず文字の実測値＋余白
+ * から決め、セルはその右から始めるため、単位・階級数・帯幅の
+ * どの組合せでも重なりは起きない。
+ * 📐 セル列に最小幅（INTENSITY_STRIP_MIN_CELL_W × 段数）を残せ
+ * ないほど標題が長い場合は、標題フォントを縮めてセル幅を守る
+ * （縮小は下限まで。それでも収まらない極端な帯幅ではセル幅が
+ * 最小を割るが、重なりは起きない）。
+ * measure は (本文, フォントサイズ px, 太字か) → 描画幅 px。
+ */
+export function intensityStripLayout(
+  rectW: number,
+  cellCount: number,
+  title: { main: string; sub: string },
+  measure: (text: string, px: number, bold: boolean) => number,
+): IntensityStripLayout {
+  const widthAt = (scale: number): number =>
+    Math.max(
+      measure(title.main, INTENSITY_STRIP_TITLE_MAIN_PX * scale, true),
+      measure(title.sub, INTENSITY_STRIP_TITLE_SUB_PX * scale, false),
+    ) +
+    INTENSITY_STRIP_TITLE_PAD_L +
+    INTENSITY_STRIP_TITLE_GAP;
+  const cellsMin =
+    cellCount * INTENSITY_STRIP_MIN_CELL_W +
+    Math.max(0, cellCount - 1) * INTENSITY_STRIP_CELL_GAP;
+  const maxTitleW = Math.max(0, rectW - INTENSITY_STRIP_PAD_X - cellsMin);
+  let scale = 1;
+  const full = widthAt(1);
+  if (full > maxTitleW && full > 0) {
+    scale = Math.max(INTENSITY_STRIP_TITLE_MIN_SCALE, maxTitleW / full);
+  }
+  return {
+    titleW: Math.ceil(widthAt(scale)),
+    mainPx: INTENSITY_STRIP_TITLE_MAIN_PX * scale,
+    subPx: INTENSITY_STRIP_TITLE_SUB_PX * scale,
+  };
+}
 
 // 🎨 震度別ストリップを描く（core の bottomStrip へ渡す描画）。
 // 左に標題（日英2行）、右に階級色のセルを均等割りで並べ、各セル
 // に「震度N」の見出しと件数を出す。文字はセルの寸法に対して
-// 固定サイズで、件数が3桁でもセル幅（最小でも階級9段で約86px）
-// に収まる
+// 固定サイズで、件数が3桁でもセル幅に収まる（セル幅は標題
+// レイアウトが最小幅を保証する）
 export function drawIntensityStrip(
   ctx: SKRSContext2D,
   rect: { x: number; y: number; w: number; h: number },
@@ -449,18 +517,23 @@ export function drawIntensityStrip(
   ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
   ctx.fillStyle = "rgba(255,255,255,0.25)";
   ctx.fillRect(rect.x, rect.y, rect.w, 1);
-  // 📝 標題（パネルと同じ日英併記。2行に積む）
+  // 📝 標題（パネルと同じ日英併記。2行に積む）。ブロック幅は
+  // 標題の実測値から決める（intensityStripLayout）
   const title = intensityStripTitle(strip.unit);
+  const layout = intensityStripLayout(rect.w, strip.cells.length, title, (text, px, bold) => {
+    ctx.font = `${bold ? "bold " : ""}${px}px ${FONT}`;
+    return ctx.measureText(text).width;
+  });
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#ffffff";
-  ctx.font = `bold 15px ${FONT}`;
-  ctx.fillText(title.main, rect.x + 16, rect.y + rect.h / 2 - 11);
+  ctx.font = `bold ${layout.mainPx}px ${FONT}`;
+  ctx.fillText(title.main, rect.x + INTENSITY_STRIP_TITLE_PAD_L, rect.y + rect.h / 2 - 11);
   ctx.fillStyle = "#9fb4c8";
-  ctx.font = `11px ${FONT}`;
-  ctx.fillText(title.sub, rect.x + 16, rect.y + rect.h / 2 + 12);
-  // 📊 セル列（標題の右から帯の右端までを均等割り）
-  const cellsX = rect.x + INTENSITY_STRIP_TITLE_W;
+  ctx.font = `${layout.subPx}px ${FONT}`;
+  ctx.fillText(title.sub, rect.x + INTENSITY_STRIP_TITLE_PAD_L, rect.y + rect.h / 2 + 12);
+  // 📊 セル列（標題ブロックの右から帯の右端までを均等割り）
+  const cellsX = rect.x + layout.titleW;
   const cellsW = rect.x + rect.w - INTENSITY_STRIP_PAD_X - cellsX;
   const cellW = (cellsW - INTENSITY_STRIP_CELL_GAP * (strip.cells.length - 1)) / strip.cells.length;
   const cellY = rect.y + 7;
@@ -541,7 +614,9 @@ export async function buildQuakeMapPng(
     bottomStrip: strip
       ? { height: INTENSITY_STRIP_H, draw: (ctx, rect) => drawIntensityStrip(ctx, rect, strip) }
       : undefined,
-    regionFill: scaleByName ? { regions: regions!, scaleByName } : null,
+    regionFill: scaleByName
+      ? { regions: regions!, scaleByName, geometryByName: regionFillGeometry(regions!) }
+      : null,
     municipalityBoundaries: polygons,
     now: opts.now,
   });
