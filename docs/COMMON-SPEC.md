@@ -48,7 +48,7 @@
 
 ## 2. 種別カバレッジ
 
-- ハブが提供する種別は 31: quake（地震情報）、eew（緊急地震速報）、
+- ハブが提供する種別は 34: quake（地震情報）、eew（緊急地震速報）、
   tsunami（津波情報）、warning（気象警報・注意報）、typhoon（台風
   情報）、flood（指定河川洪水予報）、sediment（土砂災害警戒情報）、
   tornado（竜巻注意情報）、record-rain（記録的短時間大雨情報）、
@@ -61,15 +61,14 @@
   （海上警報）、marine-forecast（海上予報）、forecast（天気予報）、
   outlook（見通し情報）、road-closure（道路規制情報）、
   userquake（地震感知情報）、hazard-risk（危険度分布）、
-  air-quality（大気環境）、traffic-anomaly（交通量異常）。
-- このうち tide / lightning / fdma-report / marine-warning /
-  marine-forecast / forecast / outlook の 7 種別は、表示・通知を
-  持つ面のうち bosai だけが扱う（bosai は全 31 種別のうち
-  27 種別を扱う）。userquake / hazard-risk / air-quality /
-  traffic-anomaly の 4 種別は、現時点
-  では表示・通知を持つ面は扱わない（ハブのみ）。
+  air-quality（大気環境）、traffic-anomaly（交通量異常）、
+  tide-info（潮位情報）、wave（波浪観測）、
+  global-alert（国際災害警報）。
+- このうち forecast / userquake / air-quality / wave /
+  global-alert / tide-info の 6 種別はハブ専用で、現時点では
+  表示・通知を持つ面は扱わない（ハブのみ）。
   A.E.G.I.S（aegis-bot）が扱うのは、道路規制情報を含む
-  残りの 20 種別である。
+  残りの 28 種別である。
 - 表示・通知を持つ面は、原則として自面の対象種別すべてを扱う。
   扱わない種別がある場合は製品差として DESIGN.md に明記する（例:
   global-aegis-bot は quake のみ）。
@@ -370,8 +369,8 @@ aegis-bot はタイルを使わない自前描画の地図を 3 種持つ。レ�
   残るが、以後の変更は aegis-bot 側で行う。
 - 表示言語は英語（ラベル正典の日本語文言は使わず、英語のソース名と
   独自文言で出す）。
-- 対象は国外地震のみ（製品設計。ハブの全 31 種別のうち国外地震
-  以外の 30 種別は対象外であり、無言破棄ではない）。通信障害情報（telecom-outage）も日本国内の
+- 対象は国外地震のみ（製品設計。ハブの全 34 種別のうち国外地震
+  以外の 33 種別は対象外であり、無言破棄ではない）。通信障害情報（telecom-outage）も日本国内の
   通信事業者の情報であり対象外とする（2026-12-02 に記録）。
 - 更新は新規投稿のみで、メッセージ編集による更新をしない。
 - マグニチュード不明のイベントは通知しない（製品仕様）。

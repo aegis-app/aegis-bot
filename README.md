@@ -35,8 +35,8 @@ inventory and the decision log.
 
 ## Features
 
-- **28 event kinds** (the A.A.S hub provides 31 in total; the other
-  3 are hub-only): quake, EEW, tsunami, weather warnings,
+- **28 event kinds** (the A.A.S hub provides 34 in total; the other
+  6 are hub-only): quake, EEW, tsunami, weather warnings,
   typhoon, flood, sediment disaster, tornado, record-breaking
   short-duration heavy rain, linear rain band, volcano, river, dam,
   heatstroke alerts, evacuation information, quake advisories,
