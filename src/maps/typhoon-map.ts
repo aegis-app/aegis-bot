@@ -22,6 +22,7 @@ import {
   assembleReportMap,
   dateValues,
   dropPanelItemsToFit,
+  FONT,
   isValidCoord,
   panelYsFor,
   type OverviewLineSpec,
@@ -104,6 +105,8 @@ const KM_PER_DEG_LON = 111.32;
 export interface TyphoonTrackPoint {
   lat: number;
   lon: number;
+  // 🕐 予報の対象時刻 (ISO 8601)。予報点の時刻ラベルに使う
+  validTime: string | null;
   // 🕐 実況からの経過時間 (時間)。実況は 0
   advancedHours: number;
   // ⭕ 予報円の半径 (km)。実況は null
@@ -138,6 +141,7 @@ export function typhoonTrackPoints(e: TyphoonEvent): TyphoonTrackPoint[] {
     out.push({
       lat: p.lat as number,
       lon: p.lon as number,
+      validTime: typeof p.validTime === "string" && p.validTime !== "" ? p.validTime : null,
       advancedHours:
         typeof p.advancedHours === "number" && Number.isFinite(p.advancedHours) ? p.advancedHours : 0,
       circleRadiusKm:
@@ -150,6 +154,25 @@ export function typhoonTrackPoints(e: TyphoonEvent): TyphoonTrackPoint[] {
   }
   out.sort((a, b) => a.advancedHours - b.advancedHours);
   return out;
+}
+
+// 🕐 予報点の時刻ラベル（「27日6時」形式、JST）。予報円が重なる
+// 進路図では、どの円が何時の予報かを示すこのラベルが読み分けの
+// 要になる。対象時刻が読めなければ null
+export function typhoonPointTimeLabel(validTime: string | null): string | null {
+  if (!validTime) return null;
+  const d = new Date(validTime);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    day: "numeric",
+    hour: "numeric",
+    hour12: false,
+  }).formatToParts(d);
+  const day = parts.find((p) => p.type === "day")?.value;
+  const hour = parts.find((p) => p.type === "hour")?.value;
+  if (!day || !hour) return null;
+  return `${day}日${hour}時`;
 }
 
 // 📍 2点間の大円距離 (km)
@@ -285,13 +308,20 @@ export function typhoonTrackUnderlay(
         ctx.stroke();
       }
     }
-    // 🌀 進路線 (実況→予報点列)
+    // 🌀 進路線 (実況→予報点列)。予報円・風域の線と重なるため、
+    // 白い縁取りを敷いてから台風色で引き、線の連なりを追える
+    // ようにする（2026-12-09 の利用者目視: 進路が分かりづらい）
     if (points.length >= 2) {
-      ctx.beginPath();
-      trace(points, false);
-      ctx.lineWidth = 3;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
+      ctx.beginPath();
+      trace(points, false);
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.stroke();
+      ctx.beginPath();
+      trace(points, false);
+      ctx.lineWidth = 3.5;
       ctx.strokeStyle = TYPHOON_COLOR;
       ctx.stroke();
     }
@@ -306,6 +336,35 @@ export function typhoonTrackUnderlay(
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#ffffff";
       ctx.stroke();
+    }
+    // 🕐 予報点の時刻ラベル。点の右上に置き、ラベル同士が重なる
+    // 場合は後ろの点を落とす（位置を推測でずらさない）。実況点
+    // は ◎ とパネルが担うため付けない
+    const placedLabels: { x: number; y: number; w: number; h: number }[] = [];
+    ctx.font = `bold 13px ${FONT}`;
+    for (const p of points) {
+      if (p.advancedHours <= 0) continue;
+      const label = typhoonPointTimeLabel(p.validTime);
+      if (!label) continue;
+      const { x, y } = toPx(p.lat, p.lon);
+      const w = Math.ceil(ctx.measureText(label).width) + 12;
+      const h = 20;
+      const lx = x + 9;
+      const ly = y - 24;
+      if (lx < 0 || ly < 0) continue;
+      if (placedLabels.some((r) => lx < r.x + r.w && lx + w > r.x && ly < r.y + r.h && ly + h > r.y)) {
+        continue;
+      }
+      placedLabels.push({ x: lx, y: ly, w, h });
+      ctx.fillStyle = "rgba(4,10,16,0.78)";
+      ctx.beginPath();
+      ctx.roundRect(lx, ly, w, h, 4);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, lx + 6, ly + h / 2 + 1);
+      ctx.textBaseline = "alphabetic";
     }
   };
 }

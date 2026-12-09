@@ -108,6 +108,12 @@ const hazardMunicipalities = (jload(FIXTURE_DIR, "municipalities-kumamoto.json")
 const hazardPolygons = (
   jload(FIXTURE_DIR, "municipality-polygons-kumamoto-excerpt.json") as MunicipalityPolygonsMaster
 ).municipalities;
+// 🚗 交通量異常の観測点（板橋区内）の所在地逆引き用の市区町村
+// ポリゴン抜粋（実マスター municipality-polygons から板橋区と
+// 隣接区を切り出したもの）
+const trafficPolygons = (
+  jload(FIXTURE_DIR, "municipality-polygons-itabashi-excerpt.json") as MunicipalityPolygonsMaster
+).municipalities;
 // 🌊 海上警報・海上予報の実電文（2026-12-03 気象庁 XML、
 // VPZU51 長崎海上予報・VPZU53 長崎海上警報。変換器の
 // フィクスチャから生成）と、海上マスタの長崎周辺抜粋
@@ -255,7 +261,12 @@ const quakeGunma = {
   hypocenter: "群馬県南部",
   magnitude: 4.0,
   depthKm: 40,
-  maxScale: 40,
+  // 📌 最大震度は全観測点（震度5強=50）と一致させる。旧固定は
+  // maxScale=40 で、全点 50・都道府県代表 50 と食い違う組合せ
+  // （実電文では最大震度が観測点の最大を下回ることはない）を
+  // 固定しており、パネルだけが震度4に見える不整合の原因だった
+  // （2026-12-09 に是正。tests/golden/README.md に記録）
+  maxScale: 50,
   tsunamiKind: "None",
   tsunamiText: null,
   foreign: false,
@@ -307,7 +318,9 @@ const quakeTaiwan = {
 } as unknown as QuakeEvent;
 
 // 🗾 熊本＋宮古島の EEW（tests/phase2.test.ts の差し込み図
-// シナリオ。実在観測点の重心で地域点を導出する）
+// シナリオ。地域点は観測点群の重心に最も近い実在観測点で導出
+// する。天草・芦北の重心は八代海に出るため、2026-12-09 以前は
+// マーカーが海上にあった）
 const KUMAMOTO_STATIONS = [
   { addr: "天草市本渡町", lat: 32.46, lon: 130.19 },
   { addr: "天草市牛深町", lat: 32.19, lon: 130.03 },
@@ -486,20 +499,12 @@ const volcanoKirishima = {
 } as unknown as VolcanoEvent;
 
 // 🌡️ 熱中症警戒アラート（和歌山県）。tests/weather-maps.test.ts
-// の heatEvent と同じイベント・区域・アメダス表を使う
-function square(lon0: number, lat0: number, size = 1): [number, number][][][] {
-  return [[[[lon0, lat0], [lon0 + size, lat0], [lon0 + size, lat0 + size], [lon0, lat0 + size], [lon0, lat0]]]];
-}
-const HEAT_REGIONS: RegionPolygons = {
-  石川県能登: { code: 1, pref: "石川県", polygons: square(136, 37) },
-  石川県加賀: { code: 2, pref: "石川県", polygons: square(136, 36) },
-  京都府南部: { code: 3, pref: "京都府", polygons: square(135.5, 34.8) },
-  京都府北部: { code: 4, pref: "京都府", polygons: square(135.3, 35.4) },
-  福岡県福岡: { code: 5, pref: "福岡県", polygons: square(130.3, 33.5) },
-  福岡県北九州: { code: 6, pref: "福岡県", polygons: square(130.8, 33.8) },
-  和歌山県北部: { code: 7, pref: "和歌山県", polygons: square(135, 34) },
-  和歌山県南部: { code: 8, pref: "和歌山県", polygons: square(134.5, 33.8, 1.2) },
-};
+// の heatEvent と同じイベント・アメダス表を使う。区域ポリゴンは
+// 実マスター（eew-polygons）の抜粋を使う: 旧固定は合成の正方形
+// ポリゴンで、画の矩形の塗りはフィクスチャそのものだった
+// （描画器は与えられた形状を忠実に塗っていた。2026-12-09 に
+// 実マスター抜粋へ差し替え。tests/golden/README.md に記録）
+const HEAT_REGIONS = jload(FIXTURE_DIR, "heat-regions-excerpt.json") as RegionPolygons;
 const HEAT_AMEDAS: AmedasMaster = {
   "65036": { kjName: "友ケ島", lat: [34, 16.8], lon: [134, 59.9] },
   "99999": { kjName: "友ケ島", lat: [40, 0], lon: [140, 0] },
@@ -636,7 +641,7 @@ const CASES: GoldenCase[] = [
     // マーカーと平常値ゲージ（観測 16台 / 平常 77.5台）
     id: "traffic-anomaly-point3310920-20261203",
     guards: "交通量異常図（観測点マーカー＋平常比ゲージ）の全面",
-    render: () => buildTrafficAnomalyMapPng(trafficAnomalyPoint),
+    render: () => buildTrafficAnomalyMapPng(trafficAnomalyPoint, {}, trafficPolygons),
   },
 ];
 

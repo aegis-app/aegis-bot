@@ -873,7 +873,11 @@ export function drawLabelRect(ctx: SKRSContext2D, label: PlacedPointLabel, ox: n
 // 📐 本体は項目見出しの下（+28）から GAUGE_BODY_H の高さで置く。
 // 左に境界ラベル（右寄せ）、中央に帯、右に現在値ラベルを並べる
 export const GAUGE_BODY_TOP = 28;
-export const GAUGE_BODY_H = 74;
+// 📐 本体の高さは、近い値の境界と副マーカー（例: 津波の 1m 境界と
+// 0.5m 観測）が線同士で密集しないよう、旧値 74 から広げた
+// （2026-12-09 の利用者目視: 三陸ケースで 1m 境界と観測 0.5m の
+// 破線が約7pxしか離れず、ラベルと合わせて読みにくかった）
+export const GAUGE_BODY_H = 92;
 // 📐 compact 指定時の本体の高さ（台風の2スケール向け）
 export const GAUGE_BODY_H_COMPACT = 44;
 
@@ -881,8 +885,8 @@ export const GAUGE_BODY_H_COMPACT = 44;
 export function gaugeBodyH(spec: PanelGaugeSpec): number {
   return spec.compact ? GAUGE_BODY_H_COMPACT : GAUGE_BODY_H;
 }
-// 📐 境界ラベルの最小間隔（12px フォントの行高相当）
-export const GAUGE_LABEL_GAP = 13;
+// 📐 境界ラベルの最小間隔（12px フォントの行高＋余白）
+export const GAUGE_LABEL_GAP = 15;
 // 📐 境界ラベルの右端（項目左端からの相対 px）。この左側に
 // ラベルを右寄せで置く
 export const GAUGE_LABEL_RIGHT = 148;
@@ -1226,28 +1230,70 @@ export function panelNoteLines(item: ReportPanelItem, ctx: SKRSContext2D): strin
   return wrapText(ctx, item.note, PANEL_W - 40, item.noteMaxLines ?? NOTE_MAX_LINES);
 }
 
+// 📝 折り返しのトークン分割（純粋関数）。英数字と記号の連続
+// （半角の印字可能文字の列）は1トークンとし、その途中では割ら
+// ない。「3.7km」「M5.0」「2026/11/27」のような数値＋単位・
+// 日付が「3.7k / m」の形に割れるのを防ぐため（2026-12-09 の
+// 利用者目視: 台湾の地震で震源地名の km が割れた）。日本語の
+// 文字は従来どおり1文字ずつのトークンで、どこでも割れる。
+// 空白も独立したトークンとし、文字単位だった従来どおり保持する
+function wrapTokens(text: string): string[] {
+  const tokens: string[] = [];
+  let run = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x21 && code <= 0x7e) {
+      run += ch;
+      continue;
+    }
+    if (run) {
+      tokens.push(run);
+      run = "";
+    }
+    tokens.push(ch);
+  }
+  if (run) tokens.push(run);
+  return tokens;
+}
+
+// 📝 文字列を最大幅で折り返した全行を返す（行数上限なし）。
+// トークン単体が行幅を超える場合（長い英字列など）だけ、その
+// トークンの内部を文字単位で割る
+function splitWrappedLines(ctx: SKRSContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  const pushLine = (): void => {
+    lines.push(line);
+    line = "";
+  };
+  for (const token of wrapTokens(text)) {
+    if (ctx.measureText(line + token).width <= maxWidth) {
+      line += token;
+      continue;
+    }
+    if (line) pushLine();
+    if (ctx.measureText(token).width <= maxWidth) {
+      line = token;
+      continue;
+    }
+    for (const ch of token) {
+      if (ctx.measureText(line + ch).width > maxWidth && line) pushLine();
+      line += ch;
+    }
+  }
+  if (line) pushLine();
+  return lines;
+}
+
 // 📝 文字列を最大幅で折り返す（最大 maxLines 行）
 // 📌 行数に収まらない場合は最終行の末尾を「…」に置き換え、
 // 省略されたことが見た目で分かるようにする（従来は残りが
 // 無言で落ち、見出しや基準水位が途中で切れて見えた）
 export function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, maxLines: number): string[] {
-  const lines: string[] = [];
-  let line = "";
-  let truncated = false;
-  for (const ch of text) {
-    if (ctx.measureText(line + ch).width > maxWidth && line) {
-      lines.push(line);
-      if (lines.length >= maxLines) {
-        truncated = true;
-        break;
-      }
-      line = ch;
-    } else {
-      line += ch;
-    }
-  }
-  if (!truncated && line) lines.push(line);
-  if (truncated && lines.length > 0) {
+  const all = splitWrappedLines(ctx, text, maxWidth);
+  if (all.length <= maxLines) return all;
+  const lines = all.slice(0, maxLines);
+  if (lines.length > 0) {
     let last = lines[lines.length - 1];
     while (last.length > 0 && ctx.measureText(`${last}…`).width > maxWidth) {
       last = last.slice(0, -1);
@@ -1260,17 +1306,7 @@ export function wrapText(ctx: SKRSContext2D, text: string, maxWidth: number, max
 // 📐 wrapText と同じ折り返し規則で行数だけを数える（切り捨てない）
 function wrappedLineCount(ctx: SKRSContext2D, text: string, maxWidth: number): number {
   if (!text) return 0;
-  let lines = 1;
-  let line = "";
-  for (const ch of text) {
-    if (ctx.measureText(line + ch).width > maxWidth && line) {
-      lines++;
-      line = ch;
-    } else {
-      line += ch;
-    }
-  }
-  return lines;
+  return splitWrappedLines(ctx, text, maxWidth).length;
 }
 
 /**
@@ -1455,19 +1491,94 @@ export function panelYsFor(items: ReportPanelItem[], ctx: SKRSContext2D = measur
   return panelLayout(items, ctx).ys;
 }
 
+// 📐 パネル全体を全国概観図の上端（OVERVIEW_Y）までに必ず収める
+// ための開始 Y の調整（純粋関数）。配置モデル（panelLayout）の
+// 下端が OVERVIEW_Y を超える場合に、(1) パネル全体を上へずらし
+// （先頭の余白 PANEL_TOP を最小 PANEL_MIN_TOP まで使う）、
+// (2) それでも収まらなければ項目間の余白だけを一律の比率で
+// 圧縮する（項目の中身の高さには触れない）。項目を落とす判断
+// は種別側（dropPanelItemsToFit 等）に残し、ここでは「描いた
+// 項目が概観図の下に隠れる」ことだけを全種別で防ぐ。
+// 📌 背景: 収まりの強制が種別ごとの任意呼び出しだった頃、
+// EEW（第N報の注記）と交通量異常（観測時刻）が概観図に最大
+// 9px 上書きされていた（2026-12-09 の利用者目視）
+export const PANEL_MIN_TOP = 8;
+// 📐 圧縮時の項目間の最小余白
+const PANEL_MIN_GAP = 2;
+// 📐 調整の目標: 最終項目の下端は概観図の上端からこの分だけ
+// 手前で止める。下端が上端と一致すると、後から描かれる
+// 概観図の枠に最終項目の末端（ゲージの下端など）が触れて
+// 切れたように見えるため
+const PANEL_FIT_CLEARANCE = 6;
+
+export function fitPanelYs(
+  items: ReportPanelItem[],
+  ctx: SKRSContext2D = measureCtx(),
+): number[] {
+  const limit = OVERVIEW_Y - PANEL_FIT_CLEARANCE;
+  const layout = panelLayout(items, ctx);
+  const ys = [...layout.ys];
+  if (items.length === 0 || layout.bottom <= limit) return ys;
+  // (1) 全体を上へずらす
+  const shift = Math.min(layout.bottom - limit, ys[0] - PANEL_MIN_TOP);
+  if (shift > 0) {
+    for (let i = 0; i < ys.length; i++) ys[i] -= shift;
+    if (layout.bottom - shift <= limit) return ys;
+  }
+  // (2) 項目間の余白を一律に圧縮する
+  const contentH = items.map((item, i) => layout.bottoms[i] - layout.ys[i]);
+  const gaps: number[] = [];
+  for (let i = 0; i + 1 < items.length; i++) {
+    gaps.push(layout.ys[i + 1] - layout.bottoms[i]);
+  }
+  const gapSum = gaps.reduce((s, g) => s + g, 0);
+  const contentSum = contentH.reduce((s, h) => s + h, 0);
+  const avail = limit - PANEL_MIN_TOP;
+  let f = 0;
+  if (gapSum > 0) {
+    f = Math.max(0, Math.min(1, (avail - contentSum - PANEL_MIN_GAP * gaps.length) / gapSum));
+  }
+  const out: number[] = [];
+  let y = PANEL_MIN_TOP;
+  for (let i = 0; i < items.length; i++) {
+    out.push(y);
+    y += contentH[i];
+    if (i < gaps.length) y += Math.max(PANEL_MIN_GAP, Math.floor(gaps[i] * f));
+  }
+  return out;
+}
+
+// 📐 fitPanelYs で調整した後の最終項目の下端（純粋関数）。
+// 種別側が「ゲージを入れるとあふれる場合は文字表示へ倒す」等の
+// 判断をするときは、生の配置（panelLayout）の下端ではなく
+// こちらを見ること（組み立て側の調整で吸収できるあふれを、
+// 種別側が先回りして情報を落とさないため）
+export function fittedPanelBottom(
+  items: ReportPanelItem[],
+  ctx: SKRSContext2D = measureCtx(),
+): number {
+  if (items.length === 0) return PANEL_TOP;
+  const ys = fitPanelYs(items, ctx);
+  const last = items.length - 1;
+  return ys[last] + panelItemContentBottom(items[last], ctx);
+}
+
 /**
  * 📐 パネル項目が全国概観図（OVERVIEW_Y）の上端までに収まるよう、
  * あふれる場合は「落としてよい」項目を後ろ（情報価値が低い側）
- * から順に落とす汎用の安全弁。地震の fitPanelItems（quake-map.ts）
- * は種別固有の優先順位を持つため別に残し、こちらは項目の並び順
- * （後ろほど落としやすい）だけに依存する種別向け。
+ * から順に落とす汎用の安全弁。収まるかの判定は組み立て側の
+ * 調整後（fittedPanelBottom）で見る: ずらし・余白圧縮で収まる
+ * あふれでは項目を落とさず、本当に収まらない場合だけ落とす。
+ * 地震の fitPanelItems（quake-map.ts）は種別固有の優先順位を
+ * 持つため別に残し、こちらは項目の並び順（後ろほど落とし
+ * やすい）だけに依存する種別向け。
  */
 export function dropPanelItemsToFit(
   items: ReportPanelItem[],
   droppable: (item: ReportPanelItem) => boolean,
 ): ReportPanelItem[] {
   let result = items;
-  while (panelLayout(result).bottom > OVERVIEW_Y) {
+  while (fittedPanelBottom(result) > OVERVIEW_Y) {
     let idx = -1;
     for (let i = result.length - 1; i >= 0; i--) {
       if (droppable(result[i])) {
@@ -1896,33 +2007,53 @@ export interface OverviewPlan {
   hypo: { lat: number; lon: number } | null;
 }
 
-// 📐 概観図の標準ビュー（日本全域、ズーム4、原点は自由）
+// 📐 概観図の標準ビュー（日本全域、原点は自由）。
+// 📌 旧方式は日本範囲の中心をズーム4で置いていたが、メルカトル
+// の高さ方向は日本範囲（緯度24–46）で約309pxあり、枠の高さ
+// 216pxを超えて北海道北部（約42.4度以北）が構造的に切れて
+// いた（2026-12-09 の利用者目視: 上川・日高の警報図）。日本
+// 範囲に余白を取って収まる最大ズームを選ぶ方式に改める
+// （実質ズーム3で全域が収まる）
 function standardOverviewView(): MapView {
+  const margin = 8;
+  for (let z = OVERVIEW_ZOOM; z >= 0; z--) {
+    const w = lonToWorldX(JAPAN_EXTENT.lonMax, z) - lonToWorldX(JAPAN_EXTENT.lonMin, z);
+    const h = latToWorldY(JAPAN_EXTENT.latMin, z) - latToWorldY(JAPAN_EXTENT.latMax, z);
+    if (w > OVERVIEW_W - margin * 2 || h > OVERVIEW_H - margin * 2) continue;
+    const cx = (lonToWorldX(JAPAN_EXTENT.lonMin, z) + lonToWorldX(JAPAN_EXTENT.lonMax, z)) / 2;
+    const cy = (latToWorldY(JAPAN_EXTENT.latMin, z) + latToWorldY(JAPAN_EXTENT.latMax, z)) / 2;
+    return { zoom: z, left: cx - OVERVIEW_W / 2, top: cy - OVERVIEW_H / 2 };
+  }
   const center = {
     lat: (JAPAN_EXTENT.latMin + JAPAN_EXTENT.latMax) / 2,
     lon: (JAPAN_EXTENT.lonMin + JAPAN_EXTENT.lonMax) / 2,
   };
   return {
-    zoom: OVERVIEW_ZOOM,
-    left: lonToWorldX(center.lon, OVERVIEW_ZOOM) - OVERVIEW_W / 2,
-    top: latToWorldY(center.lat, OVERVIEW_ZOOM) - OVERVIEW_H / 2,
+    zoom: 0,
+    left: lonToWorldX(center.lon, 0) - OVERVIEW_W / 2,
+    top: latToWorldY(center.lat, 0) - OVERVIEW_H / 2,
   };
 }
 
 /**
  * 📌 全国概観図のビューを決める（純粋関数）。
- * 震源が標準の枠内なら従来の標準ビュー（震源もそのまま描く）。
- * 枠外（遠方の国外地震）なら、日本全域と震源の両方が収まる
- * 広域ビューへ切り替える: 日本の中心経度へ寄せて震源経度を
- * 正規化し（日付変更線の短い側で結ぶ）、両者を含む範囲が
- * 概観図に収まる最大ズームを選ぶ（Issue #30: 概観図でも震源の
- * 位置が日本との関係で分かるようにする）。
+ * 震源が日本範囲の内側なら標準ビュー（震源もそのまま描く。
+ * 標準ビューは日本全域が必ず収まる画角のため、範囲内の震源は
+ * 必ず枠内に出る）。範囲外（国外地震）なら、日本全域と震源の
+ * 両方が収まる広域ビューへ切り替える: 日本の中心経度へ寄せて
+ * 震源経度を正規化し（日付変更線の短い側で結ぶ）、両者を含む
+ * 範囲が概観図に収まる最大ズームを選ぶ（Issue #30: 概観図でも
+ * 震源の位置が日本との関係で分かるようにする）。
  */
 export function overviewViewFor(hypo: { lat: number; lon: number } | null): OverviewPlan {
   const standard = standardOverviewView();
   if (!hypo) return { view: standard, wide: false, hypo: null };
-  const pos = projectInView(standard, hypo.lat, hypo.lon);
-  if (pos.x >= 0 && pos.y >= 0 && pos.x <= OVERVIEW_W && pos.y <= OVERVIEW_H) {
+  if (
+    hypo.lat >= JAPAN_EXTENT.latMin &&
+    hypo.lat <= JAPAN_EXTENT.latMax &&
+    hypo.lon >= JAPAN_EXTENT.lonMin &&
+    hypo.lon <= JAPAN_EXTENT.lonMax
+  ) {
     return { view: standard, wide: false, hypo };
   }
   const centerLon = (JAPAN_EXTENT.lonMin + JAPAN_EXTENT.lonMax) / 2;
@@ -2370,10 +2501,19 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   // 📝 凡例（地図左下）とクレジット（地図右下）
   // 📐 差し込み図がある場合、凡例は差し込み図の上へ逃がす
   const insetCount = regions.length - 1;
+  // 📐 クレジットの実測幅。凡例（左寄せ）とクレジット（右寄せ）が
+  // 同じ帯で重なる場合は、凡例を1段上へ逃がす（2026-12-09 の
+  // 利用者目視: 台風図で凡例とクレジットの文字が中ほどで重なり、
+  // 帯の両端も切れて見えた）
+  ctx.font = `13px ${FONT}`;
+  const creditW = ctx.measureText(credit).width;
   if (opts.legend) {
     ctx.font = `14px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(opts.legend).width) + 16;
-    const legendTop = legendTopFor(insetCount, mapH);
+    let legendTop = legendTopFor(insetCount, mapH);
+    if (16 + lw > MAP_W - 16 - creditW - 8) {
+      legendTop -= LEGEND_H + 8;
+    }
     ctx.fillStyle = "rgba(4,10,16,0.72)";
     ctx.fillRect(16, legendTop, lw, LEGEND_H);
     ctx.fillStyle = "#ffffff";
@@ -2389,7 +2529,9 @@ export async function assembleReportMap(opts: AssembleReportMapOptions): Promise
   ctx.textAlign = "left";
 
   // 📋 パネルと概観図
-  drawPanel(ctx, opts.panelItems, opts.panelYs);
+  // 📐 パネルの開始 Y は組み立て側で一律に fitPanelYs を通し、
+  // 最終項目が概観図の下へ隠れないことを全種別で保証する
+  drawPanel(ctx, opts.panelItems, fitPanelYs(opts.panelItems));
   await drawOverview(ctx, opts.points, opts.hypo, opts.hypoMarker ?? "cross", opts.overviewLines ?? null, opts.overviewDraw, opts.seafloorRelief ?? false);
 
   return canvas.toBuffer("image/png");

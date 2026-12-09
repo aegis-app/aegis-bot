@@ -20,6 +20,7 @@ import {
   dropPanelItemsToFit,
   isValidCoord,
   OVERVIEW_Y,
+  fittedPanelBottom,
   panelLayout,
   panelYsFor,
   type MapPoint,
@@ -99,7 +100,7 @@ export function tidePanelItems(e: TideEvent): ReportPanelItem[] {
   // 📐 ゲージを入れると（落とせる項目を落としても）概観図へ
   // あふれる場合は、文字だけのパネルへ倒す（ダム・河川ゲージ
   // と同じ作法）。それでもあふれる場合は従来どおり落とす
-  if (spec && panelLayout(dropPanelItemsToFit(items, TIDE_DROPPABLE)).bottom > OVERVIEW_Y) {
+  if (spec && fittedPanelBottom(dropPanelItemsToFit(items, TIDE_DROPPABLE)) > OVERVIEW_Y) {
     items = buildTidePanelItems(e, null);
   }
   return dropPanelItemsToFit(items, TIDE_DROPPABLE);

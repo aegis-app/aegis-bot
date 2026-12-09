@@ -9,11 +9,16 @@
 // - 地域名から都道府県の接頭辞と末尾の「地方」を除いた残りを
 //   「・」で分け、各要素を「地名キーワード」と「方角」に分解する
 // - キーワードがある場合は、その都道府県の観測点のうち地点名に
-//   キーワードを含むものの重心を代表座標とする
+//   キーワードを含むものを候補群とする
 // - 方角もある場合は、観測点群の中央値を境に方角側の部分集合を
-//   取り、その重心にする
+//   候補群とする
 // - 東京都の「23区」は、都の観測点のうち地点名に「区」を含む
-//   ものの重心とする（特例）
+//   ものを候補群とする（特例）
+// - 代表座標は候補群の重心そのものではなく、重心に最も近い
+//   観測点の座標とする。重心は沿岸・島嶼の地域では海上に落ちる
+//   ことがある（熊本県天草・芦北で重心が八代海に出たのが実例、
+//   2026-12-09）。実在の観測点を採れば、代表点は必ず地域内の
+//   陸上にあることが保証される
 //
 // 📍 代表座標はあくまで「その地域のおおよその位置」を示す概略値で、
 // 地図上のマーカー配置専用である。導出できない地域は推測で置かず
@@ -125,6 +130,22 @@ function centroid(points: PrefStation[]): { lat: number; lon: number } {
   return { lat: Math.round(lat * 10000) / 10000, lon: Math.round(lon * 10000) / 10000 };
 }
 
+// 📍 候補群の重心に最も近い観測点の座標（代表点）。同距離の
+// 場合は候補群の並び順で最初のものを採る（決定的）
+function medoidCoord(points: PrefStation[]): { lat: number; lon: number } {
+  const c = centroid(points);
+  let best = points[0];
+  let bestD = Infinity;
+  for (const p of points) {
+    const d = (p.lat - c.lat) ** 2 + (p.lon - c.lon) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return { lat: best.lat, lon: best.lon };
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -199,10 +220,10 @@ export function resolveEewAreaCoord(
   core = core.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   if (core === "") return null;
 
-  // 📍 特例: 東京都の「23区」は区部の観測点の重心
+  // 📍 特例: 東京都の「23区」は区部の観測点を候補群とする
   if (core === "23区") {
     const wards = pool0.filter((s) => s.name.includes("区"));
-    return wards.length >= 3 ? centroid(wards) : null;
+    return wards.length >= 3 ? medoidCoord(wards) : null;
   }
 
   const components = core.split("・").filter((c) => c !== "").map(parseComponent);
@@ -226,7 +247,7 @@ export function resolveEewAreaCoord(
     }
   }
   if (pool.length === 0) return null;
-  return centroid(pool);
+  return medoidCoord(pool);
 }
 
 // ------------------------------------------

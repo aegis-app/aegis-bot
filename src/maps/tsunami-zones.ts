@@ -16,8 +16,13 @@ export interface TsunamiZonesMaster {
 
 // 🌊 海岸線（A2S /v1/master/coastline の形式。線分列は [lon, lat] の列）
 export interface CoastlineMaster {
-  // 📦 予報区名 → 海岸線の線分列の対応表
-  zones: Record<string, [number, number][][]>;
+  // 📦 予報区コード（文字列）→ { 名称, 海岸線の線分列 } の対応表。
+  // キーは予報区名ではないため、名称から引く場合は
+  // tsunamiZoneCode でコードへ変換すること。値も線分列そのもの
+  // ではなく lines を持つオブジェクトであることに注意
+  // （2026-12-09: キー・値の両形式を取り違えており、強調線が
+  // 一度も描かれていなかった）
+  zones: Record<string, { name: string; lines: [number, number][][] }>;
 }
 
 // ------------------------------------------
@@ -94,6 +99,31 @@ export function tsunamiZoneCoord(
   } else {
     const appended = zones[`${s}沿岸`];
     if (appended) return { lat: appended.lat, lon: appended.lon };
+  }
+  return null;
+}
+
+/**
+ * 🌊 予報区名から予報区コードを引く（座標と同じ正規化規則）。
+ * 海岸線マスター（coastline）はコードがキーのため、名称のまま
+ * では引けず強調線が描かれなかった（2026-12-09 に判明）。
+ * 引けない場合は null（推測で寄せない）。
+ */
+export function tsunamiZoneCode(
+  zones: TsunamiZonesMaster["zones"],
+  name: string,
+): number | null {
+  if (typeof name !== "string") return null;
+  const s = name.trim();
+  if (s === "") return null;
+  const direct = zones[s];
+  if (direct) return direct.code;
+  if (s.endsWith("沿岸")) {
+    const stripped = zones[s.slice(0, -"沿岸".length)];
+    if (stripped) return stripped.code;
+  } else {
+    const appended = zones[`${s}沿岸`];
+    if (appended) return appended.code;
   }
   return null;
 }

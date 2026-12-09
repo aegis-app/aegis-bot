@@ -288,6 +288,43 @@ export function quakeHypoFrameAnchors(hypo: { lat: number; lon: number }): { lat
   ];
 }
 
+// 📐 震度点がある図の最小画角（緯度・経度の全幅）。点群の外接
+// 矩形へ寄せ切ると、狭い範囲の地震では画面全体が単一区域の
+// 塗りになり、震源が端へ寄って「どこの地震か」が分からなく
+// なる（2026-12-09 の利用者目視: 群馬県南部のケース）。震源
+// のみの図の最低画角と同じ考え方で、点群＋震源の外接矩形を
+// この幅を下限として中心から広げた枠を画角アンカーにする。
+// 大きな地震（点群がこの幅を超える）では従来どおり点群の
+// 範囲そのものが画角になる
+export const QUAKE_MIN_VIEW_SPAN_LAT = 2.0;
+export const QUAKE_MIN_VIEW_SPAN_LON = 2.4;
+
+// 📍 点群（＋震源）の外接矩形を最小画角まで広げた四隅を返す
+// （純粋関数）。座標が無ければ空配列
+export function quakeViewAnchors(coords: { lat: number; lon: number }[]): { lat: number; lon: number }[] {
+  if (coords.length === 0) return [];
+  let latMin = Infinity;
+  let latMax = -Infinity;
+  let lonMin = Infinity;
+  let lonMax = -Infinity;
+  for (const c of coords) {
+    latMin = Math.min(latMin, c.lat);
+    latMax = Math.max(latMax, c.lat);
+    lonMin = Math.min(lonMin, c.lon);
+    lonMax = Math.max(lonMax, c.lon);
+  }
+  const cLat = (latMin + latMax) / 2;
+  const cLon = (lonMin + lonMax) / 2;
+  const halfLat = Math.max((latMax - latMin) / 2, QUAKE_MIN_VIEW_SPAN_LAT / 2);
+  const halfLon = Math.max((lonMax - lonMin) / 2, QUAKE_MIN_VIEW_SPAN_LON / 2);
+  return [
+    { lat: cLat - halfLat, lon: cLon - halfLon },
+    { lat: cLat - halfLat, lon: cLon + halfLon },
+    { lat: cLat + halfLat, lon: cLon - halfLon },
+    { lat: cLat + halfLat, lon: cLon + halfLon },
+  ];
+}
+
 // ------------------------------------------
 // 📊 震度別ストリップ（地図下部の帯）
 // ------------------------------------------
@@ -475,7 +512,17 @@ export async function buildQuakeMapPng(
     titleMain: title.titleMain,
     titleSub: title.titleSub,
     issueTime: e.announcedTime || e.time,
-    viewCoords: points.length === 0 && hypo ? quakeHypoFrameAnchors(hypo) : undefined,
+    viewCoords:
+      points.length === 0 && hypo
+        ? quakeHypoFrameAnchors(hypo)
+        : points.length > 0
+          ? quakeViewAnchors([...points, ...(hypo ? [hypo] : [])])
+          : undefined,
+    // 📐 最小画角の枠（quakeViewAnchors）はタイル吸着なしで使う
+    // （台風・火山の枠と同じ方式）。吸着ありだと枠の四隅が
+    // マージン判定からこぼれて一段広いズームへ落ち、画角の
+    // 指定が効かなくなる
+    freeOrigin: points.length > 0,
     overviewDraw: farForeign
       ? overviewRegion
         ? (ctx, rect, h) => drawRegionMap(ctx, rect, overviewRegion, h ?? hypo, { labels: false })

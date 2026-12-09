@@ -23,6 +23,9 @@ import {
   legendTopFor,
   MAP_H,
   OVERVIEW_Y,
+  fitPanelYs,
+  fittedPanelBottom,
+  panelItemContentBottom,
   panelLayout,
   panelYsFor,
   planPointLabels,
@@ -393,13 +396,15 @@ const GUNMA_STATIONS = [
 ];
 const GUNMA_PREFS: Record<string, string> = Object.fromEntries(GUNMA_STATIONS.map((s) => [s.addr, "群馬県"]));
 
-test("EEW 地域座標: 方角だけの地域は県内観測点の部分集合の重心になる", () => {
+test("EEW 地域座標: 方角だけの地域は県内観測点の部分集合から代表点を採る", () => {
   const index = buildPrefStationIndex(GUNMA_STATIONS, GUNMA_PREFS);
   const coord = resolveEewAreaCoord(index, "群馬県", "群馬県南部");
   assert.ok(coord);
-  // 📌 南部 = 緯度中央値（36.40）未満の4点の重心
-  assert.ok(Math.abs(coord.lat - 36.3075) < 0.001, `lat=${coord.lat}`);
-  assert.ok(Math.abs(coord.lon - 139.005) < 0.001, `lon=${coord.lon}`);
+  // 📌 南部 = 緯度中央値（36.40）未満の4点が候補群。代表点は
+  // 重心（36.3075, 139.005）に最も近い観測点 = 高崎市高松町
+  // （重心そのものは採らない: 沿岸・島嶼では海上に落ちるため）
+  assert.ok(Math.abs(coord.lat - 36.32) < 0.001, `lat=${coord.lat}`);
+  assert.ok(Math.abs(coord.lon - 139.0) < 0.001, `lon=${coord.lon}`);
 });
 
 test("EEW 地域座標: resolveEewAreaPoints は同名を最大震度にまとめ、未解決を分ける", () => {
@@ -454,8 +459,10 @@ test("EEW 地図の点: areaScales が空なら震源地域を推定最大震度
   assert.equal(points[0].scaleTo, null);
   assert.equal(points[0].openEnded, false);
   // 📌 天草・芦北にキーワード照合した4観測点の重心
-  assert.ok(Math.abs(points[0].lat - 32.385) < 0.001, `lat=${points[0].lat}`);
-  assert.ok(Math.abs(points[0].lon - 130.285) < 0.001, `lon=${points[0].lon}`);
+  // （32.385, 130.285）は八代海の海上に出るため、代表点は重心に
+  // 最も近い観測点 = 天草市本渡町（32.46, 130.19）を採る
+  assert.ok(Math.abs(points[0].lat - 32.46) < 0.001, `lat=${points[0].lat}`);
+  assert.ok(Math.abs(points[0].lon - 130.19) < 0.001, `lon=${points[0].lon}`);
   // 📌 件数表記は areaScales 由来のまま（補完しても地域数を主張しない）
   assert.equal(eewAreaCount(e), null);
 });
@@ -570,9 +577,12 @@ test("パネル項目: 地震・EEW・津波の構成が旧 Bot と同じ並び�
     eewPanelItems(eewEvent, "1地域").map((i) => i.label),
     ["推定最大震度", "推定規模", "発生時刻", "震源地", "対象地域"],
   );
+  // 📌 津波は予想高さのゲージも並ぶ（旧固定では生の配置が概観図
+  // を超えてゲージが落とされていたが、組み立て側の収まり保証
+  // （fitPanelYs）で収まるようになったため残る）
   assert.deepEqual(
     tsunamiPanelItems(tsunami(), { plottedCount: 1 }).map((i) => i.label),
-    ["区分", "発表時刻", "対象予報区", "予想される高さ"],
+    ["区分", "発表時刻", "対象予報区", "予想される高さ", "予想高さ"],
   );
 });
 
@@ -580,11 +590,18 @@ test("パネル配置: 代表項目セットで最終項目が概観図に重な
   const check = (items: ReportPanelItem[]) => {
     const layout = panelLayout(items);
     assert.equal(layout.ys[0], 24);
+    // 📌 項目同士の重なりと最終項目の下端は、組み立て側の調整
+    // （fitPanelYs）を通した配置で見る。生の配置は項目の素の
+    // 寸法を固定するもので、概観図までの収まりは調整側が保証
+    // する（2026-12-09 から）
+    const ys = fitPanelYs(items);
     for (let i = 0; i + 1 < items.length; i++) {
-      assert.ok(layout.bottoms[i] <= layout.ys[i + 1], `${items[i].label} が次の項目に重なる`);
+      assert.ok(
+        ys[i] + panelItemContentBottom(items[i]) <= ys[i + 1],
+        `${items[i].label} が次の項目に重なる`,
+      );
     }
-    // 📌 最終項目の中身の下端が、概観図の上端から 12px 以上手前に収まる
-    assert.ok(layout.bottom <= OVERVIEW_Y - 12, `bottom=${layout.bottom}`);
+    assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y, `bottom=${fittedPanelBottom(items)}`);
     assert.deepEqual(panelYsFor(items), layout.ys);
     return layout;
   };

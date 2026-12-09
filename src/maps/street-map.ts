@@ -793,9 +793,9 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
 
   // 🌊⛰️ 海域名・地域名ラベル（広域表示のときだけ。斜体で
   // 水域名は青、地域名はグレー）
+  const placedL: { x0: number; y0: number; x1: number; y1: number }[] = [];
   if (opts.labels !== false && lonSpan >= 1.2) {
     const maxRank = lonSpan > 15 ? 4 : lonSpan > 6 ? 6 : 8;
-    const placedL: { x0: number; y0: number; x1: number; y1: number }[] = [];
     const drawAreaLabels = (
       labels: StreetLabel[], dict: Record<string, string>, color: string, baseSize: number,
     ): void => {
@@ -831,7 +831,9 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       .filter((p) => p.lon >= view.minLon && p.lon <= view.maxLon && p.lat >= view.minLat && p.lat <= view.maxLat && (p.pop >= minPop || p.cap === 1))
       .sort((a, b) => b.cap - a.cap || b.pop - a.pop)
       .slice(0, 60);
-    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    // 📌 海域名・地域名ラベルの占有箱を引き継ぎ、地名ラベルが
+    // それらと重ならないようにする
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [...placedL];
     ctx.textAlign = "left";
     for (const p of places) {
       const pt = project(p.lat, p.lon);
@@ -839,13 +841,32 @@ export function drawStreetMap(ctx: SKRSContext2D, rect: StreetRect, opts: Street
       const fontSize = Math.max(15, (big ? 36 : p.pop >= 100_000 ? 29 : 23) * scale);
       ctx.font = `${big ? "bold " : ""}${fontSize}px ${FONT}`;
       const label = placeNameJa(p.n, p.lat);
-        const tw = ctx.measureText(label).width;
-      const lx = pt.x + fontSize * 0.55;
-      const ly = pt.y + fontSize * 0.35;
-      const box = { x0: lx - 2, y0: ly - fontSize, x1: lx + tw + 2, y1: ly + 4 };
-      if (box.x1 > rect.x + rect.w || box.x0 < rect.x) continue;
-      if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
-      placed.push(box);
+      const tw = ctx.measureText(label).width;
+      // 📌 配置候補は 右 → 左 → 上 → 下 の順に試す。従来は右固定
+      // で、重なる・はみ出す場合はラベルごと落としていたため、
+      // 地点が密集する場所（河口部の東京・川崎・横浜など）で
+      // 地名が欠けたり寄せ集まって見えた（2026-12-09 の利用者
+      // 目視）。他のラベルと重ならず枠に収まる最初の候補を採る
+      const off = fontSize * 0.55;
+      const candidates = [
+        { lx: pt.x + off, ly: pt.y + fontSize * 0.35 },
+        { lx: pt.x - off - tw, ly: pt.y + fontSize * 0.35 },
+        { lx: pt.x - tw / 2, ly: pt.y - fontSize * 0.6 },
+        { lx: pt.x - tw / 2, ly: pt.y + fontSize * 1.3 },
+      ];
+      let chosen: { lx: number; ly: number; box: { x0: number; y0: number; x1: number; y1: number } } | null =
+        null;
+      for (const c of candidates) {
+        const box = { x0: c.lx - 2, y0: c.ly - fontSize, x1: c.lx + tw + 2, y1: c.ly + 4 };
+        if (box.x1 > rect.x + rect.w || box.x0 < rect.x) continue;
+        if (box.y1 > rect.y + rect.h || box.y0 < rect.y) continue;
+        if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+        chosen = { lx: c.lx, ly: c.ly, box };
+        break;
+      }
+      if (!chosen) continue;
+      const { lx, ly } = chosen;
+      placed.push(chosen.box);
       // 📍 地点ドット
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, Math.max(2.6, (big ? 6.5 : 4.5) * scale), 0, Math.PI * 2);

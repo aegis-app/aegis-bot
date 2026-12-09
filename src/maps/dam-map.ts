@@ -18,6 +18,7 @@ import {
   dropPanelItemsToFit,
   isValidCoord,
   OVERVIEW_Y,
+  fittedPanelBottom,
   panelLayout,
   panelYsFor,
   type MapPoint,
@@ -105,7 +106,7 @@ export function damPanelItems(e: DamEvent): ReportPanelItem[] {
   // 📐 ゲージを入れると（落とせる項目を落としても）概観図へ
   // あふれる場合は、文字だけのパネルへ倒す（河川ゲージと
   // 同じ作法）。それでもあふれる場合は従来どおり落とす
-  if (spec && panelLayout(dropPanelItemsToFit(items, DAM_DROPPABLE)).bottom > OVERVIEW_Y) {
+  if (spec && fittedPanelBottom(dropPanelItemsToFit(items, DAM_DROPPABLE)) > OVERVIEW_Y) {
     items = buildDamPanelItems(e, null);
   }
   return dropPanelItemsToFit(items, DAM_DROPPABLE);

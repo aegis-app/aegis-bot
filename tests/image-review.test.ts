@@ -16,6 +16,9 @@ import {
   NOTE_LINE_H,
   OVERVIEW_Y,
   PANEL_W,
+  PANEL_MIN_TOP,
+  fitPanelYs,
+  fittedPanelBottom,
   fitValueFontSize,
   panelItemContentBottom,
   panelItemHeight,
@@ -27,6 +30,7 @@ import {
 import { quakePanelItems } from "../src/maps/quake-map.js";
 import { riverPanelItems, riverThresholdLadder } from "../src/maps/river-map.js";
 import { tsunamiMapTitle } from "../src/maps/tsunami-map.js";
+import { tsunamiZoneCode } from "../src/maps/tsunami-zones.js";
 import type { QuakeEvent, RiverEvent } from "../src/types.js";
 
 const ctx = createCanvas(8, 8).getContext("2d");
@@ -42,6 +46,84 @@ test("wrapText truncates with an ellipsis instead of silently dropping text", ()
   for (const line of lines) {
     assert.ok(ctx.measureText(line).width <= PANEL_TEXT_W, `line too wide: ${line}`);
   }
+});
+
+// 📝 折り返し: 英数字の単位（3.7km 等）は途中で割らない
+test("wrapText does not split an ASCII number-unit token", () => {
+  ctx.font = `bold 23px ${FONT_STACK}`;
+  // 📌 台湾の地震の震源地名（CWA 原文を表示用に変換した形）。
+  // 旧来の文字単位の折り返しでは「3.7k / m」に割れた
+  const lines = wrapText(ctx, "宜蘭縣政府の東南方 3.7km（宜蘭縣五結鄉）", PANEL_TEXT_W, 2);
+  assert.ok(lines.length >= 1 && lines.length <= 2);
+  assert.ok(
+    lines.some((l) => l.includes("3.7km")),
+    `3.7km must stay on one line, got: ${JSON.stringify(lines)}`,
+  );
+  for (const line of lines) {
+    assert.ok(ctx.measureText(line).width <= PANEL_TEXT_W, `line too wide: ${line}`);
+  }
+});
+
+// 📐 パネルの収まり保証: 収まる項目は従来の配置のまま
+test("fitPanelYs leaves a fitting panel untouched", () => {
+  const items: ReportPanelItem[] = [
+    { label: "最大震度", sub: "Max", values: ["5強"], kind: "big" },
+    { label: "発生時刻", sub: "Date", values: ["2026/11/27", "10:00"], kind: "date" },
+  ];
+  assert.deepEqual(fitPanelYs(items), panelLayout(items).ys);
+});
+
+// 📐 パネルの収まり保証: 軽いあふれは全体を上へずらして吸収する
+test("fitPanelYs shifts a slightly overflowing panel up", () => {
+  const items: ReportPanelItem[] = [
+    { label: "a", sub: "A", values: ["1"], kind: "big" },
+    { label: "b", sub: "B", values: ["2"], kind: "big" },
+    {
+      label: "c",
+      sub: "C",
+      values: [],
+      kind: "gauge",
+      gauge: { min: 0, max: 5, baseColor: "#000000", boundaries: [], current: 3, currentLabel: "3" },
+    },
+    {
+      label: "d",
+      sub: "D",
+      values: ["3"],
+      kind: "value",
+      note: "あ".repeat(30),
+    },
+  ];
+  const layout = panelLayout(items);
+  assert.ok(layout.bottom > OVERVIEW_Y, `precondition: bottom=${layout.bottom}`);
+  assert.ok(layout.bottom - OVERVIEW_Y <= 24 - PANEL_MIN_TOP, "overflow within shift range");
+  const fitted = fitPanelYs(items);
+  const diffs = fitted.map((y, i) => (i === 0 ? y : y - fitted[i - 1]));
+  const origDiffs = layout.ys.map((y, i) => (i === 0 ? y : y - layout.ys[i - 1]));
+  // 📌 ずらしだけの場合は項目間の間隔が保たれる
+  assert.deepEqual(diffs.slice(1), origDiffs.slice(1));
+  const bottom = fitted[fitted.length - 1] + panelItemContentBottom(items[items.length - 1]);
+  assert.ok(bottom <= OVERVIEW_Y, `fitted bottom=${bottom}`);
+});
+
+// 📐 パネルの収まり保証: 大きなあふれは余白の圧縮で収める
+// （項目は落とさない）
+test("fitPanelYs compresses gaps for a large overflow without dropping items", () => {
+  const items: ReportPanelItem[] = Array.from({ length: 5 }, (_, i) => ({
+    label: `h${i}`,
+    sub: "H",
+    values: ["1"],
+    kind: "big" as const,
+  }));
+  const layout = panelLayout(items);
+  assert.ok(layout.bottom > OVERVIEW_Y);
+  const fitted = fitPanelYs(items);
+  assert.equal(fitted.length, items.length);
+  assert.equal(fitted[0], PANEL_MIN_TOP);
+  for (let i = 1; i < fitted.length; i++) {
+    assert.ok(fitted[i] > fitted[i - 1], "ys stay increasing");
+  }
+  const bottom = fitted[fitted.length - 1] + panelItemContentBottom(items[items.length - 1]);
+  assert.ok(bottom <= OVERVIEW_Y, `fitted bottom=${bottom}`);
 });
 
 // 📝 折り返し: 収まる文章には省略記号を付けない
@@ -135,8 +217,9 @@ test("river panel shows the water-level gauge with all thresholds", () => {
     item.gauge?.boundaries.map((b) => b.label),
     ["待機 1m", "注意 2m", "避難判断 3m", "危険 4m", "発生 5m"],
   );
-  // 📐 パネル全体が概観図の上端までに収まる
-  assert.ok(panelLayout(items).bottom <= OVERVIEW_Y);
+  // 📐 パネル全体が概観図の上端までに収まる（組み立て側の
+  // 調整＝fitPanelYs を通した後の下端で見る）
+  assert.ok(fittedPanelBottom(items) <= OVERVIEW_Y);
 });
 
 // 📏 欠測では文字の階段へ戻り、3行まで許して危険・発生まで
@@ -162,6 +245,21 @@ test("tsunami map title does not duplicate the grade label", () => {
   assert.equal(tsunamiMapTitle("MajorWarning"), "津波情報（大津波警報）");
   assert.equal(tsunamiMapTitle("Warning"), "津波情報（津波警報）");
   assert.equal(tsunamiMapTitle("Watch"), "津波情報（津波注意報）");
+});
+
+// 🌊 海岸線マスターは予報区コードがキーのため、名称からコード
+// へ変換できないと強調線が引けない（2026-12-09 に判明した
+// キー不一致の再発防止）。表記ゆれは座標解決と同じ規則で吸収
+test("tsunamiZoneCode resolves area names to master codes", () => {
+  const zones = {
+    "岩手県": { code: 210, lat: 39.676, lon: 141.7856, stations: 0 },
+    "宮城県": { code: 220, lat: 38.4609, lon: 141.2485, stations: 0 },
+  };
+  assert.equal(tsunamiZoneCode(zones, "岩手県"), 210);
+  assert.equal(tsunamiZoneCode(zones, "岩手県沿岸"), 210);
+  assert.equal(tsunamiZoneCode(zones, "宮城県沿岸"), 220);
+  assert.equal(tsunamiZoneCode(zones, "福島県沿岸"), null);
+  assert.equal(tsunamiZoneCode(zones, ""), null);
 });
 
 // 📝 パネル注記の折り返し: 2026-12-03 20:20 の本番停電マップで、

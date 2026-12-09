@@ -24,6 +24,7 @@ import {
   quakeHypoFrameAnchors,
   quakeMapTitle,
   quakePanelItems,
+  quakeViewAnchors,
   reportTsunamiText,
 } from "../src/maps/quake-map.js";
 import { classifyRegion, REGION_LABELS, regionLabel } from "../src/regions.js";
@@ -408,6 +409,48 @@ test("レポート図タイトル: 震度点がある場合だけ「各地域の
   assert.equal(quakeMapTitle(true).titleMain, "各地域の震度情報");
   assert.equal(quakeMapTitle(false).titleMain, "震源情報");
   assert.equal(quakeMapTitle(false).titleSub, "Epicenter Report");
+});
+
+test("概観図: 標準ビューには日本全域（北海道北部を含む）が必ず収まる", () => {
+  const plan = overviewViewFor(null);
+  assert.equal(plan.wide, false);
+  for (const corner of [
+    { lat: 46.0, lon: 124.0 },
+    { lat: 46.0, lon: 146.5 },
+    { lat: 24.0, lon: 124.0 },
+    { lat: 24.0, lon: 146.5 },
+    { lat: 45.4, lon: 141.9 }, // 稚内
+    { lat: 43.06, lon: 141.35 }, // 札幌
+  ]) {
+    const p = projectInView(plan.view, corner.lat, corner.lon);
+    assert.ok(
+      p.x >= 0 && p.x <= OVERVIEW_W && p.y >= 0 && p.y <= OVERVIEW_H,
+      `corner ${corner.lat},${corner.lon} -> ${p.x},${p.y}`,
+    );
+  }
+  // 📌 北海道の震源は広域ビューへ切り替わらず標準ビューのまま
+  const hokkaido = overviewViewFor({ lat: 45.4, lon: 141.9 });
+  assert.equal(hokkaido.wide, false);
+});
+
+test("震度点の画角アンカー: 狭い点群は最小画角まで中心から広がる", () => {
+  const anchors = quakeViewAnchors([
+    { lat: 36.26, lon: 138.89 },
+    { lat: 36.63, lon: 139.33 },
+  ]);
+  const lats = anchors.map((a) => a.lat);
+  const lons = anchors.map((a) => a.lon);
+  assert.ok(Math.abs(Math.max(...lats) - Math.min(...lats) - 2.0) < 1e-9);
+  assert.ok(Math.abs(Math.max(...lons) - Math.min(...lons) - 2.4) < 1e-9);
+  assert.ok(Math.abs((Math.max(...lats) + Math.min(...lats)) / 2 - 36.445) < 1e-9);
+  // 📌 大きな点群では外接矩形そのものが画角になる
+  const wide = quakeViewAnchors([
+    { lat: 35.0, lon: 138.0 },
+    { lat: 39.0, lon: 142.0 },
+  ]);
+  assert.equal(Math.min(...wide.map((a) => a.lat)), 35.0);
+  assert.equal(Math.max(...wide.map((a) => a.lon)), 142.0);
+  assert.deepEqual(quakeViewAnchors([]), []);
 });
 
 test("震源のみの画角アンカー: 震源を中心に緯度±1.7°・経度±2.1°の枠になる", () => {
