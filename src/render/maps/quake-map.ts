@@ -165,7 +165,7 @@ export function quakePanelItems(e: QuakeEvent, unresolved = 0): ReportPanelItem[
   // 📌 国外で震度観測が無いイベント（maxScale は -1 の番兵値）は、
   // ヒーローを最大震度「不明」ではなくマグニチュードにする
   // （Issue #30）。規模の項目は重複するため出さない
-  const magHero = e.foreign && e.maxScale < 0 && e.magnitude !== null && e.magnitude !== undefined;
+  const magHero = e.maxScale <= 0 && e.magnitude !== null && e.magnitude !== undefined;
   const items: ReportPanelItem[] = [];
   if (magHero) {
     items.push({
@@ -280,12 +280,22 @@ export function quakeMapTitle(hasIntensityPoints: boolean): { titleMain: string;
 // 画角として確保する
 export const QUAKE_HYPO_FRAME_HALF_LAT = 1.7;
 export const QUAKE_HYPO_FRAME_HALF_LON = 2.1;
-export function quakeHypoFrameAnchors(hypo: { lat: number; lon: number }): { lat: number; lon: number }[] {
+/** ------- 国内震源のみの画角（県〜地方スケール）。 ----------- */
+export const QUAKE_HYPO_FRAME_DOMESTIC_HALF_LAT = 0.65;
+export const QUAKE_HYPO_FRAME_DOMESTIC_HALF_LON = 0.8;
+export function quakeHypoFrameAnchors(
+  hypo: { lat: number; lon: number },
+  domestic = false,
+): { lat: number; lon: number }[] {
+  const halfLat = domestic
+    ? QUAKE_HYPO_FRAME_DOMESTIC_HALF_LAT : QUAKE_HYPO_FRAME_HALF_LAT;
+  const halfLon = domestic
+    ? QUAKE_HYPO_FRAME_DOMESTIC_HALF_LON : QUAKE_HYPO_FRAME_HALF_LON;
   return [
-    { lat: hypo.lat - QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon - QUAKE_HYPO_FRAME_HALF_LON },
-    { lat: hypo.lat - QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon + QUAKE_HYPO_FRAME_HALF_LON },
-    { lat: hypo.lat + QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon - QUAKE_HYPO_FRAME_HALF_LON },
-    { lat: hypo.lat + QUAKE_HYPO_FRAME_HALF_LAT, lon: hypo.lon + QUAKE_HYPO_FRAME_HALF_LON },
+    { lat: hypo.lat - halfLat, lon: hypo.lon - halfLon },
+    { lat: hypo.lat - halfLat, lon: hypo.lon + halfLon },
+    { lat: hypo.lat + halfLat, lon: hypo.lon - halfLon },
+    { lat: hypo.lat + halfLat, lon: hypo.lon + halfLon },
   ];
 }
 
@@ -297,8 +307,8 @@ export function quakeHypoFrameAnchors(hypo: { lat: number; lon: number }): { lat
 // この幅を下限として中心から広げた枠を画角アンカーにする。
 // 大きな地震（点群がこの幅を超える）では従来どおり点群の
 // 範囲そのものが画角になる
-export const QUAKE_MIN_VIEW_SPAN_LAT = 2.0;
-export const QUAKE_MIN_VIEW_SPAN_LON = 2.4;
+export const QUAKE_MIN_VIEW_SPAN_LAT = 1.3;
+export const QUAKE_MIN_VIEW_SPAN_LON = 1.6;
 
 // 📍 点群（＋震源）の外接矩形を最小画角まで広げた四隅を返す
 // （純粋関数）。座標が無ければ空配列
@@ -587,7 +597,7 @@ export async function buildQuakeMapPng(
     issueTime: e.announcedTime || e.time,
     viewCoords:
       points.length === 0 && hypo
-        ? quakeHypoFrameAnchors(hypo)
+        ? quakeHypoFrameAnchors(hypo, !e.foreign)
         : points.length > 0
           ? quakeViewAnchors([...points, ...(hypo ? [hypo] : [])])
           : undefined,
@@ -595,7 +605,8 @@ export async function buildQuakeMapPng(
     // （台風・火山の枠と同じ方式）。吸着ありだと枠の四隅が
     // マージン判定からこぼれて一段広いズームへ落ち、画角の
     // 指定が効かなくなる
-    freeOrigin: points.length > 0,
+    // ------- 枠指定時は震源のみでも吸着なし（過度なズームアウト防止）。 -----------
+    freeOrigin: true,
     overviewDraw: farForeign
       ? overviewRegion
         ? (ctx, rect, h) => drawRegionMap(ctx, rect, overviewRegion, h ?? hypo, { labels: false, trenches: true })

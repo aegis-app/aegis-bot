@@ -11,30 +11,30 @@
 // 📌 気象庁が情報源の種別（警報・台風・洪水・土砂・竜巻・記録的短時間
 // 大雨・線状降水帯・火山）。気象庁防災情報XML 由来は編集電文の明示が
 // 必要で、書式は旧 Bot v1.30.x の防災系フッターと同一にする
-export const JMA_FOOTER = "出典: 気象庁｜A.A.S 編集電文";
+export const JMA_FOOTER = "出典: 気象庁｜ATLAS 編集電文";
 
 // 🏞️ 河川・ダム（国土交通省「川の防災情報」。値は速報値（未精査）で
 // ある旨は Embed 本文にも併記する）
-export const RIVER_FOOTER = "出典: 国土交通省 川の防災情報｜A.A.S 編集電文";
+export const RIVER_FOOTER = "出典: 国土交通省 川の防災情報｜ATLAS 編集電文";
 
 // 🌡️ 熱中症警戒アラート（環境省熱中症予防情報サイトからの提供情報を
 // 利用している旨の明記が利用条件）
-export const HEAT_FOOTER = "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文";
+export const HEAT_FOOTER = "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜ATLAS 編集電文";
 
 // 🏠 避難情報（自治体が発表し、都道府県の防災ポータル経由で
 // A.A.S が取り込む。詳細へのリンクは Embed の出典フィールドに置く）
-export const EVACUATION_FOOTER = "出典: 都道府県防災ポータル｜A.A.S 編集電文";
+export const EVACUATION_FOOTER = "出典: 都道府県防災ポータル｜ATLAS 編集電文";
 
 // 🌊 潮位観測情報（気象庁が観測点網（気象庁・国土交通省港湾局・
 // 海上保安庁等）の観測値を集約して公開する「潮位観測情報」。
 // 運営主体は観測点ごとに Embed の項目で示す）
-export const TIDE_FOOTER = "出典: 気象庁 潮位観測情報｜A.A.S 編集電文";
+export const TIDE_FOOTER = "出典: 気象庁 潮位観測情報｜ATLAS 編集電文";
 
 // 🚗 交通量異常（国土交通省「交通量API」（xROAD）の常時観測
 // 交通量。値は参考値）。帰属表示は交通量API利用規約第5条で
 // 必須の文言をそのまま使う（ハブ CREDITS.md の交通量APIの節
 // が利用条件の正）
-export const TRAFFIC_FOOTER = "出典: 交通量API（国土交通省）機能による交通量（参考値）｜A.A.S 編集電文";
+export const TRAFFIC_FOOTER = "出典: 交通量API（国土交通省）機能による交通量（参考値）｜ATLAS 編集電文";
 
 import type { EmbedBuilder } from "discord.js";
 export { isoToJstLabel } from "../../domain/presentation/common.js";

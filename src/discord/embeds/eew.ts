@@ -10,8 +10,8 @@ import { setEventTimestamp } from "./common.js";
 import { scaleLabel, scaleRangeLabel, depthLabel, magnitudeLabel } from "../../domain/scale.js";
 import { lgRangeLabel } from "./lg.js";
 
-export const EEW_WARN_FOOTER = "出典: 気象庁 緊急地震速報（警報）｜A.A.S 編集電文";
-export const EEW_FORECAST_FOOTER = "出典: 気象庁 緊急地震速報（予報）｜A.A.S 編集電文";
+export const EEW_WARN_FOOTER = "出典: 気象庁 緊急地震速報（警報）｜ATLAS 編集電文";
+export const EEW_FORECAST_FOOTER = "出典: 気象庁 緊急地震速報（予報）｜ATLAS 編集電文";
 
 // 📌 行動ガイド（確立仕様の3段階）。推定最大震度で出し分ける:
 // - 45以上（5弱〜）: 強い揺れへの備え

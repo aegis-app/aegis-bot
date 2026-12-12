@@ -337,7 +337,7 @@ export async function buildFloodMapPng(
     viewCoords: anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 指定河川洪水予報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 指定河川洪水予報｜ATLAS 編集電文",
     labelMode: "plan",
     underlayFor: riverLineUnderlay(resolved, floodSeverityColor(e)),
     overviewLines: riverOverviewLines(resolved, floodSeverityColor(e)),

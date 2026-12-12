@@ -96,7 +96,7 @@ function eew(over: Partial<EewEvent> = {}): EewEvent {
 test("地震 Embed: 震度表記と出典フッター（｜区切り・括弧なし）", () => {
   const embed = buildQuakeEmbed(quake()).toJSON();
   assert.equal(embed.title, "震源・震度情報 群馬県南部");
-  assert.equal(embed.footer?.text, "出典: 気象庁・P2P地震情報｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁・P2P地震情報｜ATLAS 編集電文");
   const fields = Object.fromEntries((embed.fields ?? []).map((f) => [f.name, f.value]));
   assert.equal(fields["最大震度"], "5+");
   assert.equal(fields["各地の最大震度"], "群馬県 5+ / 埼玉県 5-");
@@ -160,13 +160,13 @@ test("tsunamiKindLabel の対応", () => {
   assert.equal(tsunamiKindLabel("Advisory"), "津波注意報が発表されています");
   assert.equal(tsunamiKindLabel("Warning"), "津波警報が発表されています");
   assert.equal(tsunamiKindLabel("MajorWarning"), "大津波警報が発表されています");
-  assert.equal(tsunamiKindLabel("Unknown"), "調査中");
+  assert.equal(tsunamiKindLabel("Unknown"), "情報なし");
   assert.equal(tsunamiKindLabel("Checking"), "調査中");
 });
 
 test("tsunamiKindLabel: 表に無い値は原文を出さず Unknown と同じ文にする", () => {
   for (const bogus of ["???", "SuperWarning", "unknown", ""]) {
-    assert.equal(tsunamiKindLabel(bogus), "調査中", `国内: ${JSON.stringify(bogus)}`);
+    assert.equal(tsunamiKindLabel(bogus), "情報なし", `国内: ${JSON.stringify(bogus)}`);
     assert.equal(tsunamiKindLabel(bogus, true), "情報なし", `国外: ${JSON.stringify(bogus)}`);
     assert.notEqual(tsunamiKindLabel(bogus), bogus, "原文漏れ");
     assert.notEqual(tsunamiKindLabel(bogus, true), bogus, "原文漏れ（国外）");
@@ -199,14 +199,14 @@ test("EEW 行動ガイド: 取消報では出さない", () => {
 test("EEW Embed: 警報の出典フッターと報番号", () => {
   const embed = buildEewEmbed(eew()).toJSON();
   assert.equal(embed.title, "緊急地震速報（警報） 第2報");
-  assert.equal(embed.footer?.text, "出典: 気象庁 緊急地震速報（警報）｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁 緊急地震速報（警報）｜ATLAS 編集電文");
   const final = buildEewEmbed(eew({ isFinal: true })).toJSON();
   assert.equal(final.title, "緊急地震速報（警報） 第2報（最終報）");
 });
 
 test("EEW Embed: 予報の出典フッターと色", () => {
   const embed = buildEewEmbed(eew({ isWarn: false, estScale: 40 })).toJSON();
-  assert.equal(embed.footer?.text, "出典: 気象庁 緊急地震速報（予報）｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁 緊急地震速報（予報）｜ATLAS 編集電文");
   assert.equal(embed.color, 0xef6c00);
 });
 
@@ -235,7 +235,7 @@ test("津波 Embed: グレード・区域・出典フッター", () => {
   const embed = buildTsunamiEmbed(tsunami()).toJSON();
   assert.equal(embed.title, "津波警報");
   assert.equal(embed.color, 0xd32f2f);
-  assert.equal(embed.footer?.text, "出典: 気象庁・P2P地震情報（津波情報）｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁・P2P地震情報（津波情報）｜ATLAS 編集電文");
   const areaField = (embed.fields ?? []).find((f) => f.name === "対象区域");
   assert.ok(areaField?.value.includes("宮城県沿岸: 津波警報 / 予想 3m / 第1波到達 第1波到達を確認"));
 });
@@ -272,7 +272,7 @@ test("warning Embed: 発表はタイトル・色・フッター・警報一覧�
   const embed = buildWarningEmbed(warning(), "publish").toJSON();
   assert.equal(embed.title, "気象警報・注意報（発表） 群馬県 南部");
   assert.equal(embed.color, 0xd32f2f);
-  assert.equal(embed.footer?.text, "出典: 気象庁｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁｜ATLAS 編集電文");
   const listField = (embed.fields ?? []).find((f) => f.name === "発表中の警報・注意報");
   assert.ok(listField?.value.includes("大雨警報"));
   assert.ok(listField?.value.includes("洪水注意報"));
@@ -387,7 +387,7 @@ test("river / dam Embed: 出典は川の防災情報で速報値の注記があ�
     time: "2026/11/28 07:10:00", levelState: "氾濫注意水位", stateSeverity: 2,
     thresholds: { standby: 2.0, caution: 3.0, refuge: 4.0, danger: 5.0, flood: null },
   } as never).toJSON();
-  assert.equal(river.footer?.text, "出典: 国土交通省 川の防災情報｜A.A.S 編集電文");
+  assert.equal(river.footer?.text, "出典: 国土交通省 川の防災情報｜ATLAS 編集電文");
   assert.ok(river.description?.includes("速報値"));
 
   const dam = buildDamEmbed({
@@ -406,7 +406,7 @@ test("heat Embed: 出典は環境省の提供情報明記、対象日と WBGT �
     target1: { date: "2026-11-28", flag: 1 }, target2: { date: "2026-11-29", flag: 0 },
     reportDatetime: "2026-11-28T05:00:00+09:00", time: "2026/11/28 05:00:00", released: false,
   } as never).toJSON();
-  assert.equal(embed.footer?.text, "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 環境省熱中症予防情報サイトからの提供情報を利用｜ATLAS 編集電文");
   const fields = Object.fromEntries((embed.fields ?? []).map((f) => [f.name, f.value]));
   assert.ok(fields["対象日"]?.includes("当日"));
   assert.ok(fields["日最高 WBGT（暑さ指数）"]?.includes("31.5"));

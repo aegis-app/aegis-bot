@@ -179,7 +179,7 @@ export async function buildTrafficAnomalyMapPng(
     hypo: null,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 国土交通省API機能による交通量（参考値）を加工して作成｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 国土交通省API機能による交通量（参考値）を加工して作成｜ATLAS 編集電文",
     labelMode: "plan",
     now: opts.now,
   });

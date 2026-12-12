@@ -245,7 +245,7 @@ test("長期見通し Embed: 季節予報は見出し（原文）と本文を説
   // 見出しは標題と異なる原文のため、本文の前に付く
   assert.ok(embed.description?.startsWith("北日本では期間のはじめに"));
   assert.ok(embed.description?.includes("平均気温は、北日本で平年並または高い確率ともに４０％"));
-  assert.equal(embed.footer?.text, "出典: 気象庁｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁｜ATLAS 編集電文");
 });
 
 test("長期見通し Embed: 早期天候情報は有効期限を出し、見出し=標題なら本文だけを出す", () => {

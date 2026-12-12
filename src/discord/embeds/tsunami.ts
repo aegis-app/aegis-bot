@@ -10,12 +10,12 @@ import { setEventTimestamp } from "./common.js";
 import { tsunamiGradeLabel } from "../../domain/presentation/tsunami.js";
 export { tsunamiGradeLabel } from "../../domain/presentation/tsunami.js";
 
-export const TSUNAMI_FOOTER = "出典: 気象庁・P2P地震情報（津波情報）｜A.A.S 編集電文";
+export const TSUNAMI_FOOTER = "出典: 気象庁・P2P地震情報（津波情報）｜ATLAS 編集電文";
 
 // PTWC 経路の出典表記。津波フッターは従来「気象庁・P2P地震情報」の
 // 固定文だったが、PTWC（太平洋津波警報センター）の速報にその帰属は
 // 誤りになるため、経路で出し分ける（ハブの判断記録 65）
-export const TSUNAMI_PTWC_FOOTER = "出典: PTWC（Pacific Tsunami Warning Center）｜A.A.S 編集電文";
+export const TSUNAMI_PTWC_FOOTER = "出典: PTWC（Pacific Tsunami Warning Center）｜ATLAS 編集電文";
 
 // PTWC 経路の津波イベントかどうか。CAP 原文（cap）を持つか、
 // 取り込み経路に ptwc が含まれるかで判定する

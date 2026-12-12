@@ -487,7 +487,7 @@
     {
       "options": [],
       "name": "status",
-      "description": "A.A.S との接続状態と、このチャンネルの購読状態を表示する",
+      "description": "ATLAS との接続状態と、このチャンネルの購読状態を表示する",
       "type": 1
     },
     {
@@ -519,7 +519,7 @@
     {
       "options": [],
       "name": "monitor",
-      "description": "A.A.S の稼働状態（バージョン・取り込み経路・保持件数）と Bot の状態を表示する",
+      "description": "ATLAS の稼働状態（バージョン・取り込み経路・保持件数）と Bot の状態を表示する",
       "type": 1
     },
     {
@@ -639,7 +639,7 @@
     {
       "options": [],
       "name": "status",
-      "description": "Show the A.A.S connection state and bot counters",
+      "description": "Show the ATLAS connection state and bot counters",
       "type": 1
     },
     {

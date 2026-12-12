@@ -162,7 +162,7 @@ test("交通量異常 Embed: 発火は観測点・方向・平常比・観測/�
   // 📌 路線名・市町村は null の間は項目を出さない
   assert.ok(!("路線名" in fields));
   assert.ok(!("所在地" in fields));
-  assert.equal(embed.footer?.text, "出典: 交通量API（国土交通省）機能による交通量（参考値）｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 交通量API（国土交通省）機能による交通量（参考値）｜ATLAS 編集電文");
 });
 
 test("交通量異常 Embed: 文言の規律（原因を断定せず、参考値であることを示す）", () => {
@@ -222,7 +222,7 @@ test("交通量異常の集約 Embed: 複数観測点を1件にまとめ、上�
   assert.equal(field.name, "落ち込み中の観測点");
   assert.ok(field.value.includes("観測点 3310920 上り 平常の21%"));
   assert.ok(field.value.includes("観測点 3310921 下り 平常の21%"));
-  assert.equal(two.footer?.text, "出典: 交通量API（国土交通省）機能による交通量（参考値）｜A.A.S 編集電文");
+  assert.equal(two.footer?.text, "出典: 交通量API（国土交通省）機能による交通量（参考値）｜ATLAS 編集電文");
 
   const many = Array.from({ length: 17 }, (_, i) =>
     anomaly({ pointId: `3311${String(i).padStart(3, "0")}`, key: `traffic-anomaly:x${i}` }),

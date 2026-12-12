@@ -169,7 +169,7 @@ test("telecom-outage Embed: 事業者・状態ラベル・エリア別状態・�
   assert.equal(fields["発生時刻"], "2026/11/28 08:30");
   assert.ok(!("出典時点" in fields), "reportedAt が null の docomo では出典時点を出さない");
   assert.ok(fields["出典"].includes("https://www.docomo.ne.jp/info/status/"));
-  assert.equal(json.footer?.text, "出典: NTTドコモ 通信障害情報｜A.A.S 編集電文");
+  assert.equal(json.footer?.text, "出典: NTTドコモ 通信障害情報｜ATLAS 編集電文");
   // 📌 ハブの英語状態値をそのまま出さない
   assert.ok(!JSON.stringify(json).includes("degraded"));
 });
@@ -315,7 +315,7 @@ test("road-closure Embed: 路線・区間・原因・規制開始・出典（MLI
   assert.ok(!("解除予定" in fields), "解除予定が null では出さない");
   assert.equal(fields["規制延長"], "2.5km");
   assert.ok(fields["出典"].includes("road-info-prvs.mlit.go.jp"));
-  assert.equal(json.footer?.text, "出典: 国土交通省 道路情報提供システム｜A.A.S 編集電文");
+  assert.equal(json.footer?.text, "出典: 国土交通省 道路情報提供システム｜ATLAS 編集電文");
 });
 
 test("road-closure Embed: 解除は解除として明示し、RSS 由来は方向と路線番号を出す", () => {
@@ -336,7 +336,7 @@ test("road-closure Embed: 解除は解除として明示し、RSS 由来は方�
   assert.equal(fields["発表時刻"], "2026/11/28 11:00");
   assert.ok(!("都道府県" in fields), "都道府県が null の RSS 由来では出さない");
   assert.equal(json.color, 0x43a047);
-  assert.equal(json.footer?.text, "出典: NEXCO東日本 発表情報｜A.A.S 編集電文");
+  assert.equal(json.footer?.text, "出典: NEXCO東日本 発表情報｜ATLAS 編集電文");
 });
 
 test("road-closure 色と分類ラベル: 事故・気象災害・緊急工事は赤、冬期は青、その他は橙、解除は緑", () => {

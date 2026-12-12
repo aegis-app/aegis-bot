@@ -300,7 +300,7 @@ export async function buildRiverMapPng(
     viewCoords: anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 国土交通省 川の防災情報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 国土交通省 川の防災情報｜ATLAS 編集電文",
     labelMode: "plan",
     underlayFor: riverLineUnderlay(resolved, color),
     overviewLines: riverOverviewLines(resolved, color),

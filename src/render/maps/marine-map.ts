@@ -174,7 +174,7 @@ export async function buildMarineWarningMapPng(
     viewCoords: regionAnchors(regions, matched),
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 海上警報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 海上警報｜ATLAS 編集電文",
     labelMode: "plan",
     // 🌋 海上の図のため海溝線（PB2002 由来）を重ねる
     trenches: true,
@@ -213,7 +213,7 @@ export async function buildMarineForecastMapPng(
     viewCoords: regionAnchors(regions, matched),
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 海上予報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 海上予報｜ATLAS 編集電文",
     labelMode: "plan",
     // 🌋 海上の図のため海溝線（PB2002 由来）を重ねる
     trenches: true,

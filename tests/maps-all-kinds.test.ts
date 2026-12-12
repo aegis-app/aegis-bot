@@ -273,14 +273,14 @@ test("power-outage footer is a single short-name credit line (no long-form attri
   // 📌 buildPowerOutageMapPng が assembleReportMap へ渡すクレジッ
   // ト＋ポリゴンを塗った場合の追記を、本番（山口県・中国電力）
   // の形で組み立て、下地の出典で書き換えた最終形を固定する
-  const base = `地図: 国土地理院 / 出典: 中国電力ネットワーク 停電情報｜A.A.S 編集電文`;
+  const base = `地図: 国土地理院 / 出典: 中国電力ネットワーク 停電情報｜ATLAS 編集電文`;
   const credit = mapCreditForSources(base + MUNICIPALITY_POLYGON_CREDIT_SUFFIX, [
     "国土数値情報",
     "geoBoundaries",
   ]);
   assert.equal(
     credit,
-    "地図: 国土数値情報・geoBoundaries / 出典: 中国電力ネットワーク 停電情報｜A.A.S 編集電文／境界：国土数値情報",
+    "地図: 国土数値情報・geoBoundaries / 出典: 中国電力ネットワーク 停電情報｜ATLAS 編集電文／境界：国土数値情報",
   );
   // 📌 長文の帰属文はフッターに出さない（正式帰属は CREDITS.md）
   assert.ok(!credit.includes("N03"));

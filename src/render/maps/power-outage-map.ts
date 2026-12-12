@@ -270,7 +270,7 @@ export async function buildPowerOutageMapPng(
     viewCoords,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: `地図: 国土地理院 / 出典: ${e.utilityName || "電力会社"} 停電情報｜A.A.S 編集電文`,
+    credit: `地図: 国土地理院 / 出典: ${e.utilityName || "電力会社"} 停電情報｜ATLAS 編集電文`,
     labelMode: "plan",
     regionFill,
     // 🏙️ 表示範囲内の全市区町村の境界線を塗りの下に敷く

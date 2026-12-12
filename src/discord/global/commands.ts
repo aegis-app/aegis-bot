@@ -62,7 +62,7 @@ export function buildCommands(): (SlashCommandBuilder | SlashCommandOptionsOnlyB
 
   const status = new SlashCommandBuilder()
     .setName("status")
-    .setDescription("Show the A.A.S connection state and bot counters");
+    .setDescription("Show the ATLAS connection state and bot counters");
 
   const test = new SlashCommandBuilder()
     .setName("test")

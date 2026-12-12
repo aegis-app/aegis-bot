@@ -1,7 +1,7 @@
 {
   "name": "aegis-bot",
   "version": "1.23.0",
-  "description": "防災 Discord Bot A.E.G.I.S（A.A.S からの防災情報を Discord に届ける）",
+  "description": "防災 Discord Bot A.E.G.I.S（ATLAS からの防災情報を Discord に届ける）",
   "license": "MIT",
   "private": true,
   "type": "module",

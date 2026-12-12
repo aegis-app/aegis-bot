@@ -418,3 +418,23 @@ test("国外地震でも最大震度が上がれば新規投稿する", async ()
     cleanup();
   }
 });
+
+/** ------- 最大震度不明の先行報へ詳細報が来たら編集で差し替える。 ----------- */
+test("震度不明の先行報→詳細報: 新規投稿せず編集する", async () => {
+  const { notifier, sender, cleanup } = makeNotifier();
+  try {
+    await notifier.handleEvent(
+      detailQuake({ id: "series-1", maxScale: -1, issueType: undefined, tsunamiKind: "Unknown" }),
+      { replay: false },
+    );
+    assert.equal(sender.sends.length, 1);
+    await notifier.handleEvent(
+      detailQuake({ id: "series-1", maxScale: 30, updatedAt: "2026-11-29T12:54:00.000Z" }),
+      { replay: false },
+    );
+    assert.equal(sender.sends.length, 1, "詳細報で新規投稿しない");
+    assert.equal(sender.edits.length, 1);
+  } finally {
+    cleanup();
+  }
+});

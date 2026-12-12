@@ -118,7 +118,7 @@ export async function buildSedimentMapPng(
     viewCoords: fill?.anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 土砂災害警戒情報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 土砂災害警戒情報｜ATLAS 編集電文",
     labelMode: "plan",
     regionFill,
     // 🏙️ 表示範囲内の全市区町村の境界線を塗りの下に敷く

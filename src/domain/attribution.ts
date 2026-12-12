@@ -31,7 +31,7 @@ export const DOMESTIC_AGENCY_TEXT = "気象庁・P2P地震情報";
 
 /**
  * 📝 イベントの出典表記（機関名の列挙）を返す。
- * Embed フッター（「出典: …｜A.A.S 編集電文」）と地図クレジット
+ * Embed フッター（「出典: …｜ATLAS 編集電文」）と地図クレジット
  * （「震度: …」）の両方がここから取る。
  */
 export function quakeAgencyText(e: QuakeEvent): string {
@@ -53,7 +53,7 @@ export function quakeAgencyText(e: QuakeEvent): string {
 
 // 📝 Embed フッターの出典表記
 export function quakeFooterText(e: QuakeEvent): string {
-  return `出典: ${quakeAgencyText(e)}｜A.A.S 編集電文`;
+  return `出典: ${quakeAgencyText(e)}｜ATLAS 編集電文`;
 }
 
 // 🗾 地図クレジットのデータ出典部分。国外機関が無い場合は国内の
@@ -68,5 +68,5 @@ export function quakeDataCredit(e: QuakeEvent): string {
 // プレースホルダで、assembleReportMap が実際に描いた境界データの
 // 出典へ書き換える。COMMON-SPEC §7 のクレジット方式）
 export function quakeMapCredit(e: QuakeEvent): string {
-  return `地図: 国土地理院 / 震度: ${quakeDataCredit(e)}｜A.A.S 編集電文`;
+  return `地図: 国土地理院 / 震度: ${quakeDataCredit(e)}｜ATLAS 編集電文`;
 }

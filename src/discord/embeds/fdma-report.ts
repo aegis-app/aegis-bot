@@ -12,14 +12,14 @@
 // 項目として出し、原文 PDF へのリンクを必ず添える（数値は
 // 速報値で後の報で訂正されうるため）。
 // 📌 出典は消防庁の「災害情報」。A.A.S が PDF を解釈・変換した
-// 編集データであるため A.A.S 編集電文と明示する（FDMA_FOOTER）。
+// 編集データであるため ATLAS 編集電文と明示する（FDMA_FOOTER）。
 
 import { EmbedBuilder } from "discord.js";
 import type { FdmaDamageRow, FdmaEvacuationRow, FdmaReportEvent } from "../../domain/types.js";
 import { isoToJstLabel, setEventTimestamp, truncateText } from "./common.js";
 
 // 🚒 消防庁被害報の出典フッター
-export const FDMA_FOOTER = "出典: 消防庁 災害情報（被害報）｜A.A.S 編集電文";
+export const FDMA_FOOTER = "出典: 消防庁 災害情報（被害報）｜ATLAS 編集電文";
 
 // 🎨 被害報の色（確定情報の重みとして深い赤）
 export const FDMA_REPORT_COLOR = 0xb71c1c;

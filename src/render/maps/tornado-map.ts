@@ -126,7 +126,7 @@ export async function buildTornadoMapPng(
     viewCoords: regionAnchors(resolved.regions, matched),
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 竜巻注意情報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 竜巻注意情報｜ATLAS 編集電文",
     labelMode: "plan",
     regionFill: fillSpecForRegions(
       resolved.regions,

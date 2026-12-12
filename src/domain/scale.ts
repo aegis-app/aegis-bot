@@ -87,7 +87,7 @@ export const TSUNAMI_KIND_TEXTS: Readonly<Record<string, { term: string; embed: 
   Advisory: { term: "津波注意報", embed: "津波注意報が発表されています" },
   Warning: { term: "津波警報", embed: "津波警報が発表されています" },
   MajorWarning: { term: "大津波警報", embed: "大津波警報が発表されています" },
-  Unknown: { term: "調査中", embed: "調査中" },
+  Unknown: { term: "情報なし", embed: "情報なし" },
   Checking: { term: "調査中", embed: "調査中" },
 };
 

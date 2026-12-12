@@ -16,13 +16,13 @@ import { quakeOriginMs } from "../../domain/global/types.js";
 // 📌 警報以外の Embed（status・latest・help）のフッター。
 // 提供名は Aegis Global Alert Service（A.G.A.S、2026-12-02 に
 // 旧称 "Global Aegis" から改称）
-export const FOOTER_TEXT = "A.G.A.S (Aegis Global Alert Service) | Data via A.A.S (Aegis Alert Service)";
+export const FOOTER_TEXT = "A.G.A.S (Aegis Global Alert Service) | Data via ATLAS";
 
 // 📌 警報のフッター（共通仕様 §5）: ブランドだけでなく、その
 // イベントに実際に寄与した情報源機関と A.A.S 経由であることを
 // 名乗る
 export function alertFooterText(event: QuakeEvent): string {
-  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert Service)`;
+  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via ATLAS`;
 }
 
 // 🎨 マグニチュード帯による警報の色
@@ -152,7 +152,7 @@ export function tsunamiGradeLabelEn(grade: string): string {
 
 // 津波速報のフッター（警報フッターと同じ書式。情報源は PTWC）
 export function tsunamiAlertFooterText(event: TsunamiEvent): string {
-  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via A.A.S (Aegis Alert Service)`;
+  return `A.G.A.S (Aegis Global Alert Service) | Data: ${sourceNames(event.sources)} via ATLAS`;
 }
 
 // Discord のフィールド値上限（1024文字）に収める
@@ -272,7 +272,7 @@ export function buildHelpEmbed(): EmbedBuilder {
   return new EmbedBuilder()
     .setTitle("Aegis Global Alert Service (A.G.A.S) — Help")
     .setDescription(
-      "A.G.A.S posts worldwide earthquake alerts from A.A.S (Aegis Alert Service) into subscribed channels. " +
+      "A.G.A.S posts worldwide earthquake alerts from ATLAS into subscribed channels. " +
         "Alerts cover foreign (non-Japan) earthquakes only; Japan alerts are handled by the sister bot A.E.G.I.S. " +
         "PTWC tsunami bulletins for the Pacific are posted to the same subscriptions, filtered by the source earthquake's magnitude and region.",
     )
@@ -284,7 +284,7 @@ export function buildHelpEmbed(): EmbedBuilder {
       { name: "/unsubscribe", value: "Remove this channel's subscription. Requires Manage Channels." },
       { name: "/subscriptions", value: "List this server's subscriptions." },
       { name: "/latest", value: "Show the most recent worldwide earthquakes seen." },
-      { name: "/status", value: "Show the A.A.S connection state, uptime and this channel's subscription." },
+      { name: "/status", value: "Show the ATLAS connection state, uptime and this channel's subscription." },
       { name: "/test", value: "Post a labelled test alert to this channel. Requires Manage Channels." },
     )
     .setFooter({ text: FOOTER_TEXT });
@@ -315,7 +315,7 @@ export function buildStatusEmbed(info: StatusInfo): EmbedBuilder {
   return new EmbedBuilder()
     .setTitle("A.G.A.S status")
     .addFields(
-      { name: "A.A.S connection", value: info.connected ? "Connected" : "Reconnecting", inline: true },
+      { name: "ATLAS connection", value: info.connected ? "Connected" : "Reconnecting", inline: true },
       { name: "Uptime", value: formatUptime(info.uptimeMs), inline: true },
       { name: "Events received", value: String(info.eventsReceived), inline: true },
       { name: "Foreign quakes seen", value: String(info.foreignSeen), inline: true },

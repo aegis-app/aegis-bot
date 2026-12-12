@@ -375,7 +375,7 @@ export async function buildHeatMapPng(
     panelItems: items,
     panelYs: panelYsFor(items),
     credit:
-      "地図: 国土地理院 / 熱中症: 環境省熱中症予防情報サイトからの提供情報を利用｜A.A.S 編集電文",
+      "地図: 国土地理院 / 熱中症: 環境省熱中症予防情報サイトからの提供情報を利用｜ATLAS 編集電文",
     labelMode: "plan",
     regionFill: fillSpecForRegions(regions, matched, color),
     municipalityBoundaries: polygons,

@@ -52,8 +52,8 @@ export function roadClosureColor(e: Pick<RoadClosureEvent, "status" | "category"
 // 📝 出典フッター（提供元で出し分ける）
 export function roadClosureFooter(e: Pick<RoadClosureEvent, "provider">): string {
   return e.provider === "nexco-east-rss"
-    ? "出典: NEXCO東日本 発表情報｜A.A.S 編集電文"
-    : "出典: 国土交通省 道路情報提供システム｜A.A.S 編集電文";
+    ? "出典: NEXCO東日本 発表情報｜ATLAS 編集電文"
+    : "出典: 国土交通省 道路情報提供システム｜ATLAS 編集電文";
 }
 
 // 🛣️ 集約バッチのグループ名。都道府県が取れる MLIT 由来は都道府県で

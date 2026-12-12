@@ -14,7 +14,7 @@ import { lgClassLabel } from "./lg.js";
 import { quakeFooterText } from "../../domain/attribution.js";
 import { displayHypocenter, displayPrefName } from "../../domain/cwa-text.js";
 
-export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜A.A.S 編集電文";
+export const QUAKE_FOOTER = "出典: 気象庁・P2P地震情報｜ATLAS 編集電文";
 
 // 🌊 津波の見通し（domesticTsunami の原文キー）の表示文。
 // 📌 正規対応表（TSUNAMI_KIND_TEXTS、scale.ts）から取る。地図
@@ -97,7 +97,8 @@ export function buildQuakeEmbed(e: QuakeEvent): EmbedBuilder {
     .addFields({ name: "発生時刻", value: e.foreign && e.originTime ? e.originTime : e.time, inline: true });
   // 📌 国外で震度観測が無いイベント（maxScale は -1 の番兵値）は
   // 「最大震度 不明」を出さず、地域と規模で伝える（Issue #30）
-  if (!(e.foreign && e.maxScale < 0)) {
+  // ------- 最大震度が未確定の段階では「不明」を出さず項目を伏せる。 -----------
+  if (e.maxScale > 0) {
     embed.addFields({ name: "最大震度", value: scaleLabel(e.maxScale), inline: true });
   }
   if (region !== null) {

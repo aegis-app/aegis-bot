@@ -7,7 +7,7 @@
 // 旧配置からの import 互換のため embeds 側が再 export する。
 
 // ⚡ 雷ナウキャストの出典フッター
-export const LIGHTNING_FOOTER = "出典: 気象庁 雷ナウキャスト｜A.A.S 編集電文";
+export const LIGHTNING_FOOTER = "出典: 気象庁 雷ナウキャスト｜ATLAS 編集電文";
 
 // 🎨 地図側で使う16進文字列版（凡例色そのまま）
 export function lightningColorHex(level: number): string {

@@ -12,7 +12,7 @@ import type { A2sClient } from "../domain/a2s/client.js";
 // 📌 この Bot のプレゼンスは A2S 接続状態の表示そのものであるため、
 // フリート共通のプレゼンスサイクルの対象外（DESIGN.md の判断記録）。
 export function presenceText(pingMs: number, a2sConnected: boolean): string {
-  return `A.A.S | ${pingMs}ms | ${a2sConnected ? "接続中" : "再接続中"}`;
+  return `ATLAS | ${pingMs}ms | ${a2sConnected ? "接続中" : "再接続中"}`;
 }
 
 export function startPresence(client: Client, a2s: A2sClient, intervalMs = 60000): NodeJS.Timeout {

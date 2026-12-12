@@ -24,7 +24,7 @@ export function buildPowerOutageEmbed(e: PowerOutageEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(recovered ? `停電復旧 ${e.prefName}` : `停電情報 ${e.prefName}`)
     .setColor(powerOutageColor(e))
-    .setFooter({ text: `出典: ${e.utilityName} 停電情報｜A.A.S 編集電文` })
+    .setFooter({ text: `出典: ${e.utilityName} 停電情報｜ATLAS 編集電文` })
     .addFields(
       { name: "事業者", value: e.utilityName || "不明", inline: true },
       { name: "都道府県", value: e.prefName, inline: true },

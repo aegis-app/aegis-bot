@@ -136,20 +136,20 @@ test("国外地震レポート図: 自身の座標だけでも PNG が生成で�
 // 📌 旧タイル時代の「タイル選択／URL／OSM 切替」テストは、下地が
 // 自前描画へ移行したため、実際に描いた出典への書換えテストに置換
 test("クレジット: 描いた境界データの出典だけが地図帰属に入り、データ出典は残る", () => {
-  const credit = "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文";
+  const credit = "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜ATLAS 編集電文";
   assert.equal(
     mapCreditForSources(credit, ["国土数値情報"]),
-    "地図: 国土数値情報 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    "地図: 国土数値情報 / 震度: 気象庁（P2P地震情報）｜ATLAS 編集電文",
   );
   assert.equal(
     mapCreditForSources(credit, ["内政部国土測繪中心", "geoBoundaries"]),
-    "地図: 内政部国土測繪中心・geoBoundaries / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    "地図: 内政部国土測繪中心・geoBoundaries / 震度: 気象庁（P2P地震情報）｜ATLAS 編集電文",
   );
   // 📌 ライセンス必須の出典が何も描かれていない場合は地図帰属
   // 自体を出さない（COMMON-SPEC §7 のクレジット方式）
   assert.equal(
     mapCreditForSources(credit, []),
-    "震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    "震度: 気象庁（P2P地震情報）｜ATLAS 編集電文",
   );
 });
 
@@ -162,9 +162,9 @@ test("津波文言: Embed と地図パネルが同じ対応表の同じ行から
     assert.equal(tsunamiKindLabel(kind), texts.embed, `embed: ${kind}`);
   }
   // 📌 食い違っていた未確定の語彙は両面とも「調査中」で一致する
-  assert.equal(reportTsunamiText("Unknown"), "調査中");
+  assert.equal(reportTsunamiText("Unknown"), "情報なし");
   assert.equal(reportTsunamiText("Checking"), "調査中");
-  assert.equal(tsunamiKindLabel("Unknown"), "調査中");
+  assert.equal(tsunamiKindLabel("Unknown"), "情報なし");
   assert.equal(tsunamiKindLabel("Checking"), "調査中");
   // 📌 未知の値・未設定はパネルに出さない（従来どおり）
   assert.equal(reportTsunamiText(""), null);

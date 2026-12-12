@@ -206,7 +206,7 @@ export async function buildWarningMapPng(
     viewCoords: plan.anchors,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 警報・注意報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 警報・注意報｜ATLAS 編集電文",
     labelMode: "plan",
     regionFill: fillSpecForRegions(
       plan.fillRegions,

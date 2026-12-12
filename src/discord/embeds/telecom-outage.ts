@@ -25,7 +25,7 @@ export function buildTelecomOutageEmbed(e: TelecomOutageEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(recovered ? `通信障害復旧 ${e.carrierName}` : `通信障害情報 ${e.carrierName}`)
     .setColor(telecomOutageColor(e))
-    .setFooter({ text: `出典: ${e.carrierName} 通信障害情報｜A.A.S 編集電文` })
+    .setFooter({ text: `出典: ${e.carrierName} 通信障害情報｜ATLAS 編集電文` })
     .addFields(
       { name: "事業者", value: e.carrierName || "不明", inline: true },
       { name: "状態", value: telecomOutageStatusLabel(e.status), inline: true },

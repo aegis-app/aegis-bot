@@ -48,8 +48,8 @@ import { colorHex } from "./river-map.js";
 // 同じ規則）
 export function evacuationMapCredit(e: Pick<EvacuationEvent, "official">): string {
   return e.official
-    ? "地図: 国土地理院 / 出典: 都道府県防災ポータル｜A.A.S 編集電文"
-    : "地図: 国土地理院 / 出典: Yahoo!天気・災害｜A.A.S 編集電文";
+    ? "地図: 国土地理院 / 出典: 都道府県防災ポータル｜ATLAS 編集電文"
+    : "地図: 国土地理院 / 出典: Yahoo!天気・災害｜ATLAS 編集電文";
 }
 
 // 🪜 警戒レベルの段（公式スキーム: 名称と色）。色は公式の

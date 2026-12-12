@@ -776,7 +776,8 @@ export class Notifier {
     // 📌 詳細報が「そのチャンネルで表示中の最大震度」を上回らない
     // 場合だけ編集する。上回る場合は下の新規投稿に進み、その投稿が
     // 系列の新しい基準になる
-    if (existing && isQuakeDetailStage(event) && event.maxScale <= existing.maxScale) {
+    if (existing && isQuakeDetailStage(event) &&
+        (existing.maxScale <= 0 || event.maxScale <= existing.maxScale)) {
       try {
         await this.sender.edit(channelId, existing.messageId, message);
         // 📌 詳細を適用したら記録は破棄せず「詳細適用済み」として

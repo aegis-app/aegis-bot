@@ -206,7 +206,7 @@ export const commandDefinitions = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
   new SlashCommandBuilder()
     .setName("status")
-    .setDescription("A.A.S との接続状態と、このチャンネルの購読状態を表示する"),
+    .setDescription("ATLAS との接続状態と、このチャンネルの購読状態を表示する"),
   new SlashCommandBuilder().setName("help").setDescription("A.E.G.I.S の使い方を表示する"),
   new SlashCommandBuilder().setName("quake").setDescription("最新の地震情報を表示する"),
   new SlashCommandBuilder()
@@ -221,7 +221,7 @@ export const commandDefinitions = [
     ),
   new SlashCommandBuilder()
     .setName("monitor")
-    .setDescription("A.A.S の稼働状態（バージョン・取り込み経路・保持件数）と Bot の状態を表示する"),
+    .setDescription("ATLAS の稼働状態（バージョン・取り込み経路・保持件数）と Bot の状態を表示する"),
   new SlashCommandBuilder()
     .setName("stats")
     .setDescription("保持期間内の地震の集計（件数・最大震度など）を表示する"),
@@ -423,9 +423,9 @@ async function handleStatus(
   try {
     const status = await ctx.a2s.getStatus();
     const total = status.counts?.total ?? Object.values(status.counts ?? {}).reduce((a, b) => a + b, 0);
-    a2sLine += `\nA.A.S バージョン: ${status.version} / 保持イベント: ${total} 件 / EEW 配信: ${status.eewDelivery ? "あり" : "なし"}`;
+    a2sLine += `\nATLAS バージョン: ${status.version} / 保持イベント: ${total} 件 / EEW 配信: ${status.eewDelivery ? "あり" : "なし"}`;
   } catch {
-    a2sLine += "\nA.A.S の状態取得に失敗しました";
+    a2sLine += "\nATLAS の状態取得に失敗しました";
   }
   const sub = ctx.store.get(interaction.channelId);
   const subLine = sub
@@ -446,7 +446,7 @@ async function handleStatus(
     .addFields(
       { name: "Bot 稼働時間", value: uptimeLabel(ctx.startedAt, Date.now()), inline: true },
       {
-        name: "マスターデータ件数（A.A.S 配信）",
+        name: "マスターデータ件数（ATLAS 配信）",
         value: masterCountLines(masterIndex).join("\n"),
       },
     );
@@ -459,24 +459,24 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
     .setColor(0x42a5f5)
     .setDescription(
       [
-        "A.E.G.I.S は、A.A.S（Aegis Alert Service）から受け取った防災情報を Discord に届ける Bot です。",
+        "A.E.G.I.S は、ATLASから受け取った防災情報を Discord に届ける Bot です。",
         "",
         "**コマンド**",
         "`/subscribe` — 種別ごとに通知の ON/OFF を切り替える（カテゴリ別のサブコマンド。例: `/subscribe earthquake quake`。地震は最小震度も指定できます。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
         "`/subscribe list` — このチャンネルの購読状態（種別ごとの ON/OFF）を表示する（応答は実行した人だけに表示されます）",
         "`/unsubscribe` — このチャンネルの通知を止める（要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
-        "`/status` — A.A.S との接続状態と購読状態を表示する",
+        "`/status` — ATLAS との接続状態と購読状態を表示する",
         "`/quake` — 最新の地震情報を表示する",
         "`/forecast` — 天気予報を複数の情報源（気象庁・ECMWF・GFS・気象庁モデル）で比べて表示する（地点は県庁所在地から選択。省略すると天気日報の地点、無ければ東京を日報形式で表示）",
         "`/subscribe weather forecast-daily` — 天気日報（毎朝7時に天気予報くらべを投稿）の ON/OFF と地点を設定する（地点は県庁所在地。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
-        "`/monitor` — A.A.S の稼働状態と Bot の状態を表示する",
+        "`/monitor` — ATLAS の稼働状態と Bot の状態を表示する",
         "`/stats` — 保持期間内の地震の集計を表示する",
         "`/test` — テスト通知をこのチャンネルに投稿する（通知の表示確認用。要「チャンネルの管理」権限）",
         "`/help` — このヘルプを表示する",
         "",
         "通知される情報: 地震情報 / 緊急地震速報 / 津波情報 / 気象警報・注意報 / 台風情報 / 指定河川洪水予報 / 土砂災害警戒情報 / 竜巻注意情報 / 記録的短時間大雨情報 / 顕著な大雨に関する情報 / 火山情報 / 河川情報 / ダム諸量 / 熱中症警戒アラート / 避難情報 / 地震関連の臨時・解説情報 / 気象情報 / 停電情報 / 通信障害情報 / 道路規制情報 / 雷活動度 / 危険度分布 / 災害被害報 / 海上警報 / 海上予報 / 見通し情報 / 潮位観測情報 / 交通量異常（雷活動度・危険度分布・災害被害報・海上警報・海上予報・見通し情報・潮位観測情報・交通量異常は既定は OFF で、/subscribe で有効化したチャンネルだけに通知します）",
         "全種別の通知に、対象地域や河川・座標などの位置情報を特定できる場合は地図画像（レポート形式）が付きます。位置を特定できない場合はテキストのみで通知します。毎朝7時に前日分の地震まとめを投稿します（地震情報が有効なチャンネル）。天気日報を有効にしたチャンネルには、毎朝7時にその地点の天気予報くらべも投稿します。",
-        "出典: 気象庁・P2P地震情報｜A.A.S 編集電文",
+        "出典: 気象庁・P2P地震情報｜ATLAS 編集電文",
       ].join("\n"),
     );
   await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -680,7 +680,7 @@ async function handleMonitor(
     const total =
       status.counts?.total ?? Object.values(status.counts ?? {}).reduce((a, b) => a + b, 0);
     embed.addFields(
-      { name: "A.A.S バージョン", value: status.version, inline: true },
+      { name: "ATLAS バージョン", value: status.version, inline: true },
       { name: "EEW 配信", value: status.eewDelivery ? "あり" : "なし", inline: true },
       { name: "SSE クライアント", value: `${status.sseClients}`, inline: true },
       { name: "保持イベント", value: `${total} 件`, inline: true },
@@ -700,7 +700,7 @@ async function handleMonitor(
       embed.addFields({ name: "取り込み経路", value: sourceLines.join("\n") });
     }
   } catch {
-    embed.addFields({ name: "A.A.S 状態", value: "取得に失敗しました" });
+    embed.addFields({ name: "ATLAS 状態", value: "取得に失敗しました" });
   }
   const masterIndex = await fetchMasterIndex(ctx);
   embed.addFields({
@@ -722,7 +722,7 @@ async function handleStats(
       .setTitle("地震の集計")
       .setColor(0x42a5f5)
       .setDescription(
-        "A.A.S の保持期間（最大72時間）内に記録された地震の集計です。保持期間より前の地震は含まれません。",
+        "ATLAS の保持期間（最大72時間）内に記録された地震の集計です。保持期間より前の地震は含まれません。",
       );
     if (stats.count === 0) {
       embed.addFields({ name: "件数", value: "0件（保持されている地震情報がありません）" });

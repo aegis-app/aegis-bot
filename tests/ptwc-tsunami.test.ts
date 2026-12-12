@@ -127,7 +127,7 @@ test("津波 Embed (気象庁経路): 従来と完全一致（回帰）", () => 
   assert.deepEqual(embed, {
     title: "津波警報",
     color: 0xd32f2f,
-    footer: { text: "出典: 気象庁・P2P地震情報（津波情報）｜A.A.S 編集電文", icon_url: undefined },
+    footer: { text: "出典: 気象庁・P2P地震情報（津波情報）｜ATLAS 編集電文", icon_url: undefined },
     fields: [
       { name: "発表時刻", value: "2026/11/28 07:35:00", inline: true },
       {
@@ -169,7 +169,7 @@ test("Global tsunami embed (Watch): title, footer, quake, areas, bulletin", () =
   assert.equal(embed.color, 0xd32f2f);
   assert.equal(
     embed.footer?.text,
-    "A.G.A.S (Aegis Global Alert Service) | Data: PTWC via A.A.S (Aegis Alert Service)",
+    "A.G.A.S (Aegis Global Alert Service) | Data: PTWC via ATLAS",
   );
   assert.equal(embed.description, "TSUNAMI WATCH");
   const details = field(embed, "Details");

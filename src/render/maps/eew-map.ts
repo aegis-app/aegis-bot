@@ -288,7 +288,7 @@ export async function buildEewMapPng(
     hypo,
     panelItems: items,
     panelYs: panelYsFor(items),
-    credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜A.A.S 編集電文",
+    credit: "地図: 国土地理院 / 出典: 気象庁 緊急地震速報｜ATLAS 編集電文",
     labelMode: "choose",
     // 🌋 震源が海域に出ることが多いため海溝線（PB2002 由来）を重ねる
     trenches: true,

@@ -6,7 +6,7 @@
 // state.ts のトラッカー）。個別県の解除は通知せず、全解除だけを
 // buildLightningAllReleasedEmbed で1件にまとめる。
 // 📌 出典は気象庁の雷ナウキャスト（タイル実況）。電文ではないが、
-// A.A.S が復号・集約した編集データであるため A.A.S 編集電文と
+// A.A.S が復号・集約した編集データであるため ATLAS 編集電文と
 // 明示する（LIGHTNING_FOOTER）。
 
 import { EmbedBuilder } from "discord.js";

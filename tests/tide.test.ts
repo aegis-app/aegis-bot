@@ -178,7 +178,7 @@ test("潮位 Embed: 警報級の超過は観測点・状態・潮位・偏差・
   assert.equal(fields["観測時刻"], "2026/12/02 07:00");
   assert.equal(fields["基準潮位"], "警報級 130cm / 特別警報級 180cm");
   assert.equal(fields["観測点所在地"], "北海道 函館市 海岸町");
-  assert.equal(embed.footer?.text, "出典: 気象庁 潮位観測情報｜A.A.S 編集電文");
+  assert.equal(embed.footer?.text, "出典: 気象庁 潮位観測情報｜ATLAS 編集電文");
   assert.equal(embed.description, undefined);
 });
 

@@ -178,7 +178,7 @@ test("国外 Embed: 震度観測が無いイベントは最大震度の項目を
 test("国内 Embed: 従来どおり（地域の項目なし、出典は既定）", () => {
   const embed = buildQuakeEmbed(cwaQuake({ foreign: false, source: "p2p", sources: ["p2p"] }));
   assert.equal(field(embed, "地域"), undefined);
-  assert.equal(embed.toJSON().footer?.text, "出典: 気象庁・P2P地震情報｜A.A.S 編集電文");
+  assert.equal(embed.toJSON().footer?.text, "出典: 気象庁・P2P地震情報｜ATLAS 編集電文");
 });
 
 // ------------------------------------------
@@ -192,7 +192,7 @@ test("出典: 国外機関を実際の名前で表示する", () => {
     quakeAgencyText(usgsQuake({ source: "bmkg", sources: ["bmkg"] })),
     "インドネシア気象気候地球物理庁（BMKG）",
   );
-  assert.equal(quakeFooterText(cwaQuake()), "出典: 台湾中央気象署（CWA）｜A.A.S 編集電文");
+  assert.equal(quakeFooterText(cwaQuake()), "出典: 台湾中央気象署（CWA）｜ATLAS 編集電文");
 });
 
 test("出典: 統合された国外イベントは全機関を併記する", () => {
@@ -218,11 +218,11 @@ test("出典: 国外でも機関が無ければ気象庁表記、国内は常に
 test("地図クレジット: 国内は従来文字列、国外は実際の機関", () => {
   assert.equal(
     quakeMapCredit(cwaQuake({ foreign: false, source: "p2p", sources: ["p2p"] })),
-    "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜A.A.S 編集電文",
+    "地図: 国土地理院 / 震度: 気象庁（P2P地震情報）｜ATLAS 編集電文",
   );
   assert.equal(
     quakeMapCredit(cwaQuake()),
-    "地図: 国土地理院 / 震度: 台湾中央気象署（CWA）｜A.A.S 編集電文",
+    "地図: 国土地理院 / 震度: 台湾中央気象署（CWA）｜ATLAS 編集電文",
   );
 });
 
@@ -304,7 +304,7 @@ test("パネル: 国内は従来の項目構成のまま", () => {
     items.map((i) => i.label),
     ["最大震度", "規模", "発生時刻", "震源地", "津波"],
   );
-  assert.equal(items.find((i) => i.label === "津波")?.values[0], "調査中");
+  assert.equal(items.find((i) => i.label === "津波")?.values[0], "情報なし");
 });
 
 // ------------------------------------------
@@ -350,7 +350,7 @@ const HUB_TSUNAMI_KINDS: readonly { kind: string; term: string; embed: string }[
   { kind: "Forecast", term: "若干の海面変動", embed: "若干の海面変動の可能性があります" },
   { kind: "Advisory", term: "津波注意報", embed: "津波注意報が発表されています" },
   { kind: "Warning", term: "津波警報", embed: "津波警報が発表されています" },
-  { kind: "Unknown", term: "調査中", embed: "調査中" },
+  { kind: "Unknown", term: "情報なし", embed: "情報なし" },
   { kind: "Checking", term: "調査中", embed: "調査中" },
 ];
 
@@ -440,8 +440,8 @@ test("震度点の画角アンカー: 狭い点群は最小画角まで中心か
   ]);
   const lats = anchors.map((a) => a.lat);
   const lons = anchors.map((a) => a.lon);
-  assert.ok(Math.abs(Math.max(...lats) - Math.min(...lats) - 2.0) < 1e-9);
-  assert.ok(Math.abs(Math.max(...lons) - Math.min(...lons) - 2.4) < 1e-9);
+  assert.ok(Math.abs(Math.max(...lats) - Math.min(...lats) - 1.3) < 1e-9);
+  assert.ok(Math.abs(Math.max(...lons) - Math.min(...lons) - 1.6) < 1e-9);
   assert.ok(Math.abs((Math.max(...lats) + Math.min(...lats)) / 2 - 36.445) < 1e-9);
   // 📌 大きな点群では外接矩形そのものが画角になる
   const wide = quakeViewAnchors([
