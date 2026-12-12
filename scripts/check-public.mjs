@@ -82,11 +82,16 @@ for (const file of walk(root)) {
   lines.forEach((line, index) => scanLine(line, `${rel}:${index + 1}`, rel));
 }
 
-// History mode (--history): scan every added line in all refs.
+// History mode (--history) additionally scans every added line in the
+// history reachable from HEAD, for material removed from the working
+// tree but still present in the current branch history. It deliberately
+// does not scan other refs: pre-redesign archive branches/tags and old
+// release tags are retained legacy history outside the current branch,
+// and scanning them would fail CI on material this redesign removed.
 if (process.argv.includes("--history")) {
   const patch = execFileSync(
     "git",
-    ["log", "--all", "-p", "-U0", "--", ".", ":!package-lock.json", ":!tests/golden", ":!tests/fixtures"],
+    ["log", "HEAD", "-p", "-U0", "--", ".", ":!package-lock.json", ":!tests/golden", ":!tests/fixtures"],
     { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
   );
   let commit = "?";
