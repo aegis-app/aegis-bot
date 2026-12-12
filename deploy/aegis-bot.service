@@ -1,0 +1,24 @@
+# systemd unit template for one A.E.G.I.S instance.
+# Copy per instance and adjust: WorkingDirectory, EnvironmentFile
+# (.env / .env.global / .env.bosai), ExecStart entrypoint
+# (index.js / index-global.js / index-bosai.js), and User.
+[Unit]
+Description=A.E.G.I.S Discord bot (ja profile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/aegis-bot
+EnvironmentFile=/opt/aegis-bot/.env
+ExecStart=/usr/bin/node dist/src/index.js
+Restart=on-failure
+RestartSec=5
+# Map rendering peaks well above 512M under notification bursts.
+MemoryMax=1G
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/aegis-bot/data
+
+[Install]
+WantedBy=multi-user.target

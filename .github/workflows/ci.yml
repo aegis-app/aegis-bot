@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check:boundaries
+      - run: npm run check:public
+      - run: node scripts/check-public.mjs --history
+      - run: npm run build
+      # Map-asset-dependent tests skip with a reason when
+      # assets/fonts, assets/osmstyle, assets/world are absent
+      # (see docs/assets.md); everything else must pass.
+      - run: npm test
