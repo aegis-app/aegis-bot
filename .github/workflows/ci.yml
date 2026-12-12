@@ -17,6 +17,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Layout/wrap tests measure Japanese text with canvas. Without a
+      # CJK font the runner falls back to tofu metrics and wrapping
+      # differs from production (bundled BIZ UDPGothic/Noto Sans JP),
+      # so install Noto Sans CJK to match a Japanese-font environment.
+      - name: Install CJK font for text measurement
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
       - run: npm ci
       - run: npm run typecheck
       - run: npm run check:boundaries
