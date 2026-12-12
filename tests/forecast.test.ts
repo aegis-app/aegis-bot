@@ -352,7 +352,7 @@ test("定義: /forecast は location（任意・オートコンプリート）�
   assert.equal(cmd.options?.[0].autocomplete, true);
 });
 
-test("定義: A.G.A.S のコマンドに /forecast は無い（日本語プロファイル専用）", () => {
+test("定義: ATLAS Global のコマンドに /forecast は無い（日本語プロファイル専用）", () => {
   const names = (buildCommandsJson() as { name: string }[]).map((c) => c.name);
   assert.ok(!names.includes("forecast"));
 });

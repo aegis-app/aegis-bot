@@ -207,7 +207,7 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("ATLAS との接続状態と、このチャンネルの購読状態を表示する"),
-  new SlashCommandBuilder().setName("help").setDescription("A.E.G.I.S の使い方を表示する"),
+  new SlashCommandBuilder().setName("help").setDescription("ATLAS の使い方を表示する"),
   new SlashCommandBuilder().setName("quake").setDescription("最新の地震情報を表示する"),
   new SlashCommandBuilder()
     .setName("forecast")
@@ -438,7 +438,7 @@ async function handleStatus(
     : "購読: なし（/subscribe で開始できます）";
   const masterIndex = await fetchMasterIndex(ctx);
   const embed = new EmbedBuilder()
-    .setTitle("A.E.G.I.S 状態")
+    .setTitle("ATLAS 状態")
     .setColor(0x42a5f5)
     .setDescription(`${a2sLine}\n${subLine}`)
     // 🕐 稼働時間は /monitor と同じ表記（uptimeLabel）で /status
@@ -455,11 +455,11 @@ async function handleStatus(
 
 async function handleHelp(interaction: ChatInputCommandInteraction): Promise<void> {
   const embed = new EmbedBuilder()
-    .setTitle("A.E.G.I.S の使い方")
+    .setTitle("ATLAS の使い方")
     .setColor(0x42a5f5)
     .setDescription(
       [
-        "A.E.G.I.S は、ATLASから受け取った防災情報を Discord に届ける Bot です。",
+        "ATLAS は、ATLAS ハブから受け取った防災情報を Discord に届ける Bot です。",
         "",
         "**コマンド**",
         "`/subscribe` — 種別ごとに通知の ON/OFF を切り替える（カテゴリ別のサブコマンド。例: `/subscribe earthquake quake`。地震は最小震度も指定できます。要「チャンネルの管理」権限。応答は実行した人だけに表示されます）",
@@ -507,7 +507,7 @@ export const FORECAST_TOKYO_FALLBACK_NOTE =
 // 天気予報くらべ。気象庁（公式）と数値予報モデル3つを今日・明日で
 // 並べる。データは A.A.S の forecast-compare を優先し、使えない
 // ときは Bot が直接引く（forecast.ts）。
-// 日本国内の予報のため日本語プロファイル専用で、A.G.A.S には
+// 日本国内の予報のため日本語プロファイル専用で、ATLAS Global には
 // 追加しない（道路規制情報と同じ製品差）。
 // 地点は任意: 明示指定があれば従来の「天気予報くらべ（地点）」で
 // 出し、省略時は (1) そのチャンネルの天気日報の地点 → 日報形式
@@ -664,7 +664,7 @@ async function handleMonitor(
   ctx: CommandContext,
 ): Promise<void> {
   await interaction.deferReply();
-  const embed = new EmbedBuilder().setTitle("A.E.G.I.S モニター").setColor(0x42a5f5);
+  const embed = new EmbedBuilder().setTitle("ATLAS モニター").setColor(0x42a5f5);
   const active = ctx.getActiveCounts();
   embed.addFields(
     { name: "A2S 接続", value: ctx.a2s.connected ? "接続中" : "再接続中", inline: true },

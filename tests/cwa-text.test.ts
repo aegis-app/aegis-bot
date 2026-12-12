@@ -166,7 +166,7 @@ test("非 CWA の国外イベントは同じ文字列でも原文のまま", () 
   );
 });
 
-test("A.G.A.S の Embed は CWA イベントでも従来どおり原文のまま", () => {
+test("ATLAS Global の Embed は CWA イベントでも従来どおり原文のまま", () => {
   const data = buildAlertEmbed(screenshotQuake()).data;
   assert.equal(data.title, "M3.8 Earthquake — 花蓮縣政府南南西方 88.7 公里（位於花蓮縣卓溪鄉）");
 });

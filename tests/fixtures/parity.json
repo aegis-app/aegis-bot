@@ -493,7 +493,7 @@
     {
       "options": [],
       "name": "help",
-      "description": "A.E.G.I.S の使い方を表示する",
+      "description": "ATLAS の使い方を表示する",
       "type": 1
     },
     {
@@ -633,7 +633,7 @@
     {
       "options": [],
       "name": "latest",
-      "description": "Show the most recent worldwide earthquakes seen by A.G.A.S",
+      "description": "Show the most recent worldwide earthquakes seen by ATLAS Global",
       "type": 1
     },
     {
@@ -652,7 +652,7 @@
     {
       "options": [],
       "name": "help",
-      "description": "Show how to use A.G.A.S",
+      "description": "Show how to use ATLAS Global",
       "type": 1
     }
   ],

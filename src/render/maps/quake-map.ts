@@ -426,7 +426,7 @@ export function quakeIntensityStrip(e: QuakeEvent): QuakeIntensityStrip | null {
 }
 
 // 📝 帯の標題（日本語＋英語サブ）。地図全体の作法（パネル項目の
-// label / sub）と同じく日英を併記し、A.G.A.S（英語プロファイル）
+// label / sub）と同じく日英を併記し、ATLAS Global（英語プロファイル）
 // でも英語の標題が読めるようにする
 export function intensityStripTitle(unit: IntensityStripUnit): { main: string; sub: string } {
   switch (unit) {

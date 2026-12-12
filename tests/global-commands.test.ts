@@ -19,13 +19,13 @@ test("command JSON yields the 7 global commands", () => {
   );
 });
 
-// 🏷️ 提供名は Aegis Global Alert Service（A.G.A.S）。コマンド説明文
+// 🏷️ 提供名は ATLAS Global。コマンド説明文
 // でも旧称 "Global Aegis" を名乗らないことを固定する
-test("command descriptions use the A.G.A.S brand", () => {
+test("command descriptions use the ATLAS Global brand", () => {
   const json = buildCommandsJson() as { name: string; description: string }[];
   const byName = new Map(json.map((c) => [c.name, c.description]));
-  assert.equal(byName.get("latest"), "Show the most recent worldwide earthquakes seen by A.G.A.S");
-  assert.equal(byName.get("help"), "Show how to use A.G.A.S");
+  assert.equal(byName.get("latest"), "Show the most recent worldwide earthquakes seen by ATLAS Global");
+  assert.equal(byName.get("help"), "Show how to use ATLAS Global");
   for (const c of json) assert.ok(!c.description.includes("Global Aegis"), `${c.name} description still uses the old name`);
 });
 

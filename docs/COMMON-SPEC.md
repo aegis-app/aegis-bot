@@ -64,7 +64,7 @@
   air-quality（大気環境）、traffic-anomaly（交通量異常）、
   tide-info（潮位情報）、wave（波浪観測）、
   global-alert（国際災害警報）。
-- A.E.G.I.S（aegis-bot）が扱うのは、道路規制情報を含む
+- ATLAS（aegis-bot）が扱うのは、道路規制情報を含む
   28 種別である。残りの forecast / userquake / air-quality /
   wave / global-alert / tide-info の 6 種別は Bot では扱わない。
 - bosai が扱うのは 27 種別（Bot の 28 種別から hazard-risk /
@@ -353,14 +353,13 @@ aegis-bot はタイルを使わない自前描画の地図を 3 種持つ。レ�
   infrastructure）・サブコマンド名・オプション名を識別子として
   英語とし、説明文と応答文は日本語とする。応答はすべて ephemeral
   （実行した人だけが見える）とする（2026-12-03、利用者判断）。
-  A.G.A.S の /subscribe（マグニチュード下限＋地域）は従来どおり。
+  ATLAS Global の /subscribe（マグニチュード下限＋地域）は従来どおり。
 
-### A.G.A.S（英語プロファイル、旧 global-aegis-bot）
+### ATLAS Global（英語プロファイル、旧 global-aegis-bot）
 - **所在**: 2026-12-02 の統合で、独立リポジトリ global-aegis-bot は
   aegis-bot リポジトリ内の英語プロファイル（Global プロファイル）
-  として取り込まれた。提供名は **Aegis Global Alert Service
-  （A.G.A.S）**（2026-12-02 に改称、従来の名乗りは "Global Aegis"）。
-  Embed フッター・プレゼンス・コマンド文言は A.G.A.S を名乗る。単一コードベース・2プロセス構成で、英語
+  として取り込まれた。提供名は **ATLAS Global**（2026-12-13 に旧称 A.G.A.S から改称）。
+  Embed フッター・プレゼンス・コマンド文言は ATLAS Global を名乗る。単一コードベース・2プロセス構成で、英語
   プロファイルは `src/index-global.ts` をエントリとし、日本語
   プロファイルとは別の Discord アプリケーション（トークン）・
   別の A.A.S トークン・別の購読ファイルで動く。取り込みパイプ

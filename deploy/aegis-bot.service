@@ -1,9 +1,9 @@
-# systemd unit template for one A.E.G.I.S instance.
+# systemd unit template for one ATLAS instance.
 # Copy per instance and adjust: WorkingDirectory, EnvironmentFile
 # (.env / .env.global / .env.bosai), ExecStart entrypoint
 # (index.js / index-global.js / index-bosai.js), and User.
 [Unit]
-Description=A.E.G.I.S Discord bot (ja profile)
+Description=ATLAS Discord bot (ja profile)
 After=network-online.target
 Wants=network-online.target
 

@@ -1,4 +1,4 @@
-# A.E.G.I.S
+# ATLAS
 
 A Discord bot that delivers Japanese disaster information — earthquakes,
 Earthquake Early Warnings (EEW), tsunamis, weather warnings, and more —
@@ -18,7 +18,7 @@ to Discord channels.
 
 ## Overview
 
-A.E.G.I.S subscribes to the normalized event stream of an A.A.S hub and
+ATLAS subscribes to the normalized event stream of an A.A.S hub and
 posts notifications to Discord channels that opted in. The bot talks to
 A.A.S only: live events arrive over SSE (`/v1/stream`), gaps after a
 reconnect are backfilled over REST with `since=`, and the master data
@@ -67,7 +67,7 @@ inventory and the decision log.
 - **Daily quake summary** for the previous day, posted at 07:00 JST
 - **Master data served by the hub** — no dataset files bundled with
   the bot
-- **Aegis Global Alert Service (A.G.A.S) (English profile)** — this
+- **ATLAS Global (English profile)** — this
   repository also contains the English, worldwide-earthquakes-only
   profile formerly presented as "Global Aegis" and developed as the
   separate `global-aegis-bot` repository (integrated

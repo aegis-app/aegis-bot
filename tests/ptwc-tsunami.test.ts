@@ -169,7 +169,7 @@ test("Global tsunami embed (Watch): title, footer, quake, areas, bulletin", () =
   assert.equal(embed.color, 0xd32f2f);
   assert.equal(
     embed.footer?.text,
-    "A.G.A.S (Aegis Global Alert Service) | Data: PTWC via ATLAS",
+    "ATLAS Global | Data: PTWC via ATLAS",
   );
   assert.equal(embed.description, "TSUNAMI WATCH");
   const details = field(embed, "Details");

@@ -58,7 +58,7 @@ export function buildCommands(): (SlashCommandBuilder | SlashCommandOptionsOnlyB
 
   const latest = new SlashCommandBuilder()
     .setName("latest")
-    .setDescription("Show the most recent worldwide earthquakes seen by A.G.A.S");
+    .setDescription("Show the most recent worldwide earthquakes seen by ATLAS Global");
 
   const status = new SlashCommandBuilder()
     .setName("status")
@@ -69,7 +69,7 @@ export function buildCommands(): (SlashCommandBuilder | SlashCommandOptionsOnlyB
     .setDescription("Post a labelled test alert to this channel")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels);
 
-  const help = new SlashCommandBuilder().setName("help").setDescription("Show how to use A.G.A.S");
+  const help = new SlashCommandBuilder().setName("help").setDescription("Show how to use ATLAS Global");
 
   return [subscribe, unsubscribe, subscriptions, latest, status, test, help];
 }

@@ -556,7 +556,7 @@ test("buildNotificationEmbed: 新種別を振り分けられる", () => {
 
 import { buildAlertEmbed } from "../src/discord/global/embeds.js";
 
-test("A.G.A.S Embed: lg がある場合のみ Long-Period Ground Motion を出す", () => {
+test("ATLAS Global Embed: lg がある場合のみ Long-Period Ground Motion を出す", () => {
   const withLg = buildAlertEmbed(quake({ foreign: true })).toJSON();
   const field = (withLg.fields ?? []).find((f) => f.name === "Long-Period Ground Motion");
   assert.equal(field?.value, "Max Class 3 — 群馬県南部 Class 3 / 埼玉県北部 Class 2");

@@ -1,4 +1,4 @@
-# A.E.G.I.S
+# ATLAS
 
 [English README](README.md)
 
@@ -68,9 +68,9 @@ Attach Files / Read Message History（権限値 `117760`）。
 
 Windows では `build.bat` が同じことを行う。
 
-### Aegis Global Alert Service（A.G.A.S）（英語プロファイル）
+### ATLAS Global（英語プロファイル）
 
-このリポジトリには、国外地震専用の英語プロファイル（提供名 Aegis Global Alert Service（A.G.A.S）、旧称 "Global Aegis"、旧・独立リポジトリ `global-aegis-bot`）も含まれる（2026-12-02 に統合。単一コードベース・2プロセス構成）。日本語プロファイルとは別の Discord アプリケーション・別の A.A.S トークン・別の購読ファイルで動き、専用の .env を使って起動する:
+このリポジトリには、国外地震専用の英語プロファイル（提供名 ATLAS Global、旧称 "Global Aegis"、旧・独立リポジトリ `global-aegis-bot`）も含まれる（2026-12-02 に統合。単一コードベース・2プロセス構成）。日本語プロファイルとは別の Discord アプリケーション・別の A.A.S トークン・別の購読ファイルで動き、専用の .env を使って起動する:
 
 ```bash
 npm run start:global   # .env.global を読む
