@@ -23,7 +23,7 @@
     "check": "npm run typecheck && npm run check:boundaries && npm run check:public && npm test"
   },
   "dependencies": {
-    "@napi-rs/canvas": "0.1.100",
+    "@napi-rs/canvas": "1.2.1",
     "discord.js": "14.28.1"
   },
   "devDependencies": {
